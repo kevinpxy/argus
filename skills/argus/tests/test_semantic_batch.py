@@ -3,12 +3,70 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/semantic_batch.py'
 
 
 class SemanticBatchTest(unittest.TestCase):
+    def test_parallel_repair_receipts_merge_without_lost_updates(self):
+        sys.path.insert(0, str(SCRIPT.parent))
+        import semantic_batch as sb
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            cases_path = root / 'cases/cases.json'
+            cases = [{'caseId': f'C{i:02d}', 'fixtures': [], 'steps': [], 'assertions': []}
+                     for i in range(21)]
+            sb.emit(cases_path, cases)
+            sb.emit(root / 'cases/semantic-review.json', {
+                'cases': {case['caseId']: {'final': 0.1} for case in cases}})
+            records = [{'group': group, 'id': case['caseId'], 'evidence': case}
+                       for case in cases for group in ('cases', 'realization', 'ruleSupport')]
+            with patch.object(sb, 'subject_records', return_value=(records, [])), \
+                    patch.object(sb, 'semantic_input_hash', return_value='frozen-input'):
+                summary = sb.repair_plan(root)
+            self.assertEqual(summary['shards'], 3)
+            directory = root / 'cases/semantic-repair'
+            plan = sb.read(directory / 'plan.json')
+            original = cases_path.read_bytes()
+
+            def worker(shard):
+                packet = sb.read(directory / f"{shard['shardId']}.input.json")
+                actions = [{'caseId': ident, 'group': 'cases', 'disposition': 'repaired',
+                            'reason': 'missing expected result',
+                            'patch': {'assertions': [{'expected': ident}]}}
+                           for ident in packet['caseIds']]
+                sb.emit(Path(packet['outputPath']), {
+                    'shardId': shard['shardId'], 'inputHash': shard['inputHash'], 'actions': actions})
+                checked = subprocess.run(packet['checkCommand'], capture_output=True, text=True)
+                self.assertEqual(checked.returncode, 0, checked.stderr)
+                return packet
+
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                packets = list(pool.map(worker, plan['shards']))
+            self.assertEqual(len({p['outputPath'] for p in packets}), 3)
+            self.assertEqual(cases_path.read_bytes(), original)
+            first = Path(packets[0]['outputPath'])
+            receipt = sb.read(first)
+            first.unlink()
+            missing = subprocess.run([sys.executable, str(SCRIPT), str(root), 'repair-merge'],
+                                     capture_output=True, text=True)
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertEqual(cases_path.read_bytes(), original)
+            sb.emit(first, receipt)
+            merged = subprocess.run([sys.executable, str(SCRIPT), str(root), 'repair-merge'],
+                                    capture_output=True, text=True)
+            self.assertEqual(merged.returncode, 0, merged.stderr)
+            updated = sb.read(cases_path)
+            self.assertEqual([c['caseId'] for c in updated], [c['caseId'] for c in cases])
+            self.assertTrue(all(c['assertions'] == [{'expected': c['caseId']}] for c in updated))
+            receipt['actions'][0]['caseId'] = packets[-1]['caseIds'][0]
+            sb.emit(first, receipt)
+            with self.assertRaisesRegex(ValueError, 'escapes shard'):
+                sb.validate_repair(root, plan['shards'][0]['shardId'])
+
     def test_prepare_and_reject_incomplete_review(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

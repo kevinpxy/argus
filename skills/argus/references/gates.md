@@ -23,13 +23,13 @@
 
 影响探索与用例生成由宿主子 Agent 完成，主会话只写计划、调度状态和最终材料。
 
-- 影响探索：按 [调度规则](../../prd-to-cases/references/impact-exploration.md) 判定单 Agent 或并行，判定依据与任务清单写 `cases/exploration.md`。启用并行时每个任务有独占回执 `cases/exploration/<taskId>/<attempt>.json`。
+- 影响探索：按 [调度规则](../../prd-to-cases/references/impact-exploration.md) 对独立就绪任务并行派发，单任务、依赖或资源限制时记录原因；调度依据与任务清单写 `cases/exploration.md`。启用并行时每个任务有独占回执 `cases/exploration/<taskId>/<attempt>.json`。
 - 索引窗口：按来源复杂度选择足以理解业务的可解析范围，不限制窗口数和行跨度；缺证据保留未知或不适用，不补凑窗口。
 - 影响结论：`cases/impact-analysis.json` 的每个对象乘六个维度都要有 check 或带理由的 `not_applicable`/`out_of_scope`；`cases/exploration/evidence-check.json` 的 `failed` 必须为 0。缺格或伪造证据 BLOCKED，不能靠用例条数或覆盖率抵消。
 - 用例生成：按 [并行生成流程](../../prd-to-cases/references/parallel-generation.md) 写 `cases/generation/plan.json`、`state.json`，每个任务完成后写 `<taskId>/<attempt>/result.json`，最终 `cases/cases.json` 只能由合并结果产生。
 - 主会话直接写出 `cases.json` 而没有任何任务回执时，视为未调度，产物无效，不能进入阶段 4。
 - 宿主无子 Agent 能力、冻结角色不可调用或预算不足时 BLOCKED，主会话不能冒充子 Agent，也不能用"单 Agent 也做完了"代替调度证据。
-- 单 Agent 分支（探索复杂度判定为简单）必须写入判定依据与所检查的证据，不能不判定直接单干。
+- 单 Agent 分支仅限一个就绪任务、真实依赖、单槽位或预算限制，必须写入具体原因与所检查的证据；简单需求中存在独立就绪任务时仍并行。
 
 ## 门禁三：页面地图（阶段 5 UI 执行前必须 PASSED）
 
@@ -42,7 +42,7 @@
 
 ## 历史语义回执
 
-合并后的辅助 Jev 同一 inputHash 只保留一份 `semantic-review.json`。低于 `noulYes` 阈值的主体必须进入 [低分语义增量修复](semantic-repair.md)：由协调者生成互斥分片并派 generation Agent，分别记录确有遗漏或语义误报；前者必须最小修改用例并对受影响主体增量复核，后者必须有独立证据和复核标识。`repair-validate` 与 `repair-assemble` 通过前，低分不得以 `acceptedReason`、待确认事项或人工评审替代；仍有未闭环低分则 BLOCKED。旧 run 的语义回执和工具保留，按需核查历史材料。
+合并后的辅助 Jev 同一 inputHash 只保留一份 `semantic-review.json`。低于 `noulYes` 阈值的主体必须进入 [低分语义增量修复](semantic-repair.md)：由协调者生成互斥分片并派 generation Agent，分别记录确有遗漏或语义误报；前者必须最小修改用例并对受影响主体增量复核，后者必须有独立证据和复核标识。分片并行返回，经 `repair-validate`、`repair-merge` 及增量复核后的 `repair-assemble` 通过前，低分不得以 `acceptedReason`、待确认事项或人工评审替代；仍有未闭环低分则 BLOCKED。旧 run 的语义回执和工具保留，按需核查历史材料。
 
 ## 门禁三·六：脚本滞后评审（阶段 4.2 必须 PASSED）
 

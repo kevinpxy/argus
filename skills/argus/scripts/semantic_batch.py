@@ -213,7 +213,7 @@ def assemble(run, incremental=False):
             if isinstance(kept, dict) and kept.get('acceptedReason') and all(
                     kept.get(key) == verdict[key] for key in ('final', 'evidenceRef', 'evidenceHash')):
                 verdict['acceptedReason'] = kept['acceptedReason']
-            if previous is None or verdict['final'] < previous['final']:
+            if previous is None or verdict['subjectHash'] != previous.get('subjectHash') or verdict['final'] < previous['final']:
                 review[group][ident] = verdict
     if stale or any(set(review[group]) != ids for group, ids in expected.items()):
         missing = [f'{group}/{ident}' for group, ids in expected.items() for ident in sorted(ids - set(review[group]))]
@@ -400,6 +400,12 @@ def repair_plan(run):
             subjects.extend(by_key[key] for key in by_key if key[0] in {'sources', 'impacts'} and key[1] in ids)
         name = f'{index:04d}'
         emit(root / f'{name}.input.json', {'shardId': name, 'kind': kind, 'caseIds': ids,
+                                           'outputPath': str((root / f'{name}.result.json').resolve()),
+                                           'checkCommand': [sys.executable, str(Path(__file__).resolve()),
+                                                            str(run.resolve()), 'repair-validate', name],
+                                           'writePolicy': '只写 outputPath 和本分片证据；共享 cases.json、'
+                                                          'semantic-review.json、计划和其他分片只读。'
+                                                          '修复内容写入 actions[].patch，由协调者统一合并。',
                                            'subjects': subjects, 'lowScores': [x for x in below
                                            if x['id'] in ids]})
         plan['shards'].append({'shardId': name, 'kind': kind, 'ids': ids,
@@ -526,7 +532,7 @@ def report(run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run', type=Path)
-    parser.add_argument('action', choices=['prepare', 'request', 'record', 'assemble', 'outline', 'subjects', 'report', 'repair-plan', 'repair-prepare', 'repair-request', 'repair-record', 'repair-validate', 'repair-assemble', 'repair-subjects'])
+    parser.add_argument('action', choices=['prepare', 'request', 'record', 'assemble', 'outline', 'subjects', 'report', 'repair-plan', 'repair-prepare', 'repair-request', 'repair-record', 'repair-validate', 'repair-merge', 'repair-assemble', 'repair-subjects'])
     parser.add_argument('argument', nargs='?')
     args = parser.parse_args()
     run = args.run.resolve()
@@ -553,6 +559,8 @@ def main():
         if args.argument is None:
             parser.error('repair-validate requires shard name')
         validate_repair(run, args.argument)
+    elif args.action == 'repair-merge':
+        print(json.dumps(assemble_repairs(run), ensure_ascii=False, indent=2))
     elif args.action == 'repair-assemble':
         print(json.dumps(finalize_repairs(run), ensure_ascii=False, indent=2))
     elif args.action == 'repair-subjects':
