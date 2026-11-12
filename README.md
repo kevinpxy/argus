@@ -84,7 +84,15 @@ grok plugin install kevinqpeng/argus --trust
 
 不带 `--trust` 时会先展示来源并停下，确认后重跑一次即可；升级用 `grok plugin update`。
 
-重新启动会话后，调用 `argus` 或 `setup-argus`。插件与 skills CLI 安装方式使用同一组技能；执行前仍需配置所需工具和授权。
+**pi**
+
+```bash
+pi install git:github.com/kevinqpeng/argus
+```
+
+pi 以 package 形式安装，仓库根目录的 `skills/` 会被自动发现，默认写入 `~/.pi/agent/settings.json`；加 `-l` 则写项目级 `.pi/settings.json`。升级用 `pi update --extensions`，卸载用 `pi remove git:github.com/kevinqpeng/argus`。
+
+重新启动会话后，调用 `argus` 或 `setup-argus`。以上插件、包与 skills CLI 安装方式使用同一组技能；执行前仍需配置所需工具和授权。
 
 ### 2. 配置运行环境
 
@@ -160,7 +168,7 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 
 ## 运行要求
 
-- **Agent 宿主**：Cursor、Codex、Claude Code、Antigravity、Grok 等可读取 Agent Skills 的宿主；模型、子 Agent 和工具能力以实际宿主为准。
+- **Agent 宿主**：Cursor、Codex、Claude Code、Antigravity、Grok、pi 等可读取 Agent Skills 的宿主；模型、子 Agent 和工具能力以实际宿主为准。
 - **测试输入**：提供完整 PRD、明确的测试范围、目标环境和必要授权。
 - **测试工具**：Web 测试依赖 Playwright；移动端真机测试依赖 Appium 和对应驱动。专项测试依赖所选工具。
 - **语义判断**：需要 Jev 时，在安全环境中配置 `TYPESAFE_API_KEY`。
