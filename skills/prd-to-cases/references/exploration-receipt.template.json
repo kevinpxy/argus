@@ -17,11 +17,15 @@
     {
       "schemaVersion": 1,
       "unitId": "<taskId>-U1",
-      "sourceIds": ["PRD"],
+      "sourceIds": [
+        "PRD"
+      ],
       "sourceExcerpt": "<原文>",
       "evidenceRef": "cases/sources/prd.md:1",
       "disposition": "covered",
-      "obligationIds": ["<taskId>-OB-1"],
+      "obligationIds": [
+        "<taskId>-OB-1"
+      ],
       "reason": "<处置理由>",
       "reviewRef": ""
     }
@@ -39,7 +43,9 @@
       "checkId": "<taskId>-C1",
       "objectId": "<本任务 objectId>",
       "dimension": "data",
-      "sourceIds": ["PRD"],
+      "sourceIds": [
+        "PRD"
+      ],
       "evidenceRef": "File.java:10-12",
       "disposition": "unknown",
       "obligationIds": [],
@@ -51,7 +57,9 @@
     {
       "schemaVersion": 1,
       "obligationId": "<taskId>-OB-1",
-      "sourceIds": ["PRD"],
+      "sourceIds": [
+        "PRD"
+      ],
       "text": "<规则>",
       "expected": "",
       "acIds": [],
@@ -69,5 +77,6 @@
       "evidenceRef": "File.java:10-12",
       "question": "<未决问题>"
     }
-  ]
+  ],
+  "candidatePaths": []
 }

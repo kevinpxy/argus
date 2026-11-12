@@ -215,7 +215,11 @@ class Queue:
                                 'queuePlanRef': str(self.plan_path.resolve())}
                         if all(r['status'] in ('completed', 'failed', 'cancelled') for r in rows.values()):
                             slot['endedAt'] = datetime.fromtimestamp(max(r['finishedAt'] for r in attempts if 'finishedAt' in r), timezone.utc).isoformat()
-                        manifest.setdefault('timing', {})[stage] = slot
+                        timing = manifest.setdefault('timing', {})
+                        if stage == 'input':
+                            timing.setdefault(stage, {}).setdefault('queues', {})[str(self.plan_path.resolve())] = slot
+                        else:
+                            timing[stage] = slot
                         save(manifest_path, manifest)
             return result
 
@@ -248,22 +252,34 @@ def performance(plan, snapshot):
     return {'platforms': result, 'note': 'Occupied time includes LLM/tool waits; costs and idle time require host telemetry.'}
 
 
-def design_plan(source, run_id, concurrency):
-    """Adapt existing generation/review slices to the same durable claim queue."""
+def design_plan(source, run_id, concurrency=None, host_slots=None, budget_concurrency=None):
+    """Adapt isolated design tasks; host and frozen budget bound available workers."""
+    limits = [value for value in (concurrency, host_slots, budget_concurrency) if value is not None]
+    require(limits and all(type(value) is int and value > 0 for value in limits),
+            'positive concurrency or host slots required')
     rows = source.get('slices') or source.get('tasks') or []
     tasks = []
+    exploration = bool(rows) and all('objectIds' in row for row in rows)
+    extraction = bool(rows) and all('blockIds' in row for row in rows)
     for row in rows:
         tid = row.get('taskId') or row.get('name')
-        output = row.get('output')
-        outputs = [output] if output else [f"{tid}/{name}" for name in row.get('outputFiles', [])]
+        output = row.get('result') if extraction else row.get('output')
+        outputs = [output] if output else ([f"{tid}/{row.get('attempt', 1)}.json"] if exploration else
+                                          [f"{tid}/{name}" for name in row.get('outputFiles', [])])
         tasks.append({'taskId': tid, 'kind': 'generation', 'platform': 'shared',
-                      'taskType': 'presentation' if 'slices' in source else 'cases',
+                      'taskType': ('presentation' if 'slices' in source else 'source-extraction' if extraction
+                                   else 'impact-exploration' if exploration else 'cases'),
                       'dependsOn': row.get('dependsOn', []), 'outputs': outputs,
                       'caseIds': row.get('caseIds', []),
                       'checkCommand': row.get('checkCommand'),
+                      **({'objectIds': row['objectIds']} if exploration else {}),
+                      **({'blockIds': row['blockIds'], 'inputs': [row['packet']]} if extraction else {}),
                       'retrySafe': True, 'maxAttempts': 3})
     plan = {'schemaVersion': 1, 'runId': run_id, 'inputHash': digest(source),
-            'generationConcurrency': concurrency, 'executionConcurrency': 1, 'tasks': tasks}
+            'generationConcurrency': min(limits + [len(tasks)]), 'executionConcurrency': 1, 'tasks': tasks}
+    if host_slots is not None or budget_concurrency is not None:
+        plan['generationPlanning'] = {'hostSlots': host_slots, 'budgetConcurrency': budget_concurrency,
+                                      'configuredLimit': concurrency}
     validate(plan)
     return plan
 
@@ -283,17 +299,21 @@ def main():
     p.add_argument('--usage', type=Path, help='Observed metrics JSON; omit unavailable fields')
     p.add_argument("--source", type=Path, help="Existing generation or presentation plan")
     p.add_argument("--run-id")
-    p.add_argument("--concurrency", type=int)
+    p.add_argument("--concurrency", type=int, help="Optional frozen configured design limit")
+    p.add_argument("--host-slots", type=int, help="Actual available design Agent slots")
+    p.add_argument("--budget-concurrency", type=int, help="Frozen budget's permitted simultaneous design tasks")
     a = p.parse_args()
     try:
         if a.operation == 'prepare':
-            require(a.source and a.run_id and a.concurrency, 'prepare requires source, run-id and concurrency')
+            require(a.source and a.run_id, 'prepare requires source and run-id')
             source = read(a.source, {})
-            plan = design_plan(source, a.run_id, a.concurrency)
+            plan = design_plan(source, a.run_id, a.concurrency, a.host_slots, a.budget_concurrency)
             run = next((parent for parent in a.source.resolve().parents if (parent / 'manifest.json').is_file()), None)
             require(run is not None, 'source must belong to a run with manifest.json')
             plan['timingRun'] = str(run)
-            plan['timingStage'] = 'presentation' if 'slices' in source else 'generation'
+            plan['timingStage'] = ('presentation' if 'slices' in source else
+                                   'input' if plan['tasks'][0]['taskType'] == 'source-extraction' else
+                                   'exploration' if plan['tasks'][0]['taskType'] == 'impact-exploration' else 'generation')
 
             with locked(a.plan.with_suffix('.lock')):
                 require(not a.plan.exists() or read(a.plan, {}) == plan, 'changed queue plan; use a new path')

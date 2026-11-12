@@ -58,7 +58,8 @@ class ReviewTableTest(unittest.TestCase):
             self.assertEqual(packet['acs'], [files['acs.json'][0], files['acs.json'][2]])
             self.assertEqual(packet['scenarios'], [files['scenarios.json'][0], files['scenarios.json'][2]])
             self.assertEqual(packet['impact'], files['impact-analysis.json'])
-            self.assertEqual(packet['semantic'], files['semantic-review.json'])
+            self.assertNotIn('semantic', packet)
+            self.assertNotIn('cases/semantic-review.json', packet['sourceArtifacts'])
             self.assertEqual(len(packet['caseIndex']), 3)
             for ref, digest in packet['sourceArtifacts'].items():
                 self.assertEqual(digest, hashlib.sha256((root / ref).read_bytes()).hexdigest())
@@ -73,7 +74,7 @@ class ReviewTableTest(unittest.TestCase):
             (root / 'cases/semantic-review.json').unlink()
             result = subprocess.run(command + ['C1'], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIsNone(json.loads(result.stdout)['semantic'])
+            self.assertNotIn('semantic', json.loads(result.stdout))
 
     def test_review_workbook_and_internal_trace(self):
         with tempfile.TemporaryDirectory() as tmp:

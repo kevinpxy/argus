@@ -43,6 +43,61 @@ class SchedulerTests(unittest.TestCase):
             self.assertNotEqual(third["taskId"], second["taskId"])
             self.assertEqual(queue.operate("status")["tasks"][second["taskId"]]["status"], "running")
 
+    def test_exploration_uses_dynamic_limits_and_refills_ready_tasks(self):
+        source = {"tasks": [{"taskId": f"E{i}", "attempt": 1, "objectIds": [f"O{i}"],
+                             "dependsOn": ["E0"] if i == 5 else []}
+                            for i in range(6)]}
+        plan = scheduler.design_plan(source, "explore", host_slots=5, budget_concurrency=4)
+        self.assertEqual(plan["generationConcurrency"], 4)
+        self.assertEqual(plan["tasks"][0]["taskType"], "impact-exploration")
+        self.assertEqual(plan["tasks"][0]["outputs"], ["E0/1.json"])
+        self.assertEqual(scheduler.design_plan(source, "explore", host_slots=2,
+                                             budget_concurrency=6)["generationConcurrency"], 2)
+        path = self.root / "explore.json"
+        path.write_text(json.dumps(plan))
+        queue = Queue(path, self.root / "state.json", self.leases)
+        claims = [queue.operate("claim", worker=f"W{i}") for i in range(4)]
+        self.assertTrue(all(claims))
+        self.assertNotIn("E5", {claim["taskId"] for claim in claims})
+        self.assertIsNone(queue.operate("claim", worker="extra"))
+        first = claims[0]
+        self.finish(queue, first)
+        self.assertIsNotNone(queue.operate("claim", worker=first["worker"]))
+        self.assertEqual(sum(row["status"] == "running"
+                             for row in queue.operate("status")["tasks"].values()), 4)
+        for limit in (0, -1, True):
+            with self.assertRaises(ValueError):
+                scheduler.design_plan(source, "explore", host_slots=limit)
+
+    def test_source_extraction_prepare_preserves_packet_and_real_input_timing(self):
+        (self.root / "manifest.json").write_text(json.dumps({
+            'timing': {'input': {'startedAt': '2026-11-12T00:00:00+00:00'}}}))
+        source = self.root / "source-plan.json"
+        source.write_text(json.dumps({"tasks": [
+            {"taskId": f"S{i}", "blockIds": [f"B{i}"], "dependsOn": [],
+             "packet": f"packets/S{i}.json", "result": f"results/S{i}.json"}
+            for i in range(5)]}))
+        plan_path = self.root / "queue.json"
+        result = subprocess.run([sys.executable, '-B', str(Path(scheduler.__file__)),
+                                 str(plan_path), str(self.root / "state.json"), "prepare",
+                                 "--leases", str(self.leases), "--source", str(source),
+                                 "--run-id", "r", "--host-slots", "5", "--budget-concurrency", "3"],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        plan = json.loads(plan_path.read_text())
+        self.assertEqual(plan['generationConcurrency'], 3)
+        self.assertEqual(plan['timingStage'], 'input')
+        self.assertEqual(plan['tasks'][0]['outputs'], ['results/S0.json'])
+        self.assertEqual(plan['tasks'][0]['inputs'], ['packets/S0.json'])
+        self.assertEqual(plan['tasks'][0]['taskType'], 'source-extraction')
+        queue = Queue(plan_path, self.root / 'state.json', self.leases)
+        claim = queue.operate('claim', worker='source-worker')
+        self.finish(queue, claim)
+        timing = json.loads((self.root / 'manifest.json').read_text())['timing']['input']
+        self.assertEqual(timing['startedAt'], '2026-11-12T00:00:00+00:00')
+        self.assertNotIn('endedAt', timing)
+        self.assertIn(str(plan_path.resolve()), timing['queues'])
+
     def test_timing_keeps_failed_attempt_start(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

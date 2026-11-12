@@ -83,9 +83,9 @@ PRD 输入时，主 Agent 先核对来源采集完成的初步来源清单和变
 
 复杂度用于确定分片边界和工作量，不作为并行开关。至少存在两个可基于当前快照独立读取证据的就绪任务时，按[统一派发规则](../../argus/references/scheduling.md#所有子-agent-的派发规则)并行探索。只有一个就绪任务、单槽位或预算限制时采用单 Agent 并记录原因；依赖证据不足时先继续发现，保留 unknown，不能把未发现当作简单或不相关。暂不可拆分时追踪至可拆分边界，出现独立就绪任务即补位。单 Agent 仍完整执行六维检查。
 
-该规则是调度条件，不给业务结论打分。依赖相关性、规则支持和义务等价等语义判断沿用 decision-router 的集中题目与概率阈值，独立问题批量提交；证据不足先补证据，不以多数票决定事实。
+主 Agent 根据来源定位、调用链和任务输出核对依赖相关性、规则支持及义务等价；证据不足先补证据，未决冲突保留待确认，不新增语义评分或重评门禁。
 
-PRD 快照冻结后，来源清单和代码索引并行。采集只做快照和 sourceUnits；索引只依赖 PRD 原文里的对象、方法和契约名，不等 source_inventory 结束。索引墙钟 3 分钟，到点交出已命中的 `文件:行号` 和未命中符号。被测检出含 `.codegraph/` 时，索引用一次 `codegraph_explore`：`query` 写这条链上的符号，`projectPath` 指含索引的检出。一次调用拿调用路径和带行号的源码，收成保留必要上下文的窗口。没有 `.codegraph/` 时做一次限定目录检索。先看 `rg --version`，输出含 ripgrep 才用 `rg`；否则用 `grep -n`。有的宿主把 `rg` 接成别的 grep。探索任务在该对象的行号写入任务书之后才派发。清单缺口仍阻断最终冻结。索引和探索派发前运行 `python3 <argus>/scripts/dispatch.py <runConfigPath> generation`，只传它打印的非 null 参数。generation 绑定为宿主已发现的快速模型，effort 取该模型关闭思考的档位；目录里没有关闭档时用它列出的最低档。不在任务书里另写模型名。已派发的 worker 保持原模型。
+PRD 快照冻结后，来源清单和代码索引并行。采集只做快照和 sourceUnits；索引只依赖 PRD 原文里的对象、方法和契约名，不等来源提取与清单核对结束。索引墙钟 3 分钟，到点交出已命中的 `文件:行号` 和未命中符号。被测检出含 `.codegraph/` 时，索引用一次 `codegraph_explore`：`query` 写这条链上的符号，`projectPath` 指含索引的检出。一次调用拿调用路径和带行号的源码，收成保留必要上下文的窗口。没有 `.codegraph/` 时做一次限定目录检索。先看 `rg --version`，输出含 ripgrep 才用 `rg`；否则用 `grep -n`。有的宿主把 `rg` 接成别的 grep。探索任务在该对象的行号写入任务书之后才派发。清单缺口仍阻断最终冻结。索引和探索派发前运行 `python3 <argus>/scripts/dispatch.py <runConfigPath> generation`，只传它打印的非 null 参数。generation 绑定为宿主已发现的快速模型，effort 取该模型关闭思考的档位；目录里没有关闭档时用它列出的最低档。不在任务书里另写模型名。已派发的 worker 保持原模型。
 
 ## 3. 派发只读任务
 
@@ -99,7 +99,7 @@ PRD 快照冻结后，来源清单和代码索引并行。采集只做快照和 
 
 主 Agent 在派发前把索引写进任务书。按对象与来源复杂度选取已经核对的 `文件:起始-结束` 窗口，数量和跨度由支持结论所需上下文决定。没有行号的对象先留在索引任务，不派给探索 worker。新发现由主 Agent 汇入索引，记录覆盖边界与未搜索区域，不作为完整性证明。
 
-探索任务按互斥的 objectId 切分，每任务 4 到 5 个对象。同一对象和同一调用链只进一个任务；跨任务的边写成 handoff，不在两个任务里各查一遍。`plan.json` 的每个 task 写 `objectIds`。任务书只传本任务的窗口、对象和来源定位，不继承完整探索历史。
+探索任务按互斥的 objectId 切分；按对象复杂度、调用链体量和预计耗时组合，短小对象可合并，大对象可单独成片。同一对象和同一调用链只进一个任务；跨任务的边写成 handoff，不在两个任务里各查一遍。`plan.json` 的每个 task 写 `objectIds`。任务书只传本任务的窗口、对象和来源定位，不继承完整探索历史。
 
 计划写好后，按任务生成任务包，不手写契约字段：
 
@@ -107,13 +107,19 @@ PRD 快照冻结后，来源清单和代码索引并行。采集只做快照和 
 python3 <prd-to-cases>/scripts/generation.py packet --task <taskId> --plan <plan.json> --baseline <基线工作树> --run <runDir> --prd <相对 PRD> --source-id <ID> --out cases/exploration/packets/<taskId>.json
 ```
 
-packet 从 `assemble_baseline.py` 与 `merge_impact_candidates.py` 的同一份常量写出必填字段、ID 规则、`evidenceRef` 的分号字符串形状、`emptyFields`（含 reviewRef、approvalRef 留空的理由）、`copyVerbatim.sources`、窗口原文和一份最小回执。run 里已有 `cases/acs.json` 时，包里带 `acCatalog`；预期已明的义务在这份回执里写 `acIds`，不要等合并后再回填。worker 把回执写到 `packet.output`，然后原样运行 `packet.checkCommand`。失败只改这份回执。`emptyFields` 已冻结，除 `acCatalog` 要求填写的 acIds 外，留空合法，不再询问主 Agent。`windows[].text` 是必要范围的原文，`evidenceRef` 使用其中的字面量，sourceUnits 按实际业务义务组织。全部 worker 返回后运行 `python3 <prd-to-cases>/scripts/merge_impact_candidates.py --stat --plan <plan.json> --run <runDir>`。缺失或 0 字节用同一 packet 重派，再运行合并命令。在途探索任务不超过主技能「分片并发」。
+packet 从 `assemble_baseline.py` 与 `merge_impact_candidates.py` 的同一份常量写出必填字段、ID 规则、`evidenceRef` 的分号字符串形状、`emptyFields`（含 reviewRef、approvalRef 留空的理由）、`copyVerbatim.sources`、窗口原文和一份最小回执。run 里已有 `cases/acs.json` 时，包里带 `acCatalog`；预期已明的义务在这份回执里写 `acIds`，不要等合并后再回填。worker 把回执写到 `packet.output`，然后原样运行 `packet.checkCommand`。失败只改这份回执。`emptyFields` 已冻结，除 `acCatalog` 要求填写的 acIds 外，留空合法，不再询问主 Agent。`windows[].text` 是必要范围的原文，`evidenceRef` 使用其中的字面量，sourceUnits 按实际业务义务组织。全部 worker 返回后运行 `python3 <prd-to-cases>/scripts/merge_impact_candidates.py --stat --plan <plan.json> --run <runDir>`。缺失或 0 字节用同一 packet 重派，再运行合并命令。在途探索任务按「当前独立就绪任务数、宿主实际可用 Agent 槽位、冻结预算允许并发数、显式配置上限（如有）」取最小值，不设固定 2 个上限。计划就绪后接入共享持久队列：
+
+```text
+python3 <argus>/scripts/scheduler.py <runDir>/cases/exploration/queue/plan.json <runDir>/cases/exploration/queue/state.json prepare --leases <机器级leases> --source <runDir>/cases/exploration/plan.json --run-id <runId> --host-slots <实际可用槽位> --budget-concurrency <冻结预算允许数>
+```
+
+队列目录先由协调者创建。该适配器把 `objectIds` 任务识别为只读影响探索（不是 UI 探索），独占输出为 `<taskId>/<attempt>.json`，保持原探索回执目录和 `dependsOn`；claim/finish 自动写真实 exploration 阶段计时。首次等待前把可启动任务派满；每个回执验收并确认 worker 停止后立即 finish、claim 补位，不等待整批最慢任务。宿主槽位减少时少启动，恢复后在冻结上限内补位，预算或上限增加须按新计划规则处理。记录每次槽位、预算、就绪数和实际并发，不能把计划并发当实际执行数。
 
 worker 只读这份任务包。已经附上原文的窗口不再执行 `sed`。shell 不超过 25 次。每条 check 按复杂度提供证据；已足以说明受影响或不受影响后停止，不再逐个调用者翻文件。点名窗口里没有该符号时，允许一次限定目录的检索（`rg --version` 含 ripgrep 才用 `rg`，否则 `grep -n`）；仍没有则写入 handoff。不从 `/` 或 `$HOME` 递归搜索，禁止 `git show <SHA>:<path>`。路径不存在时回报具体缺口，由主 Agent 核对后补发，不能猜测路径或忽略依赖。`sources` 原样复制 `copyVerbatim.sources`。
 
 墙钟 6 分钟。到点把已完成的对象写入回执，`status` 为 `partial`，并列出未完成的 objectId 与 dimension。主 Agent 只补这些缺口。partial 不能当作探索完成。
 
-结构化回执顶层包含 `schemaVersion: 1`、`taskId`、正整数 `attempt`、与派发一致的 `inputHash`、`status`（`complete` 或 `partial`），以及 `sources`、`sourceUnits`、`objects`、`checks`、`obligations`、`handoffs` 六个数组（无项填空数组）。字段按 [回执模板](exploration-receipt.template.json) 填写，不改键名。标识带本任务前缀：`sourceUnits` 为 `<taskId>-U<n>`，`checks` 为 `<taskId>-C<n>`，`obligations` 为 `<taskId>-OB-<n>`，`handoffs` 为 `<taskId>-H<n>`，n 从 1 开始。`objects.objectId` 只用计划分配给本任务的 objectId。`disposition` 只能是 `covered`、`not_applicable`、`unknown`、`out_of_scope`。kind 为 prd 的 `sourceRef` 写 `run://` 加本 run 相对路径。候选可以有待确认字段，不能标成已批准。`checks.dimension` 只能是 `data`、`inflight`、`lifecycle`、`permission`、`side_effect`、`ordering`。可测性、夹具和执行成本写入 handoffs，不写入 checks，也不要使用 `kind` 或 `result` 字段。每个 handoff 包含唯一 `handoffId`、生产者、接收任务、依赖路径、证据定位和未决问题；无接收任务或未闭环保留未知。证据内容只写一次，其他项引用可定位的来源或回执，不复制长段源码。
+结构化回执顶层包含 `schemaVersion: 1`、`taskId`、正整数 `attempt`、与派发一致的 `inputHash`、`status`（`complete` 或 `partial`），以及 `sources`、`sourceUnits`、`objects`、`checks`、`obligations`、`handoffs`、`candidatePaths` 七个数组（无项填空数组）。字段按 [回执模板](exploration-receipt.template.json) 填写，不改键名。标识带本任务前缀：`sourceUnits` 为 `<taskId>-U<n>`，`checks` 为 `<taskId>-C<n>`，`obligations` 为 `<taskId>-OB-<n>`，`handoffs` 为 `<taskId>-H<n>`，n 从 1 开始。`objects.objectId` 只用计划分配给本任务的 objectId。`disposition` 只能是 `covered`、`not_applicable`、`unknown`、`out_of_scope`。kind 为 prd 的 `sourceRef` 写 `run://` 加本 run 相对路径。候选可以有待确认字段，不能标成已批准。`checks.dimension` 只能是 `data`、`inflight`、`lifecycle`、`permission`、`side_effect`、`ordering`。可测性、夹具和执行成本写入 handoffs，不写入 checks，也不要使用 `kind` 或 `result` 字段。每个 handoff 包含唯一 `handoffId`、生产者、接收任务、依赖路径、证据定位和未决问题；无接收任务或未闭环保留未知。证据内容只写一次，其他项引用可定位的来源或回执，不复制长段源码。
 
 主 Agent 写 `cases/exploration/plan.json`，包含 `schemaVersion: 1`、绑定冻结来源与任务输入的 `inputHash` 和 `tasks: [{taskId, attempt, objectIds, windows: [{objectId, refs}]}]`，每次重派更新当前 attempt。基线六维是分母下限，允许用可选 `extraDimensions: [{key, question}]` 追加本需求特有的维度（如 `compat` 存量兼容、`idempotency` 重试幂等）：`key` 不能与基线重名，`question` 写清它回答什么，10 字以上。分母只许增不许减——`plan` 减维、改名或覆盖基线都会被拒绝，`phase_gate` 也拒绝少于基线六维的 `impact-analysis.json`。`windows` 按来源复杂度选择已核对的 `文件:起始-结束`。短文档或单一规则可用一个完整窗口，跨模块、分支或调用链按需要增加窗口；以足够判断业务义务为准，不凑数量、不人为截断上下文。无源码时引用冻结文档窗口；没有可用来源时登记真实缺口。校验器只检查对象关联和有效行号，不限制数量、行跨度或理由字数。收到回执立即运行 `python3 <prd-to-cases>/scripts/merge_impact_candidates.py <plan.json> <当前回执...>`，将输出保存为候选汇总；未收到全部回执时允许 BLOCKED 的部分结果供局部整理。程序检查当前任务、attempt、输入指纹、数组/ID、`dimension`、证据条数和行跨度、任务 `objectIds`、索引窗口以及 partial 状态，按同 ID 且内容完全相同合并并保留任务映射；不同内容保留全部版本并阻断，不能按 ID、文本相似度或程序输出判定业务等价。它还核对每个声明对象的六维（加计划的扩展维度）结论：有 check 的格子若结论是 `not_applicable`/`out_of_scope`，理由简明说清为什么该维度不受影响，否则 BLOCKED。空格不再逐格阻断，而是登记成具名缺口：缺格率不超过三分之一时输出 `gaps`（每项 `GAP-<objectId>-<dimension>`），超过三分之一仍 BLOCKED，理由是先查完对象再登记。同一对象可写一条 `dimensions: [..]` 合并豁免无关联维度，但 `data`、`permission` 不许合并、一次最多 3 维、理由同样要写清，因为它们才是产生用例的维度。它不验证完整 schema、证据真实性、交接闭环或语义，也不生成最终基线；主 Agent 核验这些事项。证据真实性由 `python3 <prd-to-cases>/scripts/verify_evidence.py <merged.json> --baseline <基线工作树> --run <runDir>` 打开每条 `文件:行` 核对路径与行号，结果写 `cases/exploration/evidence-check.json`，`failed` 必须为 0。不要运行覆盖脚本。历史 Markdown 回执按原流程恢复，不转换成虚假的新回执。
 

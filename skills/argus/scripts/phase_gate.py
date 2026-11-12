@@ -93,7 +93,8 @@ class Gate:
 
         self.gaps.extend(draft_gaps(self.run_dir, None))
         self.dispatch()
-        self.semantic()
+        self._assertion_quality()
+        self._pending_items()
         for name, result in case_gates(self.run_dir, None).items():
             self.gaps.extend(f"{name}: {gap}" for gap in result["gaps"])
         self.presentation_delivery()
@@ -111,7 +112,7 @@ class Gate:
                 start = datetime.fromisoformat(slot["startedAt"])
                 end = datetime.fromisoformat(slot["endedAt"])
                 self.need(end > start, f"{stage} 计时必须覆盖实际工作区间")
-                if stage in ("generation", "presentation"):
+                if stage in ("exploration", "generation", "presentation"):
                     queue_ref = slot.get("queueStateRef")
                     queue_plan_ref = slot.get("queuePlanRef")
                     self.need(bool(queue_ref and queue_plan_ref), f"{stage} 缺少实际领取队列计时证据")
@@ -128,7 +129,8 @@ class Gate:
                                   and plan.get("timingStage") == stage,
                                   f"{stage} 队列不属于本 run/阶段")
                         round_id = str((self.manifest.get("presentation") or {}).get("round", "1"))
-                        source_ref = ("cases/generation/plan.json" if stage == "generation" else
+                        source_ref = ("cases/exploration/plan.json" if stage == "exploration" else
+                                      "cases/generation/plan.json" if stage == "generation" else
                                       f"cases/presentation/{round_id}/plan.json")
                         source = read_json(safe_path(self.run_dir, source_ref)) or {}
                         from scheduler import design_plan
@@ -299,62 +301,6 @@ class Gate:
         failures = [item for item in evidence.get("failures") or [] if isinstance(item, dict)]
         for item in failures[:10]:
             self.gaps.append(f"证据真实性：{item.get('id')} {item.get('reason')}（{item.get('evidenceRef')}）")
-
-    def _semantic_review(self, _cases: list) -> None:
-        """语义审查必须由 decision-router 的 Jev 回执证明，不接受散文自述。"""
-        review = read_json(self.run_dir / "cases/semantic-review.json")
-        if not self.need(isinstance(review, dict) and bool(review), "缺少 cases/semantic-review.json（Jev 语义审查回执）"):
-            return
-        self.need(bool(review.get("model")), "semantic-review 缺少 model 标识")
-        definitions = read_json(Path(__file__).resolve().parents[2] / "decision-router/references/questions.json")
-        self.need(review.get("questionSetVersion") == definitions["questionSetVersion"], "语义题集版本不匹配")
-        hashes = semantic_subject_hashes(self.run_dir)
-        self.need(review.get("inputHash") == digest(hashes), "语义审查输入已变化或缺少绑定")
-        pass_at = definitions["thresholds"]["noulYes"]
-        repair_path = self.run_dir / "cases/semantic-repair/manifest.json"
-        repair = read_json(repair_path) if repair_path.is_file() else {}
-        repair_actions = {(item.get("group"), item.get("caseId")): item
-                          for item in (repair.get("actions") or []) if isinstance(item, dict)}
-        for group, expected in hashes.items():
-            verdicts = review.get(group, {})
-            if not self.need(isinstance(verdicts, dict) and set(verdicts) == set(expected),
-                             "语义审查主体不完整：" + group):
-                continue
-            for ident, verdict in verdicts.items():
-                label = group + "/" + ident
-                self.need(verdict.get("subjectHash") == expected[ident], "语义主体已变化：" + label)
-                score = verdict.get("final")
-                valid = type(score) in (int, float) and 0 <= score <= 1
-                self.need(valid, "语义概率无效：" + label)
-                action = repair_actions.get((group, ident)) or repair_actions.get(("cases", ident))
-                resolved = valid and score >= pass_at
-                if valid and score < pass_at and isinstance(action, dict):
-                    if action.get("disposition") == "repaired":
-                        post = action.get("postFinal")
-                        resolved = type(post) in (int, float) and pass_at <= post <= 1
-                    elif action.get("disposition") == "falsePositive":
-                        evidence_ref = str(action.get("evidenceRef") or "")
-                        evidence_path = safe_path(self.run_dir, evidence_ref) if evidence_ref else None
-                        resolved = bool(str(action.get("reviewer") or "").strip()
-                                        and evidence_path is not None and evidence_path.is_file()
-                                        and action.get("evidenceHash") == file_hash(evidence_path))
-                self.need(valid and resolved, "语义审查低分未处理：" + label)
-                ref = verdict.get("evidenceRef")
-                if self.need(isinstance(ref, str) and bool(ref), "缺少语义回执：" + label):
-                    path = safe_path(self.run_dir, ref)
-                    self.need(path.is_file() and verdict.get("evidenceHash") == file_hash(path),
-                              "语义回执不存在或已变化：" + label)
-
-    def semantic(self) -> None:
-        """Design review accepts draft cases without requiring scripts or a browser."""
-        cases = read_json(self.run_dir / "cases/cases.json")
-        if not self.need(isinstance(cases, list) and bool(cases), "缺少设计用例"):
-            return
-        for case in cases:
-            validate_steps(case.get("steps"), case.get("assertions"))
-        self._assertion_quality()
-        self._pending_items()
-        self._semantic_review(cases)
 
     def _assertion_quality(self) -> None:
         """断言写不出可观察结果就是用例不准，设计评审和出表前各拦一次。"""
@@ -586,7 +532,6 @@ PHASES = {
     "target": "target",
     "dispatch": "dispatch",
     "cases": "cases",
-    "semantic": "semantic",
     "presentation": "presentation_delivery",
     "scripts": "scripts",
     "publish": "publish",
@@ -595,142 +540,6 @@ PHASES = {
     "report": "report",
 }
 
-
-SEMANTIC_GROUPS = {
-    "sources": "source_inventory",
-    "impacts": "impact_evidence",
-    "cases": "mapping",
-    "realization": "scenario_realization",
-    "ruleSupport": "rule_support",
-}
-JUDGED_SOURCE_KINDS = {"prd", "history", "contract", "business_rule"}
-SLICE_SKIP = {"reviewRef", "reviewStatus", "approvalRef", "semanticReview", "automationRef"}
-
-
-def _strip_slice(value):
-    if isinstance(value, list):
-        return [_strip_slice(item) for item in value]
-    if isinstance(value, dict):
-        return {key: _strip_slice(item) for key, item in value.items() if key not in SLICE_SKIP}
-    return value
-
-
-def semantic_documents(run_dir):
-    docs = {name: read_json(run_dir / "cases" / f"{name}.json")
-            for name in ("impact-analysis", "acs", "scenarios", "cases")}
-    if any(value is None for value in docs.values()):
-        raise ValueError("missing semantic review inputs")
-    if not isinstance(docs["impact-analysis"], dict) or not all(isinstance(docs[name], list) for name in ("acs", "scenarios", "cases")):
-        raise ValueError("missing semantic review inputs")
-    return docs
-
-
-def source_content(run_dir, source):
-    ref = source.get("sourceRef") if isinstance(source, dict) else None
-    if isinstance(ref, str) and ref.startswith("run://"):
-        try:
-            path = safe_path(run_dir, ref.removeprefix("run://").split(":", 1)[0])
-            data = path.read_bytes()
-            expected = source.get("sourceHash")
-            if expected and hashlib.sha256(data).hexdigest() != expected:
-                return ""
-            return data.decode("utf-8")
-        except (OSError, ValueError, UnicodeDecodeError):
-            return ""
-    content = source.get("sourceContent") if isinstance(source, dict) else None
-    if isinstance(content, str) and content.strip():
-        return content
-    source_id = source.get("sourceId") if isinstance(source, dict) else None
-    path = run_dir / "cases" / "source-collection" / f"{source_id}.txt"
-    if source_id and path.is_file():
-        return path.read_text(encoding="utf-8")
-    return ""
-
-
-def semantic_document_hash(run_dir):
-    """Whole-document binding for batch plans that predate subjectHash."""
-    docs = semantic_documents(run_dir)
-    legacy = dict(docs)
-    legacy["cases"] = [{key: value for key, value in case.items() if key not in SLICE_SKIP}
-                       for case in docs["cases"] if isinstance(case, dict)]
-    return digest(legacy)
-
-
-def semantic_subject_hashes(run_dir):
-    """Hash only the business slice each semantic subject is judged on."""
-    docs = semantic_documents(run_dir)
-    impact = docs["impact-analysis"]
-    ac_by_id = {row.get("acId"): row for row in docs["acs"] if isinstance(row, dict) and row.get("acId")}
-    scenario_by_id = {row.get("scenarioId"): row for row in docs["scenarios"] if isinstance(row, dict) and row.get("scenarioId")}
-    units = [row for row in impact.get("sourceUnits") or [] if isinstance(row, dict)]
-    obligations = [row for row in impact.get("obligations") or [] if isinstance(row, dict)]
-    objects = {row.get("objectId"): row for row in impact.get("objects") or [] if isinstance(row, dict) and row.get("objectId")}
-    hashes = {group: {} for group in SEMANTIC_GROUPS}
-    for source in impact["sources"]:
-        if not isinstance(source, dict) or source.get("kind") not in JUDGED_SOURCE_KINDS:
-            continue
-        sid = source["sourceId"]
-        hashes["sources"][sid] = digest({
-            "source": _strip_slice(source),
-            "content": source_content(run_dir, source),
-            "units": [_strip_slice(row) for row in units if sid in (row.get("sourceIds") or [])],
-            "obligations": [_strip_slice(row) for row in obligations if sid in (row.get("sourceIds") or [])],
-        })
-    for check in impact["checks"]:
-        if not isinstance(check, dict):
-            continue
-        obligation_ids = set(check.get("obligationIds") or [])
-        hashes["impacts"][check["checkId"]] = digest({
-            "check": _strip_slice(check),
-            "change": _strip_slice(objects.get(check.get("objectId"))),
-            "obligations": [_strip_slice(row) for row in obligations if row.get("obligationId") in obligation_ids],
-        })
-    for case in docs["cases"]:
-        if not isinstance(case, dict):
-            continue
-        ac_ids = set()
-        linked = []
-        for scenario_id in case.get("scenarioIds") or []:
-            scenario = scenario_by_id.get(scenario_id)
-            if not isinstance(scenario, dict):
-                continue
-            linked.append(_strip_slice(scenario))
-            ac_ids.update(scenario.get("acIds") or [])
-        bound = {row.get("obligationId") for row in obligations if set(row.get("acIds") or []) & ac_ids}
-        piece = digest({
-            "case": _strip_slice(case),
-            "scenarios": linked,
-            "acs": [_strip_slice(ac_by_id[ac_id]) for ac_id in sorted(ac_ids) if ac_id in ac_by_id],
-            "obligations": [_strip_slice(row) for row in obligations if row.get("obligationId") in bound],
-            "units": [_strip_slice(row) for row in units if set(row.get("obligationIds") or []) & bound],
-        })
-        for group in ("cases", "realization", "ruleSupport"):
-            hashes[group][case["caseId"]] = piece
-    return hashes
-
-
-def semantic_input_hash(run_dir):
-    return digest(semantic_subject_hashes(run_dir))
-
-
-def semantic_contract():
-    definitions = read_json(Path(__file__).resolve().parents[2] / "decision-router/references/questions.json")
-    contract = definitions["textStateContract"]
-    return {
-        "questionSetVersion": definitions["questionSetVersion"],
-        "noulYes": definitions["thresholds"]["noulYes"],
-        "maxBytes": contract["maxBytes"],
-        "groups": SEMANTIC_GROUPS,
-        "evidence": {
-            "mapping": contract["mappingRequired"],
-            "reviewRequired": contract["reviewRequired"],
-            "ruleSupport": "非空 evidence，包含该用例关联义务的 text、expected 和验收条件",
-        },
-        "inputHash": "各主体判定切片的哈希。reviewStatus、semanticReview、automationRef、reviewRef、approvalRef 不计入",
-        "verdict": ["final", "evidenceRef", "evidenceHash", "subjectHash", "acceptedReason"],
-        "batch": "prepare 按 build_request 的完整请求拆批，单批必须小于 maxBytes。只重跑 subjectHash 失配的批次。assemble 在 final、evidenceRef、evidenceHash 未变时保留 acceptedReason",
-        "order": "用例合并后做一轮语义审查，只补原文已经写明的遗漏并重判新增主体。人工评审通过即接受执行",
-    }
 
 
 def complete_design(run_dir):
@@ -755,19 +564,12 @@ def main() -> int:
     parser.add_argument("run_dir", nargs="?", type=Path, help="run 目录")
     parser.add_argument("--phase", required=True, choices=sorted(PHASES), help="要检查的阶段门禁")
     parser.add_argument("--json", action="store_true", help="以 JSON 输出")
-    parser.add_argument("--contract", action="store_true", help="打印 semantic 门禁契约后退出")
     parser.add_argument("--complete", action="store_true", help="design 通过后保存完成状态")
     args = parser.parse_args()
     if args.complete and args.phase != "design":
         parser.error("--complete requires --phase design")
-    if args.contract:
-        if args.phase != "semantic":
-            print("contract 只用于 semantic", file=sys.stderr)
-            return 1
-        print(json.dumps(semantic_contract(), ensure_ascii=False, indent=2))
-        return 0
     if args.run_dir is None:
-        parser.error("run_dir is required unless --contract is set")
+        parser.error("run_dir is required")
 
     run_dir = args.run_dir.expanduser().resolve()
     if not run_dir.is_dir():

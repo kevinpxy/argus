@@ -421,6 +421,7 @@ def minimal_sample(task, plan, source, windows):
     return {
         "schemaVersion": 1, "taskId": task_id, "attempt": task["attempt"],
         "inputHash": plan["inputHash"], "status": "complete", "sources": [source],
+        "candidatePaths": [],
         "sourceUnits": [{
             "schemaVersion": 1, "unitId": f"{task_id}-U1", "sourceIds": [source["sourceId"]],
             "sourceExcerpt": "替换成冻结来源中的原文。", "evidenceRef": "cases/sources/prd.md:1",

@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""Normalize frozen sources, slice independent extraction packets, check full coverage."""
+import argparse
+import csv
+import io
+import json
+import re
+import subprocess
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from source_snapshot import digest, write_once
+
+
+def normalized(path):
+    suffix = path.suffix.lower()
+    if suffix == '.pdf':
+        text = subprocess.run(['pdftotext', '-layout', str(path), '-'], check=True,
+                              capture_output=True).stdout.decode('utf-8')
+        pages = text.split('\f')
+        if pages and not pages[-1].strip():
+            pages.pop()
+        for page, content in enumerate(pages, 1):
+            if not content.strip():
+                raise ValueError(f'PDF 第 {page} 页无文本，须 OCR 并核验')
+            for line, value in enumerate(content.splitlines(), 1):
+                yield value, {'page': page, 'line': line}
+    elif suffix == '.docx':
+        ns = {'w': 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+        with zipfile.ZipFile(path) as archive:
+            root = ET.fromstring(archive.read('word/document.xml'))
+        paragraph, table = 0, 0
+        for node in root.find('w:body', ns):
+            if node.tag == '{' + ns['w'] + '}p':
+                paragraph += 1
+                yield ''.join(node.itertext()), {'paragraph': paragraph}
+            elif node.tag == '{' + ns['w'] + '}tbl':
+                table += 1
+                for row, tr in enumerate(node.findall('w:tr', ns), 1):
+                    yield '\t'.join(''.join(tc.itertext()) for tc in tr.findall('w:tc', ns)), {'table': table, 'row': row}
+    elif suffix in {'.csv', '.tsv'}:
+        reader = csv.reader(io.StringIO(path.read_text(encoding='utf-8-sig')),
+                            delimiter='\t' if suffix == '.tsv' else ',')
+        for row, cells in enumerate(reader, 1):
+            yield '\t'.join(cells), {'row': row, 'lineEnd': reader.line_num}
+    elif suffix == '.xlsx':
+        from openpyxl import load_workbook
+        workbook = load_workbook(path, read_only=True, data_only=False)
+        try:
+            for sheet in workbook:
+                for row, values in enumerate(sheet.iter_rows(values_only=True), 1):
+                    yield '\t'.join('' if value is None else str(value) for value in values), {'sheet': sheet.title, 'row': row}
+        finally:
+            workbook.close()
+    elif suffix == '.json':
+        rows = json.loads(path.read_text(encoding='utf-8'))
+        if not isinstance(rows, list) or not rows:
+            raise ValueError('连接器 JSON 须为非空 [{text, locator}] 内容块数组')
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get('text'), str) or not isinstance(row.get('locator'), dict) or not row['locator']:
+                raise ValueError('连接器内容块缺少 text 或 locator')
+            yield row['text'], row['locator']
+    elif suffix in {'.md', '.txt'}:
+        for line, value in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
+            yield value, {'line': line}
+    else:
+        raise ValueError('支持 PDF/DOCX/Markdown/TXT/CSV/TSV/XLSX 或连接器内容块 JSON；其他格式先转换并保留定位')
+
+
+def encoded(value):
+    return (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode()
+
+
+def store(path, value):
+    write_once(path, encoded(value))
+
+
+def context_for(blocks, group):
+    first = blocks.index(group[0])
+    last = first + len(group)
+    headers = []
+    for index, block in enumerate(blocks[:last]):
+        locator = block['locator']
+        is_header = locator.get('row') == 1 or (index + 1 < len(blocks) and
+            bool(re.match(r'^\s*\|?\s*:?-{3,}', blocks[index + 1]['text'])))
+        if is_header and (block['heading'] == group[0]['heading'] or
+                          any(block['locator'].get(key) == member['locator'].get(key)
+                              for member in group for key in ('sheet', 'table') if key in block['locator'])):
+            headers.append({'blockId': block['blockId'], 'text': block['text'][:2000], 'locator': locator})
+    def neighbor(index):
+        if index < 0 or index >= len(blocks):
+            return None
+        block = blocks[index]
+        return {'blockId': block['blockId'], 'text': block['text'][:1000], 'locator': block['locator']}
+    return {'precedingHeading': group[0]['heading'], 'previous': neighbor(first - 1),
+            'next': neighbor(last), 'tableHeaders': headers[-4:]}
+
+
+def prepare(source, source_id, out, max_chars):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', source_id) or max_chars < 1:
+        raise ValueError('source-id 须为安全标识，max-chars 须为正整数')
+    source = source.resolve()
+    blocks, heading, line = [], '', 1
+    for original, locator in normalized(source):
+        if not original.strip():
+            continue
+        match = re.match(r'^\s{0,3}#{1,6}\s+(.+)', original)
+        if match:
+            heading = match.group(1).strip()
+        end = line + original.count('\n')
+        blocks.append({'blockId': f'{source_id}-B{len(blocks) + 1:05d}', 'text': original,
+                       'heading': heading, 'locator': locator, 'normalizedLine': line, 'normalizedLineEnd': end})
+        line = end + 1
+    if not blocks:
+        raise ValueError('来源无可提取文本，须补采集或 OCR 核验')
+    text_bytes = ('\n'.join(block['text'] for block in blocks) + '\n').encode()
+    slices, current, size = [], [], 0
+    for block in blocks:
+        if current and (size + len(block['text']) > max_chars or block['heading'] != current[-1]['heading']):
+            slices.append(current)
+            current, size = [], 0
+        current.append(block)
+        size += len(block['text'])
+    if current:
+        slices.append(current)
+    tasks = []
+    for number, group in enumerate(slices, 1):
+        task_id = f'{source_id}-extract-{number:03d}'
+        tasks.append({'taskId': task_id, 'blockIds': [block['blockId'] for block in group],
+                      'dependsOn': [], 'packet': f'packets/{task_id}.json', 'result': f'results/{task_id}.json'})
+    plan = {'schemaVersion': 1, 'sourceId': source_id, 'sourcePath': str(source),
+            'sourceHash': digest(source.read_bytes()), 'normalizedHash': digest(text_bytes),
+            'blocks': blocks, 'tasks': tasks}
+    plan['planHash'] = digest(encoded(plan))
+    artifacts = [(out / 'normalized.txt', text_bytes), (out / 'plan.json', encoded(plan))]
+    for task, group in zip(tasks, slices):
+        packet = {key: plan[key] for key in ('schemaVersion', 'sourceId', 'sourceHash', 'normalizedHash', 'planHash')}
+        packet.update(taskId=task['taskId'], blocks=group, context=context_for(blocks, group),
+                      resultContract={'taskId': task['taskId'], 'sourceHash': plan['sourceHash'],
+                                      'normalizedHash': plan['normalizedHash'], 'planHash': plan['planHash'],
+                                      'assessments': [{'blockId': block['blockId'], 'disposition': 'unknown',
+                                                       'reason': '', 'rules': [], 'conditions': [],
+                                                       'exceptions': [], 'questions': []} for block in group]})
+        artifacts.append((out / task['packet'], encoded(packet)))
+    for target, data in artifacts:
+        if target.exists() and target.read_bytes() != data:
+            raise ValueError(f'已有不同内容，禁止覆盖: {target}')
+    for target, data in artifacts:
+        write_once(target, data)
+    return {'tasks': len(tasks), 'blocks': len(blocks), 'plan': str(out / 'plan.json')}
+
+
+def merge(root, run, task_id=None):
+    plan = json.loads((root / 'plan.json').read_text(encoding='utf-8'))
+    if plan.get('planHash') != digest(encoded({key: value for key, value in plan.items() if key != 'planHash'})):
+        raise ValueError('分片计划指纹不匹配')
+    normalized_lines = (root / 'normalized.txt').read_text(encoding='utf-8').split('\n')[:-1]
+    cursor = 1
+    for block in plan['blocks']:
+        start, end = block.get('normalizedLine'), block.get('normalizedLineEnd')
+        if start != cursor or not isinstance(end, int) or end < start or end > len(normalized_lines) or '\n'.join(normalized_lines[start - 1:end]) != block.get('text'):
+            raise ValueError('来源块原文与规范化行号不匹配')
+        cursor = end + 1
+    if cursor != len(normalized_lines) + 1:
+        raise ValueError('规范化全文未完整分块')
+    if digest(Path(plan['sourcePath']).read_bytes()) != plan['sourceHash'] or digest((root / 'normalized.txt').read_bytes()) != plan['normalizedHash']:
+        raise ValueError('冻结来源或规范化文本已变化，须重新分片')
+    relative = (root / 'normalized.txt').resolve().relative_to(run.resolve()).as_posix()
+    units, candidates, seen = [], [], set()
+    blocks = {row['blockId']: row for row in plan['blocks']}
+    if task_id is not None and task_id not in {task['taskId'] for task in plan['tasks']}:
+        raise ValueError('未知提取任务')
+    for task in plan['tasks']:
+        if task_id is not None and task['taskId'] != task_id:
+            continue
+        result = json.loads((root / task['result']).read_text(encoding='utf-8'))
+        if any(result.get(key) != plan.get(key) for key in ('sourceHash', 'normalizedHash', 'planHash')) or result.get('taskId') != task['taskId']:
+            raise ValueError(f'回执身份或输入指纹不匹配: {task["taskId"]}')
+        assessments = result.get('assessments')
+        if not isinstance(assessments, list) or any(not isinstance(row, dict) for row in assessments) or len(assessments) != len(task['blockIds']) or {row.get('blockId') for row in assessments} != set(task['blockIds']):
+            raise ValueError(f'来源块未完整处置或重复/越界: {task["taskId"]}')
+        for row in assessments:
+            ident, disposition = row['blockId'], row.get('disposition')
+            if ident in seen:
+                raise ValueError(f'重复来源块: {ident}')
+            seen.add(ident)
+            block = blocks[ident]
+            if disposition not in {'covered', 'not_applicable', 'unknown', 'out_of_scope'} or not isinstance(row.get('reason'), str) or not row['reason'].strip():
+                raise ValueError(f'缺少处置及依据: {ident}')
+            for key in ('rules', 'conditions', 'exceptions', 'questions'):
+                if not isinstance(row.get(key), list) or any(not isinstance(value, str) or not value.strip() for value in row[key]):
+                    raise ValueError(f'{ident} 的 {key} 须为字符串数组')
+            if disposition == 'covered' and not row['rules']:
+                raise ValueError(f'covered 来源块没有规则: {ident}')
+            evidence = f'run://{relative}:{block["normalizedLine"]}-{block["normalizedLineEnd"]}'
+            units.append({'schemaVersion': 1, 'unitId': ident, 'sourceIds': [plan['sourceId']],
+                          'sourceExcerpt': block['text'], 'evidenceRef': evidence, 'disposition': disposition,
+                          'obligationIds': [], 'reason': row['reason'],
+                          'reviewRef': f'{root.relative_to(run)}/{task["result"]}', 'originalLocator': block['locator']})
+            candidates.append({**row, 'evidenceRef': evidence, 'originalLocator': block['locator']})
+    if task_id is not None:
+        return {'status': 'PASSED', 'taskId': task_id, 'blocks': len(seen)}
+    if seen != set(blocks):
+        raise ValueError('全文来源块覆盖不完整')
+    store(root / 'units.json', units)
+    store(root / 'extraction.json', {'schemaVersion': 1, 'sourceId': plan['sourceId'],
+                                    'sourceHash': plan['sourceHash'], 'candidates': candidates})
+    return {'status': 'READY_FOR_REVIEW', 'blocks': len(seen), 'units': str(root / 'units.json'),
+            'candidates': str(root / 'extraction.json')}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='command', required=True)
+    command = commands.add_parser('prepare')
+    command.add_argument('--input', type=Path, required=True)
+    command.add_argument('--source-id', required=True)
+    command.add_argument('--out-dir', type=Path, required=True)
+    command.add_argument('--max-chars', type=int, default=12000)
+    command = commands.add_parser('merge')
+    command.add_argument('--out-dir', type=Path, required=True)
+    command.add_argument('--run', type=Path, required=True)
+    command = commands.add_parser('check')
+    command.add_argument('--out-dir', type=Path, required=True)
+    command.add_argument('--run', type=Path, required=True)
+    command.add_argument('--task', required=True)
+    args = parser.parse_args()
+    try:
+        result = prepare(args.input, args.source_id, args.out_dir.resolve(), args.max_chars) if args.command == 'prepare' else merge(args.out_dir.resolve(), args.run.resolve(), getattr(args, 'task', None))
+    except (OSError, ValueError, KeyError, TypeError, ImportError, subprocess.CalledProcessError, zipfile.BadZipFile, ET.ParseError) as exc:
+        parser.exit(2, f'BLOCKED: {exc}\n')
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

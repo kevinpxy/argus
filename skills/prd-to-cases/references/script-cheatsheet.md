@@ -8,6 +8,8 @@
 
 | 何时 | 命令 |
 |---|---|
+| 输入规范化与分片 | `python3 <本技能>/scripts/source_inputs.py prepare --input <冻结来源> --source-id <ID> --out-dir <runDir>/cases/source-collection/<ID>` |
+| 输入全文覆盖与引用核验 | `python3 <本技能>/scripts/source_inputs.py merge --out-dir <runDir>/cases/source-collection/<ID> --run <runDir>`；只合并计划中完整且同指纹的回执 |
 | 来源单元 | `python3 <本技能>/scripts/source_units.py <units.tsv> -o <runDir>/cases/sources/units.json` |
 | 表行 | `python3 <本技能>/scripts/assemble_baseline.py rows --run <runDir> --prd <相对路径>` |
 | 绑定 AC | `python3 <本技能>/scripts/assemble_baseline.py ac --run <runDir> --prd <相对路径> --source-id <ID> --bindings <tsv>` |

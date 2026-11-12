@@ -165,8 +165,6 @@ def load_run(run_dir):
         'acs': {a['acId']: a for a in read('acs.json')},
         'impact': read('impact-analysis.json'),
     }
-    semantic = cases_dir / 'semantic-review.json'
-    data['semantic'] = read('semantic-review.json') if semantic.is_file() else None
     data['sourceArtifacts'] = artifacts
     return data
 
@@ -317,7 +315,7 @@ def presentation_input(source, case_ids):
                       for case in source['cases']],
         'cases': cases, 'scenarios': scenarios,
         'acs': [source['acs'][aid] for aid in sorted(ac_ids)],
-        'impact': source['impact'], 'semantic': source['semantic'],
+        'impact': source['impact'],
     }
 
 
@@ -503,22 +501,11 @@ def note_dispositions(run_dir):
             for row in rows if isinstance(row, dict)}
 
 
-def low_scores(semantic):
-    if not semantic:
-        return []
-    out = []
-    for group in ('sources', 'impacts', 'cases', 'realization', 'ruleSupport'):
-        for name, verdict in (semantic.get(group) or {}).items():
-            if verdict.get('acceptedReason'):
-                out.append(f'{group}/{name}（{verdict["final"]:.2f}）：{verdict["acceptedReason"]}')
-    return out
-
-
-def render_md(path, content, units, source, notes, low):
+def render_md(path, content, units, source, notes):
     md = [f'# {content["title"]}', '',
           f'- run: {path.parent.parent.name}', f'- 用例数: {len(units)}',
           f'- 场景数: {len(source["scenarios"])}', f'- AC 数: {len(source["acs"])}',
-          f'- 语义低分: {len(low)} 条（见文末）', '']
+          '']
     for unit in units:
         case, row = unit['case'], unit['row']
         ac_ids = sum((source['scenarios'][s]['acIds'] for s in case['scenarioIds']), [])
@@ -555,7 +542,6 @@ def render_md(path, content, units, source, notes, low):
             md.append(line)
     md += ['', '## 影响分析与追踪原始数据', '', '```json',
            json.dumps(source['impact'], ensure_ascii=False, indent=2), '```']
-    md += ['', '## 语义审查低分项与处置', ''] + [f'- {line}' for line in low]
     path.write_text('\n'.join(md) + '\n', encoding='utf-8')
     return len(md)
 
@@ -722,17 +708,16 @@ def main():
             print(f'ERROR {error}', file=sys.stderr)
         sys.exit(2)
     if args.check_only:
-        print(f'PASSED cases={len(units)}; 映射、文案与行高预检通过；仍需语义和视觉核验')
+        print(f'PASSED cases={len(units)}; 映射、文案与行高预检通过；仍需来源核对和视觉核验')
         return
     out_dir.mkdir(parents=True, exist_ok=True)
-    low = low_scores(source['semantic'])
     wb = Workbook()
     sheet_rows = render_main(wb, units, source)
     pending = [note for note in notes if disposition(note) == 'decision']
     render_notes(wb, pending)
     xlsx = out_dir / 'cases.xlsx'
     wb.save(xlsx)
-    md_lines = render_md(out_dir / 'cases.md', content, units, source, notes, low)
+    md_lines = render_md(out_dir / 'cases.md', content, units, source, notes)
     # 展示门禁与 publish_review.py 要求 cases/ 与本轮目录的同一份字节；openpyxl 写入
     # docProps 时戳，分别渲染会得到不同字节，因此这里只做一次字节拷贝。
     round_dir.mkdir(parents=True, exist_ok=True)

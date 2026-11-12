@@ -19,9 +19,12 @@ class DesignCompletionTest(unittest.TestCase):
             manifest = {"runId": "r", "gates": {"formalVerification": {
                 "status": "N/A", "evidenceRef": "formal.md"}}, "timing": {}}
             (run / "formal.md").write_text("not applicable")
-            for stage, ref in (("generation", "cases/generation/plan.json"),
+            for stage, ref in (("exploration", "cases/exploration/plan.json"),
+                               ("generation", "cases/generation/plan.json"),
                                ("presentation", "cases/presentation/1/plan.json")):
-                source = ({"tasks": [{"taskId": "one", "outputFiles": ["cases.json"]}]}
+                source = ({"tasks": [{"taskId": "one", "attempt": 1, "objectIds": ["O1"]}]}
+                          if stage == "exploration" else
+                          {"tasks": [{"taskId": "one", "outputFiles": ["cases.json"]}]}
                           if stage == "generation" else
                           {"slices": [{"name": "one", "output": "one.json"}]})
                 source_path = run / ref
@@ -39,13 +42,13 @@ class DesignCompletionTest(unittest.TestCase):
                     "startedAt": datetime.fromtimestamp(100.1234567, timezone.utc).isoformat(),
                     "endedAt": datetime.fromtimestamp(104.1234567, timezone.utc).isoformat(),
                     "queueStateRef": str(state_path), "queuePlanRef": str(plan_path)}
-            for stage in ("input", "exploration"):
+            for stage in ("input",):
                 manifest["timing"][stage] = {"startedAt": "2026-01-01T00:00:00+00:00",
                                               "endedAt": "2026-01-01T00:00:01+00:00"}
             (run / "manifest.json").write_text(json.dumps(manifest))
             stack.enter_context(patch("verify_all.draft_gaps", return_value=[]))
             stack.enter_context(patch("verify_all.case_gates", return_value={}))
-            for method in ("dispatch", "semantic", "presentation_delivery"):
+            for method in ("dispatch", "_assertion_quality", "_pending_items", "presentation_delivery"):
                 stack.enter_context(patch.object(phase_gate.Gate, method, return_value=None))
             gate = phase_gate.Gate(run)
             gate.design()

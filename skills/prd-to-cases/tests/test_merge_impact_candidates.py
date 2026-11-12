@@ -98,7 +98,7 @@ class CollectTest(unittest.TestCase):
                    "sources": [], "sourceUnits": [], "objects": [{"objectId": "OBJ-01", "description": "d"}],
                    "checks": [{"checkId": "A-C1", "objectId": "OBJ-01", "dimension": "data",
                               "disposition": "covered", "reason": "字段新增，读写路径一致",
-                              "evidenceRef": "A.java:1-2"}], "obligations": [], "handoffs": []}
+                              "evidenceRef": "A.java:1-2"}], "obligations": [], "handoffs": [], "candidatePaths": []}
         result = merge.collect(plan, [receipt])
         self.assertEqual([gap["gapId"] for gap in result["gaps"]],
                          [f"GAP-OBJ-01-{dimension}" for dimension in merge.DIMENSION_ORDER if dimension != "data"])
@@ -119,7 +119,7 @@ class CollectTest(unittest.TestCase):
                        "evidenceRef": "A.java:3-4"})
         receipt = {"schemaVersion": 1, "inputHash": "snapshot", "taskId": "A", "attempt": 1,
                    "sources": [], "sourceUnits": [], "objects": [{"objectId": "OBJ-01", "description": "d"}],
-                   "checks": checks, "obligations": [], "handoffs": []}
+                   "checks": checks, "obligations": [], "handoffs": [], "candidatePaths": []}
         result = merge.collect(plan, [receipt])
         self.assertEqual(result["errors"], [])
         self.assertEqual(result["gaps"], [])

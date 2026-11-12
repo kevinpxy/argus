@@ -4,7 +4,7 @@
 
 本文件把主流程中易被跳过的要求变成可执行检查。门禁只核对过程证据是否存在且自洽，不判断业务结论。
 
-命令：`python3 <本目录>/../scripts/phase_gate.py <runDir> --phase <target|dispatch|semantic|cases|presentation|execution|report>`
+命令：`python3 <本目录>/../scripts/phase_gate.py <runDir> --phase <target|dispatch|cases|presentation|execution|report>`
 退出 0 = PASSED，退出 2 = BLOCKED，输出缺口清单。任一阶段 BLOCKED 时停在该阶段，不进入下一阶段，不能用内容完整代替过程完整。
 
 `cases` 与 `presentation` 阶段包含覆盖闭合检查：直接调用 `prd-to-cases/scripts/coverage_check.py` 的判定（适用业务维度、二维组合定论、越界签署、覆盖率阈值），不把覆盖自检留成可跳过的手工步骤。历史基线写在 `manifest.cases.historyBaseline` 时一并做差集，否则只算内部分母。
@@ -39,10 +39,6 @@
 - 判定为已知页面的条目直接命中地图，不重复探索；同一页面状态最多一次首次探索加一次失效定点重探索，超出预算记录原因并停止。
 - 断言模态框/浮层关闭后不要用"DOM 数量为 0"（AntD、vxe 等组件关闭后节点常驻），用可见性断言；表格可能是 `vxe`，操作列可能在固定列镜像表里，定位前先看地图的定位器来源。
 - `execution.webAssistant=ego` 时按 [Playwright 执行](../../web-e2e-test/SKILL.md#ego-辅助按需) 判定适用性，并把判定与理由写入 `manifest.execution.webAssistant`：`applicable`/`not_applicable` + `reason`。受保护页面固定由隔离 Playwright 执行，ego 不参与断言。
-
-## 历史语义回执
-
-合并后的辅助 Jev 同一 inputHash 只保留一份 `semantic-review.json`。低于 `noulYes` 阈值的主体必须进入 [低分语义增量修复](semantic-repair.md)：由协调者生成互斥分片并派 generation Agent，分别记录确有遗漏或语义误报；前者必须最小修改用例并对受影响主体增量复核，后者必须有独立证据和复核标识。分片并行返回，经 `repair-validate`、`repair-merge` 及增量复核后的 `repair-assemble` 通过前，低分不得以 `acceptedReason`、待确认事项或人工评审替代；仍有未闭环低分则 BLOCKED。旧 run 的语义回执和工具保留，按需核查历史材料。
 
 ## 门禁三·六：脚本滞后评审（阶段 4.2 必须 PASSED）
 
@@ -83,4 +79,4 @@
 - `dispatch` 运行 generation.evaluate 校验当前 attempt、哈希、draft、引用及依赖；仅存在 result.json 不算通过。`--phase cases` 与 `--phase presentation` 额外复核六维结论成立（理由充分、空格率不超过三分之一、空格已登记到 `impact-gaps.json`）且证据真实性回执 PASSED；`--phase presentation` 还要求每个空格在待确认事项里有 `impact-gaps.json:<gapId>` 引用。
 - 脚本生成前用 `--phase review` 检查冻结配置与人工审批。脚本产出后用 `--phase publish` 校验本地契约，由 lifecycle.py 在锁内再次执行相同门禁并原子发布；执行前 `--phase scripts` 检查已发布哈希与真实 discovery。
 - 具体路径、状态、清理所有权、复用及统计要求统一见 [产物生命周期](lifecycle.md)。已批准的 cases.json 保持不可变。
-- Jev 文本输入先经过 jev.py 的 subjects/evidenceHash 与 mapping 字段检查；直接 MCP 调用也先运行相同 build_request 检查，发送其输出的完整 state。不得以工具输出预览或截断 JSON 组装 state；不完整输入 fail fast，返回 retryable=false。
+- Jev 文本输入先经过 jev.py 的 subjects/evidenceHash 与所选题目的证据字段检查；直接 MCP 调用也先运行相同 build_request 检查，发送其输出的完整 state。不得以工具输出预览或截断 JSON 组装 state；不完整输入 fail fast，返回 retryable=false。

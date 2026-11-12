@@ -4,7 +4,7 @@
 
 ## 所有子 Agent 的派发规则
 
-本规则适用于来源采集、影响探索、用例生成、遗漏补齐、语义修复、独立复核、评审表、脚本、SQL 与报告等所有子 Agent，包括直接调用子技能和恢复任务。先按就绪依赖、实际可用槽位、冻结预算及资源约束计算可启动数，在首次等待前异步派满；任一完成即回收并补位，队列仍有可启动任务且有空闲槽位时继续派发。多个 spawn 调用依次返回 Agent ID 不等于串行，等待前必须启动其他就绪任务。
+本规则适用于来源采集、影响探索、用例生成、遗漏补齐、独立复核、评审表、脚本、SQL 与报告等所有子 Agent，包括直接调用子技能和恢复任务。先按当前独立就绪任务数、宿主实际可用槽位、冻结预算允许并发数及显式配置上限（如有）取最小值，结合资源约束计算可启动数；来源提取和只读影响探索不设固定 2/3 个上限，在首次等待前异步派满；任一完成即回收并补位，队列仍有可启动任务且有空闲槽位时继续派发。多个 spawn 调用依次返回 Agent ID 不等于串行，等待前必须启动其他就绪任务。
 
 任务包明确只读输入、允许的 caseId/对象、独占输出及校验命令。共享文件先拆为各任务独占补丁或候选回执，全部必需回执通过后由唯一协调者合并；计划、状态和汇总文件由协调者写。共享写入是拆分输出的信号，不作为串行子 Agent 的理由。生成、修补与复核并发不受 `execution.parallelEnabled` 限制。
 
@@ -83,7 +83,7 @@ claim 返回的 `binding` 是实际预约的路线、账号引用和资源集合
 }
 ```
 
-platform 为 web/mobile/shared；kind 为 generation/execution；taskType 区分 case/script/shared-resource/db-prepare/db-assert/test 等实际工作。outputs 是相对本阶段最终目录的独占路径，公共文件也必须登记。generationConcurrency 取冻结设置、宿主可用槽位和预算上限的最小值；executionConcurrency 由上述新 run 资源规划器独立冻结。旧配置没有新字段时生成上限按实际宿主可用槽位确定，执行缺省 1。记录解析后的数值和来源，旧运行不原地迁移。
+platform 为 web/mobile/shared；kind 为 generation/execution；taskType 区分 case/script/shared-resource/db-prepare/db-assert/test 等实际工作。outputs 是相对本阶段最终目录的独占路径，公共文件也必须登记。generationConcurrency 取任务数、冻结设置（如有）、宿主可用槽位和预算上限的最小值；`scheduler.py prepare` 可传 `--host-slots`、`--budget-concurrency` 和可选 `--concurrency` 计算该冻结上限，领取时再受当前就绪任务数与宿主实时可用槽位限制；executionConcurrency 由上述新 run 资源规划器独立冻结。旧配置没有新字段时生成上限按实际宿主可用槽位确定，执行缺省 1。记录解析后的数值和来源，旧运行不原地迁移。
 
 所有 run 使用同一个机器级 `--leases <Argus产物根>/resource-leases.json`；不能按 run、项目或平台另建 registry，否则无法跨运行互斥。state 路径在现有阶段目录内，调用者仅为主 Agent。plan 与 state/registry 使用不同文件；同一 state 始终使用同一 registry。claim 前核对 inputHash 对应的真实冻结输入仍一致。
 
@@ -127,7 +127,7 @@ Session ID、实际 capabilities、探测时间和驱动版本写入受保护执
 
 DB 断言代码可独立生成共享 helper；不为生成代码连接业务数据库。正式测试需要查库时，主 Agent 派发独立 SQL agent 执行 `kind=execution`、`platform=shared`、`taskType=db-assert` 任务，复用冻结 reasoning 角色；按 [数据库核验规则](mysql.md) 接收并合并回执。任务使用 `requiresLogin=false`（仅免除 Web/Mobile 账号绑定，数据库认证与授权仍必需），保留业务资源锁和实际隔离证据，计入冻结执行并发上限。后置核验 dependsOn 产生业务状态的任务，清理任务 dependsOn 核验任务；前置基线如为断言必需，则先派 SQL agent 采集，业务任务依赖其回执。普通 runner 不内联数据库断言，生成的 helper 仅供 SQL agent 调用。DB 环境准备不触发业务数据库探测；造数和清理由业务 API 负责。
 
-每 attempt 关联 taskId、worker、platform、taskType、开始/结束、超时、失败/重试和 evidence。`finish --usage <json>` 可附实测 llmSeconds、totalTokens、toolSeconds、queueSeconds、dependencyWaitSeconds、resourceWaitSeconds、agentIdleSeconds；缺失保留 unknown。宿主另外记录分析、生成、环境准备、E2E 执行、结果分析/报告的墙钟区间及可用槽位变化，写 manifest.timing 和本次计时证据。阶段墙钟不能由并行任务耗时求和替代。设计交付从输入接收到最终文件发布另设总区间（manifest.timing 的 designTotal），保留失败与返工在内的实际墙钟；去掉作废轮次的重算值单列为反事实估计，不能当实测提速。已嵌入 input 的探测不再重复相加；阶段有重叠时按区间并集统计活动时间。设计交付至少记录探索、汇总、用例生成每轮、语义请求与低置信度处理、冻结、呈现、核对/发布的开始和结束，人工等待单独记录。复用 manifest.timing 和现有任务回执，首阶段开始即打点；只有 mtime 的历史数据标为产物时间边界估计，重叠区间按并集计算总墙钟，未知起点保留 unknown。
+每 attempt 关联 taskId、worker、platform、taskType、开始/结束、超时、失败/重试和 evidence。`finish --usage <json>` 可附实测 llmSeconds、totalTokens、toolSeconds、queueSeconds、dependencyWaitSeconds、resourceWaitSeconds、agentIdleSeconds；缺失保留 unknown。宿主另外记录分析、生成、环境准备、E2E 执行、结果分析/报告的墙钟区间及可用槽位变化，写 manifest.timing 和本次计时证据。阶段墙钟不能由并行任务耗时求和替代。设计交付从输入接收到最终文件发布另设总区间（manifest.timing 的 designTotal），保留失败与返工在内的实际墙钟；去掉作废轮次的重算值单列为反事实估计，不能当实测提速。已嵌入 input 的探测不再重复相加；阶段有重叠时按区间并集统计活动时间。设计交付至少记录探索、汇总、用例生成每轮、冻结、呈现、核对/发布的开始和结束，人工等待单独记录。复用 manifest.timing 和现有任务回执，首阶段开始即打点；只有 mtime 的历史数据标为产物时间边界估计，重叠区间按并集计算总墙钟，未知起点保留 unknown。
 
 report 按平台与生成/执行分组，统计占用时间、完成数、失败/重试和已知成本。占用包含 LLM/工具等待，不等于实际推理工作时间。利用率用该平台实际分配槽位时间积分作分母、worker 占用区间作分子，跨平台共享槽位不得重复计算；没有槽位轨迹则 unknown。Appium 另算设备会话占用/授权可用设备时间，合理设备等待不能计为 AI 空转。不能从完成时间差推断 LLM、工具或依赖阻塞。
 
