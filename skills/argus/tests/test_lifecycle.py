@@ -88,6 +88,108 @@ class LifecycleTests(unittest.TestCase):
             "approvalHash": lifecycle.file_hash(self.run / "evidence/approval.json")}
         self.write("manifest.json", self.manifest)
 
+    def shared_modules(self):
+        self.plan["tasks"].insert(0, {"taskId": "LOGIN", "caseIds": [],
+            "specFile": "pages/login.ts", "moduleRole": "page"})
+        for task in self.plan["tasks"][1:]:
+            task["dependsOn"] = ["LOGIN"]
+        self.write("cases/scripts/plan.json", self.plan)
+        source = self.run / "cases/scripts/LOGIN/pages/login.ts"
+        source.parent.mkdir(parents=True)
+        source.write_text("export const login = async () => {};\n")
+        for task in self.plan["tasks"]:
+            tid = task["taskId"]
+            if tid == "LOGIN":
+                receipt = {"runId": "R1", "taskId": tid, "caseIds": [],
+                           "specFileHash": lifecycle.file_hash(source), "discoveredTitles": {}}
+            else:
+                receipt = lifecycle.read(self.run, f"cases/scripts/{tid}/result.json")
+                receipt["dependencyHashes"] = {"LOGIN": lifecycle.file_hash(source)}
+            receipt["planHash"] = lifecycle.digest(self.plan)
+            self.write(f"cases/scripts/{tid}/result.json", receipt)
+
+    def test_shared_module_requires_publication_and_binds_only_tests(self):
+        self.shared_modules()
+        with self.assertRaises((ValueError, OSError)):
+            lifecycle.publish(self.run, "T1")
+        lifecycle.publish(self.run, "LOGIN")
+        for tid in ("T1", "T2"):
+            lifecycle.publish(self.run, tid)
+        bound = lifecycle.execution_cases(self.run)
+        self.assertEqual([c["caseId"] for c in bound], ["C1", "C2"])
+        self.assertTrue((self.run / "harness/tests/pages/login.ts").is_file())
+        self.write("cases/execution-cases.json", bound)
+        self.write("cases/discovered.txt", [{"caseId": c["caseId"], "automationRef": c["automationRef"]}
+                                           for c in bound])
+        self.manifest.update(timing={"review": {"approvedAt": "2026-11-06T10:00:00+08:00"}},
+                             scripts={"generatedAfter": "2026-11-06T10:01:00+08:00"})
+        self.write("manifest.json", self.manifest)
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertFalse(gate.gaps, gate.gaps)
+        (self.run / "harness/tests/pages/login.ts").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "invalid published"):
+            lifecycle.execution_cases(self.run)
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertTrue(gate.gaps)
+
+    def test_module_dependency_snapshot_and_graph_errors_block(self):
+        self.shared_modules()
+        lifecycle.publish(self.run, "LOGIN")
+        receipt = lifecycle.read(self.run, "cases/scripts/T1/result.json")
+        receipt["dependencyHashes"] = {"LOGIN": "stale"}
+        self.write("cases/scripts/T1/result.json", receipt)
+        with self.assertRaisesRegex(ValueError, "changed module dependencies"):
+            lifecycle.publish(self.run, "T1")
+        original = copy.deepcopy(self.plan)
+        for change, error in (("unknown", "invalid module dependencies"),
+                              ("cycle", "cyclic module dependencies"),
+                              ("test", "modules cannot import test"),
+                              ("cases", "only test tasks"),
+                              ("role", "invalid module role")):
+            self.plan = copy.deepcopy(original)
+            if change == "unknown":
+                self.plan["tasks"][0]["dependsOn"] = ["MISSING"]
+            elif change == "cycle":
+                self.plan["tasks"][0]["dependsOn"] = ["LOGIN2"]
+                self.plan["tasks"].append({"taskId": "LOGIN2", "caseIds": [],
+                    "specFile": "pages/other.ts", "moduleRole": "page", "dependsOn": ["LOGIN"]})
+            elif change == "test":
+                self.plan["tasks"][0]["dependsOn"] = ["T1"]
+            elif change == "cases":
+                self.plan["tasks"][1]["moduleRole"] = "page"
+            else:
+                self.plan["tasks"][0]["moduleRole"] = "unknown"
+            self.write("cases/scripts/plan.json", self.plan)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                lifecycle.publication_inputs(self.run, "T1")
+
+    def test_transitive_shared_module_change_blocks_consumers(self):
+        self.shared_modules()
+        self.plan["tasks"][0]["dependsOn"] = ["LOCATOR"]
+        self.plan["tasks"].append({"taskId": "LOCATOR", "moduleRole": "locator",
+                                  "caseIds": [], "specFile": "pages/locator.ts"})
+        self.write("cases/scripts/plan.json", self.plan)
+        source = self.run / "cases/scripts/LOCATOR/pages/locator.ts"
+        source.parent.mkdir(parents=True)
+        source.write_text("export const submit = 'button';\n")
+        self.write("cases/scripts/LOCATOR/result.json", {"runId": "R1", "taskId": "LOCATOR",
+            "caseIds": [], "specFileHash": lifecycle.file_hash(source), "discoveredTitles": {}})
+        for task in self.plan["tasks"]:
+            name = f"cases/scripts/{task['taskId']}/result.json"
+            receipt = lifecycle.read(self.run, name)
+            receipt["planHash"] = lifecycle.digest(self.plan)
+            if task["taskId"] == "LOGIN":
+                receipt["dependencyHashes"] = {"LOCATOR": lifecycle.file_hash(source)}
+            self.write(name, receipt)
+        for tid in ("LOCATOR", "LOGIN", "T1", "T2"):
+            lifecycle.publish(self.run, tid)
+        self.assertEqual(len(lifecycle.execution_cases(self.run)), 2)
+        source.write_text("changed locator source")
+        with self.assertRaisesRegex(ValueError, "spec hash mismatch"):
+            lifecycle.publication_inputs(self.run, "T1")
+
     def test_human_approval_does_not_require_semantic_review(self):
         for case in self.cases:
             case.pop("semanticReview", None)

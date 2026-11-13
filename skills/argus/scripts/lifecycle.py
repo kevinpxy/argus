@@ -105,10 +105,26 @@ def publication_inputs(run, task_id):
     assigned = [cid for t in tasks for cid in t["caseIds"]]
     require(unique(assigned, "script case IDs") == unique([c["caseId"] for c in cases], "approved case IDs"),
             "script case ownership mismatch")
+    ids = {t["taskId"] for t in tasks}
     for task in tasks:
+        role = task.get("moduleRole", "test")
+        require(role in ("test", "locator", "page", "flow", "assertion", "fixture", "db-helper"),
+                "invalid module role")
+        require(isinstance(task["caseIds"], list) and
+                (bool(task["caseIds"]) if role == "test" else task["caseIds"] == []),
+                "only test tasks own cases")
+        deps = unique(task.get("dependsOn", []), "module dependencies")
+        require(deps <= ids and task["taskId"] not in deps, "invalid module dependencies")
+        require(all(t.get("moduleRole", "test") != "test" for t in tasks if t["taskId"] in deps),
+                "modules cannot import test tasks")
         tid = task["taskId"]
         require(tid.isascii() and all(c.isalnum() or c in "_-" for c in tid), "invalid taskId")
         safe_path(run, "harness/tests/" + task["specFile"])
+    done = set()
+    while len(done) < len(tasks):
+        ready = {t["taskId"] for t in tasks if set(t.get("dependsOn", [])) <= done} - done
+        require(ready, "cyclic module dependencies")
+        done |= ready
     selected = [t for t in tasks if t["taskId"] == task_id]
     require(len(selected) == 1, "unknown script task")
     task = selected[0]
@@ -120,6 +136,11 @@ def publication_inputs(run, task_id):
     content = source.read_bytes()
     import hashlib
     require(hashlib.sha256(content).hexdigest() == receipt["specFileHash"], "spec hash mismatch")
+    dependency_hashes = {}
+    for dependency_id in task.get("dependsOn", []):
+        _, dependency, _ = publication_inputs(run, dependency_id)
+        dependency_hashes[dependency_id] = published_hash(run, plan, dependency)
+    require(receipt.get("dependencyHashes", {}) == dependency_hashes, "changed module dependencies")
     titles = {}
     for case in cases:
         if case["caseId"] not in task["caseIds"]:
@@ -129,6 +150,18 @@ def publication_inputs(run, task_id):
         titles[case["caseId"]] = title
     require(receipt.get("discoveredTitles") == titles, "script title ownership mismatch")
     return plan, task, content
+
+
+def published_hash(run, plan, task):
+    receipt = read(run, f"cases/scripts/{task['taskId']}/published.json")
+    target_hash = file_hash(safe_path(run, "harness/tests/" + task["specFile"]))
+    require(receipt.get("state") == "Published" and receipt.get("planHash") == digest(plan)
+            and receipt.get("runId") == plan["runId"] and receipt.get("taskId") == task["taskId"]
+            and receipt.get("specFile") == task["specFile"]
+            and receipt.get("specFileHash") == target_hash
+            and read(run, f"cases/scripts/{task['taskId']}/result.json").get("specFileHash") == target_hash,
+            "invalid published spec/module")
+    return target_hash
 
 
 def event(run, operation, task, started, status, **details):
@@ -197,12 +230,8 @@ def execution_cases(run):
     refs = {}
     for task in plan["tasks"]:
         publication_inputs(run, task["taskId"])
-        receipt = read(run, f"cases/scripts/{task['taskId']}/published.json")
+        published_hash(run, plan, task)
         target = "harness/tests/" + task["specFile"]
-        require(receipt.get("state") == "Published" and receipt.get("planHash") == digest(plan)
-                and receipt.get("runId") == manifest["runId"] and receipt.get("taskId") == task["taskId"]
-                and receipt.get("specFile") == task["specFile"]
-                and receipt.get("specFileHash") == file_hash(safe_path(run, target)), "invalid published spec")
         for cid in task["caseIds"]:
             source_receipt = read(run, f"cases/scripts/{task['taskId']}/result.json")
             refs[cid] = target + "::" + source_receipt["discoveredTitles"][cid]

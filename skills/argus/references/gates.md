@@ -43,7 +43,7 @@
 ## 门禁三·六：脚本滞后评审（阶段 4.2 必须 PASSED）
 
 - 脚本只能在人工评审批准后生成。`phase_gate.py --phase scripts` 校验：所有用例 `reviewStatus=approved`、`cases/scripts/plan.json` 存在、每任务 `result.json` 齐全、`approvedCasesHash` 与当前 cases 一致、`manifest.scripts.generatedAfter` 不早于 `manifest.timing.review.approvedAt`。
-- 切分为 spec 文件级（一任务一 spec，≥5 任务，DB/接口核验单列），避免最慢 worker 拖住整批；worker 只实现分配 caseIds，不改用例期望值。
+- 按 [模块维护契约](script-modules.md) 切分为文件级任务，数量按规模与复杂度确定。共享模块不占用 caseIds；发布门禁检查模块角色、依赖无环、先发布依赖及消费者依赖哈希。worker 只实现分配职责，不改用例期望值。
 - runner discovery 的标题集合必须与已批准用例逐字一致：多一条、少一条都 BLOCKED。automationRef 在独立 execution-cases.json 绑定真实入口，保留审批材料。
 - 用例在脚本生成后被修改，`approvedCasesHash` 失配即失效：重出脚本计划、重新 discovery，不许沿用旧脚本。
 
