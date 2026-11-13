@@ -113,7 +113,66 @@ python3 <argus>/scripts/scheduler.py <plan> <state> report --leases <registry>
 
 ## Web 执行
 
-生成槽位与 Playwright workers 独立。若队列同时启动多个 runner，各 runner 的 workers 总和不能超过 executionConcurrency（最简单是每领取一个执行任务启动 workers=1）。每 worker 独立 Browser Context、认证、租户数据和输出目录。共享可变账号/业务资源不能隔离时登记 resources 使其串行；保留原登录态管理、trace、reporter 和 retries=0。
+生成槽位与 Playwright workers 独立。当前 claim/binding 路径仍按每个执行任务启动 workers=1 的 runner；多个 runner 的 workers 总和不能超过 executionConcurrency。这是现有资源绑定边界，不因增加业务角色而额外启动 runner。共享可变账号/业务资源不能隔离时登记 resources 使其串行；保留 reporter 和 retries=0，认证、证据与清理遵守下方规则。
+
+### 多角色用例编排
+
+以下是 Web 用例设计、脚本生成与执行的共同约定；scheduler 只调度用例任务，不执行用例内部步骤 DAG。生成 Agent 将依赖编译为测试代码，运行时由 Playwright 执行。
+
+本节是术语的权威来源：
+
+| 名称 | 职责与边界 |
+|---|---|
+| Runner | Playwright Test 运行器，启动 worker、管理测试运行并汇总结果；不是 Argus Agent。一次运行可管理多个 worker，不要求为单个用例专门启动 runner |
+| Playwright worker | Runner 的测试执行进程；一条跨角色业务链作为一个完整 test 交给一个 worker，独立用例可由其他 worker 执行 |
+| Browser Context | worker 内创建的独立浏览器会话；每个角色实例独占 Context 和登录态，生命周期限于当前用例 |
+| Page | 角色 Context 内的标签页，执行该角色的页面操作；同一 Context 的多个 Page 仍共享身份 |
+| Agent / 生成 worker | 分析依赖并生成、校验脚本的智能体或生成任务执行者；与 Playwright worker 区分 |
+
+设计与生成时，审批、会签、通知等完整链保留一个 caseId；每个必需 matrixId、attempt 对应一个 test 和一个用例结果，不按角色拆成多个测试、执行队列任务或结果。测试通过 browser.newContext() 为各角色实例创建 Context 和 Page；角色切换时保留各自登录态，无须退出重登。不同用例不复用角色 Context、认证状态或可变业务数据。
+
+#### 步骤计划与依赖
+
+脚本生成前，在现有脚本任务 notesFile 中按 caseId 记录步骤表：节点 ID、原步骤 ID/断言位置、角色实例、操作或断言、所需/产生的业务状态、dependsOn、读写资源、batchId、并行安全依据或待确认原因。节点 ID 在用例内唯一；同一步骤的操作和断言可拆为不同节点，均须追溯到批准用例。角色使用脱敏别名，系统检查注明使用的授权 API 或角色会话。
+
+核对依赖存在、无自依赖或环、覆盖全部批准步骤与断言。依赖不确定时按批准步骤顺序串行并标明原因；业务预期不明确则返回用例评审。断言依赖产生目标状态的操作及必要状态确认；等待使用可观察业务状态，不用固定 sleep 代替依赖。
+
+按拓扑顺序安排批次：只有全部前置 passed、彼此无依赖、不争用同一 Page/可变数据/互斥资源，且业务规则允许同时操作的节点才同批并行。同角色不同 Page 的共享状态也须核查。Promise.all 只用于独立动作；需完整记录分支失败时使用 Promise.allSettled 或每分支捕获并记录，等待所有已启动分支结束后再进入下一批或 teardown。
+
+一个分支失败时，保留无关分支结果，阻断依赖它的后继；原有首次失败即停在此指停止失败分支及其后继，不丢弃已启动的独立分支结果，不自动重试。没有失败依赖的其他分支可按计划继续。
+
+| 节点 | 角色 | 操作/断言 | dependsOn | 批次 |
+|---|---|---|---|---|
+| submit | 申请人 | 创建并提交申请 | 无 | B1 |
+| pending | 申请人 | 确认申请单生成且待审批，保存单号 | submit | B2 |
+| approve | 审批人 | 按该单号打开并通过 | pending | B3 |
+| approved | 审批人 | 确认该申请已通过 | approve | B4 |
+| applicant-result | 申请人 | 查看该申请的通过结果 | approved | B5 |
+| copied-notice | 抄送人 | 查看该申请的审批通知 | approved | B5 |
+
+最后两项只有在通知依赖审批完成、检查互不修改状态时才同批；若查看触发共享已读状态等冲突则串行。加入 applicant-result → copied-notice 依赖后，通知检查改为 B6。单号在本 test 内存中传递，各角色定位并核对同一业务对象。
+
+#### 账号、证据与收尾
+
+- accountRequirements 按角色实例列完整需求；多个同角色账号可重复列相同 role/tenant，按需求顺序映射 binding.accountRefs。runner 在内存解析后须核对各实例身份互异（规范化 username 及已配置 principalId）；当前 planner 不保证组内账号互异，重复绑定须阻断并交协调者处理，不直接运行。无完整可用组合则 blocked 或等待资源，不共享账号抢占会话。
+- 创建 Context 前确认 binding 覆盖全部角色账号及用例资源。租约持有到全部角色 Context 关闭；用例内并行不扩大冻结资源或授权范围，Context 数量不计为额外 worker 槽位。不能隔离的共享资源串行。
+- 每个 attempt 的结构化步骤明细保存到隔离证据目录，由现有 TestResult.evidence 引用。每节点记录 caseId、matrixId、attempt、脱敏角色、Context 别名、节点 ID、原步骤/断言引用、dependsOn、batchId、开始/结束时间、状态、脱敏错误及证据引用。blocked 节点时间为 null，列出阻断前置及其结果；已启动节点取消记 cancelled，不伪造执行时间或 passed。
+- teardown 前采集失败角色、步骤及相关前置结果的必要截图/trace。凭据、Cookie、Authorization、token、storageState 不进入日志、报告或附件。登录阶段关闭截图/trace/网络正文等敏感采集；已认证 trace 也可能含认证信息，只保留经实际检查确认已移除认证信息的附件。无法安全处理则不保留该 trace，记录 evidence_missing 与原因，按原证据门禁报告缺口，不把私有目录当作脱敏。
+- 全部必需节点及断言 passed 且证据满足原契约，整条用例才 passed；断言失败记 failed，基础设施故障记 error，前置缺失记 blocked，取消记 cancelled。失败与 blocked 后继同时存在时保留原失败，不将整条用例降为 passed 或只报告 blocked。步骤数、角色数不加入用例通过分母。
+- 正常、失败、取消均先完成安全采证，在 test 级 finally/fixture teardown 中尝试关闭所有已创建 Context（含部分初始化失败），逐项记录关闭失败。业务数据按已登记精确 ID 和现有规则回收；进程被强制终止时由协调者恢复清理，未证实会话停止不得释放租约。输出与临时认证资源沿用 run/worker/attempt/case 隔离路径。
+
+计划沿用 notesFile，运行明细沿用 evidence，不向 cases.json、脚本 plan/result 或 execution-cases.json 增加必填字段；批准用例与派生用例仍仅 automationRef 不同。发布、bind、discovery 和结果汇总沿用原契约。以上为生成与执行约定，现有通用门禁不自动证明步骤 DAG、并行安全或脱敏有效，须核对实际脚本和执行证据。
+
+#### 验收检查
+
+交付多角色脚本时核对以下结果；仅 discovery 或模拟调度不能宣称真实业务验收通过：
+
+1. 申请人、审批人的完整链仅发现一个测试入口；同一 worker 的两个独立 Context 同时保留登录态，无须退出重登。
+2. 提交 → 待审批确认 → 审批 → 通过确认 → 申请人核对严格按依赖执行，断言不提前。
+3. 独立角色检查同批执行，证据时间区间实际重叠；加入依赖后按序执行。
+4. 注入前置失败后，依赖后继 blocked，无关分支结果完整保留，整条用例不通过。
+5. 附件不含凭据和认证信息；成功、失败、取消及部分初始化失败均关闭已创建 Context，精确登记数据清理及缺口。
+6. 资源允许且外层已启用并行时，独立用例仍可并行；增加角色不增加 worker 或独立结果。
 
 ## Mobile 执行
 

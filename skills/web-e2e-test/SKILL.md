@@ -44,7 +44,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 3. 隔离认证与测试数据
 
-- 每个角色/租户/worker 独立认证，可变资源按 runId+worker+caseId 隔离。
+- 每个角色实例/租户/worker/case 独立认证和 Context，可变资源按 runId+worker+attempt+caseId 隔离。同一用例角色会话可同时保留，账号选择、生命周期及脱敏按 [多角色用例编排](../argus/references/scheduling.md#多角色用例编排)；不同用例不复用角色会话。
 - 优先业务 API 创建 fixtures，创建成功即登记精确资源 ID。
 - 测试级 fixture 管可变对象，worker 级只共享安全连接/只读资源。
 
@@ -55,6 +55,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 - UI 断言验证真实行为；API 验证 HTTP、业务码、契约和后置状态。可组合 API 造数、UI 操作、API/授权只读 DB 核对。
 - 每条用例执行前才判断是否需要 MySQL 配合；需要时由主 Agent 按 [数据库核验规则](../argus/references/mysql.md) 调度独立 SQL agent 并汇总回执，业务 runner 不兼任 SQL 核实。不需要时不连接数据库。
 - 依据业务规则审查生成代码后执行。mock 依赖单独标注。
+- 多角色用例先核对 [步骤计划与依赖](../argus/references/scheduling.md#步骤计划与依赖) 与批准用例一致，完整链在一个 test/Playwright worker 内执行；等待前置业务状态，只并行经确认独立的批次。前置失败阻断后继，收齐已启动独立分支结果后汇总一个用例结果，必需断言未完成不能 passed。
 
 ### 页面探针
 
@@ -69,7 +70,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 5. 冻结执行清单并分片
 
-按 [资源规划契约](../argus/references/scheduling.md#新-run-执行规划必需) 冻结新 run 并领取 binding。每个执行任务使用 workers=1、独立 Context 和角色/租户账号组合；runner 从私有文件在内存解析凭据，退出且确认会话停止后才释放租约。
+按 [资源规划契约](../argus/references/scheduling.md#新-run-执行规划必需) 冻结新 run 并领取 binding。当前每个执行任务使用 workers=1，可在单个用例内创建多个角色 Context，完整预约角色/租户账号组合；runner 在内存解析凭据并核对组内角色实例身份互异，退出且确认全部会话停止后才释放租约。增加角色不增加任务或 worker；外层独立用例仍按冻结并发与资源限制并行。
 
 - 从 runner 真实发现数据生成 caseId+matrixId+automationRef 清单。
 - 冻结用例、矩阵、预期分片、输入哈希，再按 suite/ID/标签/目录分片。资源无法隔离时串行。
@@ -78,7 +79,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 6. 保存每次尝试的证据
 
-- teardown 前采集失败截图、trace、相关 console/network，API 保存脱敏请求/响应/correlation ID。
+- teardown 前采集安全的失败截图、trace、相关 console/network，API 保存脱敏请求/响应/correlation ID。多角色按 [账号、证据与收尾](../argus/references/scheduling.md#账号证据与收尾) 记录步骤/批次、失败角色与前置结果，明细由 TestResult.evidence 引用；认证信息不得进入附件，无法安全留存的证据标 evidence_missing。
 - 每个 attempt 记录时间、duration、环境、断言和 error。
 - 缺截图明确 evidence_missing。API 截图 N/A。
 - 原始 reporter 无法适配为契约时 UNSUPPORTED，不能空结果通过。
@@ -94,7 +95,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 8. 清理资源并检查执行门禁
 
-- 按本 run 资源清单幂等清理并读回。
+- 按本 run 资源清单幂等清理并读回；正常、失败、取消均在用例级 finally/fixture teardown 关闭全部角色 Context，部分创建失败也清理已创建会话，未确认停止的会话保留租约并登记待清理项。
 - 取消时停止派发/子进程，留结果和待清理项。
 - 进程中断后继续精确清理，不能宽泛按前缀删数据。
 - 分片写独立文件，核对完整性后跑 `phase_gate.py --phase execution`。
@@ -105,6 +106,6 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 - 检查 Git 状态与仓库生成文件未新增本次变化。
 - 确认产品缺陷与运行汇总交 bug-reporter 按已选 local/online/both 记录并读回；在线交付的证据上传后可由协作者访问。本地正式交付不强制在线发布。
 - 未执行/发布未完成明确阻断。
-- 认证和敏感日志只保存在个人受保护目录。
+- 临时认证状态仅在个人受保护目录按生命周期清理；日志、报告及证据附件须移除凭据和认证信息，不能以目录权限代替脱敏。
 
 两阶段脚本生成时，执行使用 `cases/execution-cases.json` 中已发布入口；人工评审与原始计划仍绑定不可变的 `cases/cases.json`。先按 [产物生命周期](../argus/references/lifecycle.md) 完成 bind 和 scripts 门禁，不能手工改写审批文件来匹配 runner。
