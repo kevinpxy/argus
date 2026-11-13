@@ -17,6 +17,7 @@
 Argus 通过一组 [Agent Skills](https://agentskills.io/) 编排软件测试。提供完整 PRD、测试范围和授权后，Agent 根据冻结的需求与场景设计用例，执行测试，并交付包含范围、结果和证据的报告。
 
 - **PRD 验收**：提取验收条件，冻结测试场景，生成可供人工评审的用例。
+- **需求整理**：独立将分散需求整理为易读、可维护的 Markdown，保留原意与例外。
 - **端到端测试**：按范围执行 Web、H5、API 和本地移动端真机测试。
 - **缺陷回归**：关联原 Bug、用例和证据，验证修复后的实际行为。
 - **人工评审**：在执行前提交用例和必需矩阵，默认等待人工评审通过。评审通过即接受执行。
@@ -34,7 +35,7 @@ Argus 通过一组 [Agent Skills](https://agentskills.io/) 编排软件测试。
 npx skills add kevinqpeng/argus
 ```
 
-选择全部 10 个技能，再选择需要使用的 Agent。Argus 的技能通过相对路径引用彼此；请将它们安装在同一个技能目录中。也可以只装给指定宿主，例如 `npx skills add kevinqpeng/argus --agent grok -g`。
+选择所需技能，再选择需要使用的 Agent。完整测试流程的技能通过相对路径引用彼此，请将它们一同安装在同一个技能目录中；仅整理需求可单独安装 `prd-rewrite`。也可以只装给指定宿主，例如 `npx skills add kevinqpeng/argus --agent grok -g`。
 
 也可以查看可安装的技能：
 
@@ -92,7 +93,20 @@ pi install git:github.com/kevinqpeng/argus
 
 pi 以 package 形式安装，仓库根目录的 `skills/` 会被自动发现，默认写入 `~/.pi/agent/settings.json`；加 `-l` 则写项目级 `.pi/settings.json`。升级用 `pi update --extensions`，卸载用 `pi remove git:github.com/kevinqpeng/argus`。
 
-重新启动会话后，调用 `argus` 或 `setup-argus`。以上插件、包与 skills CLI 安装方式使用同一组技能；执行前仍需配置所需工具和授权。
+重新启动会话后，按任务调用相应技能。以上插件、包与 skills CLI 安装方式使用同一组技能；执行测试前仍需配置所需工具和授权。
+
+### 仅整理需求
+
+直接选择插件中的 `prd-rewrite`（显示名可能带宿主插件前缀），并提供材料：
+
+```text
+使用 prd-rewrite 整理这份需求，面向开发和测试，
+保留业务规则与例外，输出清晰简洁的 Markdown。
+```
+
+该技能交付文档后结束，无需先调用 `argus`、`setup-argus` 或 `prd-to-cases`，也不需要 Jev Key、测试账号或 run。它不由用例生成流程自动调用。更新已有整理稿时，同时提供上一版及本次需求来源。
+
+若曾独立安装同名技能，先在新会话确认插件入口可发现且可独立整理，再移除旧独立入口；符号链接与真实目录分别处理，保留历史需求文档，回退材料放在版本库或迁移工作区，避免同名定义冲突。
 
 ### 2. 配置运行环境
 
@@ -157,6 +171,7 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 | [argus](skills/argus/SKILL.md) | 编排 PRD 验收、缺陷回归和结果交付 |
 | [formal-verification](skills/argus/skills/formal-verification/SKILL.md) | 按需使用 TLA+ 检查状态、并发与重试，并跟踪反例回放 |
 | [setup-argus](skills/setup-argus/SKILL.md) | 配置模型、目标、工作区和缺陷交付方式 |
+| [prd-rewrite](skills/prd-rewrite/SKILL.md) | 独立整理或更新需求 Markdown，保留原意、例外与来源 |
 | [prd-to-cases](skills/prd-to-cases/SKILL.md) | 冻结验收场景，生成测试用例和矩阵 |
 | [coverage-check](skills/coverage-check/SKILL.md) | 已取消。人工评审通过即接受执行 |
 | [decision-router](skills/decision-router/SKILL.md) | 使用 Jev 处理分类和语义判断 |
@@ -167,6 +182,8 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 | [security-test](skills/security-test/SKILL.md) | 执行选定的安全测试 |
 
 ## 运行要求
+
+以下为测试流程要求。独立需求整理仅需材料读取能力，使用 Mermaid 时按需渲染。
 
 - **Agent 宿主**：Cursor、Codex、Claude Code、Antigravity、Grok、pi 等可读取 Agent Skills 的宿主；模型、子 Agent 和工具能力以实际宿主为准。
 - **测试输入**：提供完整 PRD、明确的测试范围、目标环境和必要授权。
@@ -182,6 +199,7 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 skills/
   argus/              主流程与共享契约
   setup-argus/        环境与模型配置
+  prd-rewrite/ 独立需求整理
   prd-to-cases/       场景与用例设计
   coverage-check/     已取消的覆盖门禁说明
   decision-router/    语义判断与路由
