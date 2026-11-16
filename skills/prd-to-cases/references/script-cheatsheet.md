@@ -51,7 +51,7 @@ AC 绑定 TSV，制表符分隔：
 
 用例步骤 TSV 写在 generation 根目录的 `<taskId>.rows.tsv`。attempt 目录只放计划里的 outputFiles。一行一个步骤，同一 `caseId` 按顺序接成一条用例。制表符分隔：
 
-`caseId	scenarioId	title	priority	suite	spec	fixtures	stepId	kind	action	expected	exemption`
+`caseId	scenarioId	title	priority	suite	spec	fixtures	stepId	kind	action	expected	exemption	evidence	assertionEvidence`
 
 `scenarioId` 和 `fixtures` 用 `|` 分隔。`suite` 是 `ui`、`api`、`performance`、`security`。`kind` 空着就是 `action`。`spec` 在设计阶段可留空；脚本阶段再确定文件和入口。
 

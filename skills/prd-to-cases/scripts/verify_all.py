@@ -47,6 +47,11 @@ def section(gaps):
     return {"status": "PASSED" if not gaps else "BLOCKED", "gaps": gaps}
 
 
+def evidence_gate(run, required=False):
+    from evidence_check import check as evidence_check
+    return evidence_check(run, required=required)
+
+
 def case_gates(run, baseline, previous=None):
     from assertion_check import check as assertion_check
     from coverage_check import check as coverage_check
@@ -57,6 +62,7 @@ def case_gates(run, baseline, previous=None):
         ("coverage", lambda: coverage_check(run, previous)),
         ("assertion", lambda: assertion_check(run)),
         ("notes", lambda: notes_check(run, baseline)),
+        ("evidence", lambda: evidence_gate(run, required=True)),
     ):
         captured = io.StringIO()
         try:
@@ -248,7 +254,10 @@ def main():
         parser.error("--draft 不和 --cases、--feature 一起用")
     run = args.run.resolve()
     if args.draft:
-        return emit({"mode": "draft", "sections": {"draft": section(draft_gaps(run, args.source_id))}})
+        draft = draft_gaps(run, args.source_id)
+        evidence = evidence_gate(run, required=True)
+        draft.extend(evidence.get("gaps") or [])
+        return emit({"mode": "draft", "sections": {"draft": section(draft), "evidence": evidence}})
     sections = case_gates(run, args.baseline, args.previous)
     if args.cases:
         return emit({"mode": "cases", "sections": sections})

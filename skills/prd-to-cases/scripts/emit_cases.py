@@ -13,7 +13,8 @@ from case_contract import validate_steps
 from generation import contract_traps
 
 HEADERS = ("caseId", "scenarioId", "title", "priority", "suite", "spec",
-           "fixtures", "stepId", "kind", "action", "expected", "exemption")
+           "fixtures", "stepId", "kind", "action", "expected", "exemption",
+           "evidence", "assertionEvidence")
 SUITES = {"ui", "api", "performance", "security"}
 PRIORITIES = {"P0", "P1", "P2", "P3"}
 KINDS = {"action", "setup", "cleanup"}
@@ -71,13 +72,20 @@ def build(rows, ac_ids):
         if expected and exemption:
             raise ValueError(f"{case_id}: {step_id} has both expected and exemption")
         step = {"id": step_id, "action": action}
+        evidence = parts(row.get("evidence") or "")
+        if evidence:
+            step["evidenceRefs"] = evidence
         if kind != "action":
             step["kind"] = kind
         if exemption:
             step["assertionExemption"] = exemption
         steps.append(step)
         if expected:
-            assertions.append({"stepId": step_id, "expected": expected})
+            assertion = {"stepId": step_id, "expected": expected}
+            assertion_evidence = parts(row.get("assertionEvidence") or "")
+            if assertion_evidence:
+                assertion["evidenceRefs"] = assertion_evidence
+            assertions.append(assertion)
     case = {
         "schemaVersion": 1, "caseId": case_id, "scenarioIds": parts(cell(first, "scenarioId")),
         "title": title, "suite": cell(first, "suite"), "priority": cell(first, "priority"),

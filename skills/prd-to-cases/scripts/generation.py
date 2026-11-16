@@ -95,6 +95,7 @@ def contract_traps(case, task):
 def validate_case(case, task, review_status):
     require(case["schemaVersion"] == 1 and case["reviewStatus"] == review_status,
             "case review status must be " + review_status)
+
     require(case["suite"] in ("ui", "api", "performance", "security")
             and case["priority"] in ("P0", "P1", "P2", "P3")
             and isinstance(case["fixtures"], list), "invalid case fields")
@@ -225,8 +226,14 @@ def evaluate(plan, state, root):
         require(unique([c["caseId"] for c in shard_cases], "caseIds") == set(task["caseIds"]),
                 "case assignment mismatch: " + tid)
         covered = set()
+        enforce_evidence = (run / "cases/evidence-scope.json").is_file()
         for case in shard_cases:
             covered |= validate_case(case, task, "draft")
+            if enforce_evidence:
+                for step in case.get("steps") or []:
+                    require(step.get("evidenceRefs"), "missing evidenceRefs: " + case["caseId"] + "/" + step.get("id", "<step>"))
+                for assertion in case.get("assertions") or []:
+                    require(assertion.get("evidenceRefs"), "missing assertion evidenceRefs: " + case["caseId"])
             validate_automation_ref(case, task, attempts[tid], receipt["files"], plan.get("phase", "legacy"))
         require(covered == set(task["scenarioIds"]), "unrepresented assigned scenarios: " + tid)
         completed[tid] = receipt["resultHash"]
@@ -347,6 +354,12 @@ def check_draft(run, root, receipt_only=False):
             return
         require(not receipt_only, "draft receipt missing or stale; evaluate the plan before dispatch")
         gaps = draft_gaps(run, None)
+        from evidence_check import check as evidence_check
+        evidence_dir = run / "cases"
+        evidence_files = ("frontend-evidence.json", "backend-evidence.json", "path-matrix.json")
+        if (evidence_dir / "evidence-scope.json").is_file() or any((evidence_dir / name).is_file() for name in evidence_files):
+            evidence = evidence_check(run, required=True)
+            gaps.extend(evidence.get("gaps") or [])
         require(not gaps, "draft baseline blocked: " + "; ".join(gaps))
         save(receipt, {"schemaVersion": 1, "inputHash": fingerprint, "status": "PASSED"})
 
