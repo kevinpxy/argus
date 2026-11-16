@@ -8,6 +8,7 @@ import sys
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import phase_gate
+from timing import SOURCE
 
 
 class DesignCompletionTest(unittest.TestCase):
@@ -39,11 +40,13 @@ class DesignCompletionTest(unittest.TestCase):
                             "finishedAt": 104.1234567}}, "history": []}))
                 from datetime import datetime, timezone
                 manifest["timing"][stage] = {
+                    "source": SOURCE,
                     "startedAt": datetime.fromtimestamp(100.1234567, timezone.utc).isoformat(),
                     "endedAt": datetime.fromtimestamp(104.1234567, timezone.utc).isoformat(),
                     "queueStateRef": str(state_path), "queuePlanRef": str(plan_path)}
             for stage in ("input",):
-                manifest["timing"][stage] = {"startedAt": "2026-01-01T00:00:00+00:00",
+                manifest["timing"][stage] = {"source": SOURCE,
+                                              "startedAt": "2026-01-01T00:00:00+00:00",
                                               "endedAt": "2026-01-01T00:00:01+00:00"}
             (run / "manifest.json").write_text(json.dumps(manifest))
             stack.enter_context(patch("verify_all.draft_gaps", return_value=[]))
@@ -53,6 +56,15 @@ class DesignCompletionTest(unittest.TestCase):
             gate = phase_gate.Gate(run)
             gate.design()
             self.assertEqual(gate.gaps, [])
+            for stage in ("input", "exploration", "generation", "presentation"):
+                with self.subTest(missing_probe=stage):
+                    manifest["timing"][stage].pop("source")
+                    (run / "manifest.json").write_text(json.dumps(manifest))
+                    gate = phase_gate.Gate(run)
+                    gate.design()
+                    self.assertTrue(any(gap.startswith(f"{stage} 无计时探针记录") for gap in gate.gaps))
+                    manifest["timing"][stage]["source"] = SOURCE
+            (run / "manifest.json").write_text(json.dumps(manifest))
             state_path = run / "generation.state.json"
             state = json.loads(state_path.read_text())
             state["tasks"]["other"] = state["tasks"].pop("one")
