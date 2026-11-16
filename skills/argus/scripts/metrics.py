@@ -8,10 +8,14 @@ import time
 from pathlib import Path
 
 STAGES = ("analysis", "generation", "environment", "validation", "playwright", "appium", "report", "publish", "cleanup", "jev")
+# 设计交付的闸钟按 phase_gate.STAGES 排序，另加 presentation；两组都要能记录
+REPORT_STAGES = ("input", "targetProbe", "exploration", "generation", "planGate", "caseReview",
+                 "execution", "diagnosis", "publish", "presentation")
 
 
 def record(path, stage, started, status, **fields):
-    event = {"stage": stage, "recordedAt": time.time(), "durationMs": round((time.monotonic() - started) * 1000, 3),
+    duration = round((time.monotonic() - started) * 1000, 3) if started is not None else "unknown"
+    event = {"stage": stage, "recordedAt": time.time(), "durationMs": duration,
              "status": status, **fields}
     with path.open("a") as output:
         fcntl.flock(output, fcntl.LOCK_EX)
@@ -22,9 +26,10 @@ def record(path, stage, started, status, **fields):
 def summarize(path):
     events = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
     stages = {}
-    for stage in STAGES:
+    for stage in dict.fromkeys(STAGES + REPORT_STAGES):
         rows = [e for e in events if e["stage"] == stage]
-        stages[stage] = {"count": len(rows), "durationMs": round(sum(e["durationMs"] for e in rows), 3) if rows else "unknown"}
+        seen = [e["durationMs"] for e in rows if isinstance(e.get("durationMs"), (int, float))]
+        stages[stage] = {"count": len(rows), "durationMs": round(sum(seen), 3) if seen else "unknown"}
     jev = [e for e in events if e["stage"] == "jev"]
     usages = [e.get("usage", {}) for e in jev if e.get("calls", 0)]
     stages["jev"].update(calls=sum(e.get("calls", 0) for e in jev),
@@ -36,7 +41,7 @@ def summarize(path):
         stages["jev"].update(calls="unknown", failures="unknown", preflightRejected="unknown")
     return {"stages": stages, "contractErrorRetries": sum(e.get("contractErrorRetries", 0) for e in events)
             if any("contractErrorRetries" in e for e in events) else "unknown",
-            "historicalReworkSeconds": 648, "comparableReworkSeconds": "unknown",
+            "historicalReworkSeconds": "unknown", "comparableReworkSeconds": "unknown",
             "note": "Observed event sums, not end-to-end wall time; host stages must be measured explicitly."}
 
 

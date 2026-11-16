@@ -29,7 +29,7 @@
 | 冻结前一次写对 | `python3 <本技能>/scripts/verify_all.py <runDir> --draft`。证据跨度、义务 acIds、路径锚点、决策表、版本 |
 | 合并后门禁 | `python3 <本技能>/scripts/verify_all.py <runDir> --cases [--baseline <基线工作树>] [--previous <历史评审表.xlsx>]`。一次跑完覆盖、断言、待确认 |
 | 评审表核验 | `python3 <本技能>/scripts/verify_all.py <runDir> [--round 1] --feature <功能名称>`。表头、合并、行高、下拉、默认值、mapping、产物哈希、发布前检查。不发布 |
-| 阶段计时 | `python3 <argus>/scripts/timing.py <runDir> stamp --stage <阶段> --event start`，结束把 `start` 换成 `end`。`show` 只读 |
+| 阶段计时 | 宿主命令用 `python3 <argus>/scripts/timing.py <runDir> run --stage <阶段> --exec <命令>`；异步 Agent 走 `scheduler.py` 的 claim/finish 自动计时；纯区间用 `stamp --event start\|end`。看耗时用 `timing.py <runDir> summary [--json]`。手写或事后回填的时间戳无 `source`，门禁直接拦下 |
 | 断言质量 | `verify_all.py --cases` 核对断言非空和步骤关联；不按固定措辞、节点名格式或记录条数判定业务质量 |
 | 待确认事项 | `verify_all.py --cases` 调用 `notes_check.py`，保留业务问题、已查证据和用例影响；分类及旧追踪字段可选 |
 

@@ -106,6 +106,9 @@ class Gate:
         for ref in refs:
             self.need_file(ref, "形式化路由证据不存在")
         from datetime import datetime
+        from timing import gaps as timing_gaps
+        for gap in timing_gaps(self.run_dir, self.manifest or {})[0]:
+            self.gaps.append(gap)
         for stage in ("input", "exploration", "generation", "presentation"):
             slot = (self.manifest or {}).get("timing", {}).get(stage, {})
             try:
@@ -151,6 +154,12 @@ class Gate:
                             self.need(abs(start.timestamp() - min(row.get("startedAt", 0) for row in attempts)) <= 0.000001
                                       and abs(end.timestamp() - max(row.get("finishedAt", 0) for row in attempts)) <= 0.000001,
                                       f"{stage} 时间与实际领取/回收不一致")
+                        if slot.get("boundary") in ("claimed", "reclaimed"):
+                            origin = slot.get("claim" if slot["boundary"] == "claimed" else "reclaim") or {}
+                            known = {task["taskId"] for task in expected_plan["tasks"]}
+                            self.need(origin.get("task") in known and type(origin.get("attempt")) is int
+                                      and bool(origin.get("worker")),
+                                      f"{stage} 阶段边界未由实际任务领取打开/收尾")
 
             except (KeyError, ValueError, TypeError):
                 self.gaps.append(f"{stage} 缺少有效开始/结束时间")

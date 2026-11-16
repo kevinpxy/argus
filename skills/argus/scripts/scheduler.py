@@ -211,10 +211,18 @@ class Queue:
                     started = [r['startedAt'] for r in attempts if 'startedAt' in r]
                     if started:
                         slot = {'startedAt': datetime.fromtimestamp(min(started), timezone.utc).isoformat(),
+                                'source': 'scheduler.py',
                                 'queueStateRef': str(self.state_path.resolve()),
                                 'queuePlanRef': str(self.plan_path.resolve())}
                         if all(r['status'] in ('completed', 'failed', 'cancelled') for r in rows.values()):
-                            slot['endedAt'] = datetime.fromtimestamp(max(r['finishedAt'] for r in attempts if 'finishedAt' in r), timezone.utc).isoformat()
+                            finished = [r['finishedAt'] for r in attempts if 'finishedAt' in r]
+                            if finished:
+                                slot['endedAt'] = datetime.fromtimestamp(max(finished), timezone.utc).isoformat()
+                                slot['wallMs'] = round((max(finished) - min(started)) * 1000, 1)
+                        elif any(r['status'] == 'running' for r in rows.values()):
+                            # 进度起止：阶段仍在进行，open 标记实际完成了多少任务
+                            slot['progress'] = {'done': sum(r['status'] == 'completed' for r in rows.values()),
+                                                'total': len(rows)}
                         timing = manifest.setdefault('timing', {})
                         if stage == 'input':
                             timing.setdefault(stage, {}).setdefault('queues', {})[str(self.plan_path.resolve())] = slot

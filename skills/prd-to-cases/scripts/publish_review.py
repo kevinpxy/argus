@@ -9,6 +9,10 @@ from pathlib import Path
 from generation import file_hash, publish_bytes, require, safe_path
 
 VERSION = re.compile(r'(?i)^v?(\d+(?:\.\d+)+)$')
+# PDF 转文本后表头单元格会带零宽空格，比较表头前清掉
+ZERO_WIDTH = re.compile('[\u200b\u200c\u200d\ufeff]')
+# 对齐表数据行之间可能夹续行和空行，最多容忍几个断行
+ALIGNED_GAP = 3
 
 
 def aligned_cells(line):
@@ -30,7 +34,7 @@ def collect_versions(text):
         for parts in rows:
             if len(parts) <= column or not parts[column]:
                 continue
-            match = VERSION.fullmatch(parts[column])
+            match = VERSION.fullmatch(ZERO_WIDTH.sub('', parts[column]).strip())
             if match:
                 values.append(match.group(1))
             else:
@@ -56,18 +60,30 @@ def collect_versions(text):
     index = 0
     while index < len(lines):
         cells = aligned_cells(lines[index])
-        if cells is None or '版本' not in cells:
+        if cells is None or '版本' not in [ZERO_WIDTH.sub('', cell) for cell in cells]:
             index += 1
             continue
+        header = [ZERO_WIDTH.sub('', cell) for cell in cells]
         rows = []
         cursor = index + 1
+        gap = 0
         while cursor < len(lines):
             parts = aligned_cells(lines[cursor])
             if parts is None:
-                break
+                # 单元格内的续行和空行会被当成断行，容许一个小间距后结束该表
+                gap += 1
+                if gap > ALIGNED_GAP:
+                    break
+                cursor += 1
+                continue
+            gap = 0
+            # 列距大于字距的续行会被切成半行，跳过继续往下读同表的数据行
+            if len(parts) != len(header):
+                cursor += 1
+                continue
             rows.append(parts)
             cursor += 1
-        values = take(cells.index('版本'), rows)
+        values = take(header.index('版本'), rows)
         if values is None:
             return 'unparseable', []
         if values:
