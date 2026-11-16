@@ -26,13 +26,15 @@ class SourceInputTests(unittest.TestCase):
     def prepare(self):
         return mod.prepare(self.source, 'PRD', self.root, 12000)
 
-    def receipts(self):
+    def receipts(self, update=None):
         plan = json.loads((self.root / 'plan.json').read_text())
         for task in plan['tasks']:
             packet = json.loads((self.root / task['packet']).read_text())
             result = packet['resultContract']
             for row in result['assessments']:
                 row.update(disposition='covered', reason='原文业务约束', rules=['对应规则'])
+                if update:
+                    update(row)
             mod.store(self.root / task['result'], result)
         return plan
 
@@ -46,6 +48,60 @@ class SourceInputTests(unittest.TestCase):
         self.assertEqual(units[-1]['sourceExcerpt'], '失败时保留原值')
         self.assertEqual(units[-1]['evidenceRef'], 'run://cases/source-collection/prd/normalized.txt:4-4')
         self.assertEqual(plan['tasks'][0]['dependsOn'], [])
+
+    def test_candidates_are_anchored_to_original_blocks_and_duplicates_retained(self):
+        self.prepare()
+        def update(row):
+            row['candidateDimensions'] = [{'key': 'mode', 'reason': 'source variable', 'values': [row['blockId']],
+                                           'sourceRefs': ['untrusted:999'], 'sourceExcerpt': 'invented',
+                                           'classification': 'global_axis', 'confidence': 1,
+                                           'admission': {'input': True, 'changesBehavior': True, 'discrete': True},
+                                           'decisionEvidence': {'untrusted': 'fake receipt'}}]
+            row.update(states=['ready'], transitions=['ready -> done'])
+        self.receipts(update)
+        mod.merge(self.root, self.run)
+        extraction = json.loads((self.root / 'extraction.json').read_text())
+        dimensions = extraction['candidateDimensions']
+        self.assertEqual(len(dimensions), 4)
+        self.assertEqual({row['key'] for row in dimensions}, {'mode'})
+        for assessment, candidate in zip(extraction['candidates'], dimensions):
+            self.assertEqual(candidate['sourceRefs'], [assessment['evidenceRef']])
+            self.assertNotEqual(candidate['sourceExcerpt'], 'invented')
+            self.assertEqual(candidate['classification'], 'unresolved')
+            self.assertEqual(candidate['confidence'], 0)
+            self.assertEqual(candidate['proposedClassification'], 'global_axis')
+            self.assertNotIn('admission', candidate)
+            self.assertNotIn('decisionEvidence', candidate)
+            self.assertEqual(assessment['states'], ['ready'])
+            self.assertEqual(assessment['transitions'], ['ready -> done'])
+        self.assertEqual(dimensions[-1]['sourceExcerpt'], '失败时保留原值')
+
+    def test_old_receipts_without_candidate_or_state_fields_still_merge(self):
+        self.prepare()
+        def update(row):
+            for field in ('candidateDimensions', 'states', 'transitions'):
+                row.pop(field)
+        self.receipts(update)
+        mod.merge(self.root, self.run)
+        extraction = json.loads((self.root / 'extraction.json').read_text())
+        self.assertEqual(extraction['candidateDimensions'], [])
+
+    def test_invalid_candidate_and_state_fact_receipts_are_rejected(self):
+        self.prepare()
+        plan = self.receipts()
+        path = self.root / plan['tasks'][0]['result']
+        original = json.loads(path.read_text())
+        for field, value in (
+                ('candidateDimensions', {}), ('candidateDimensions', [None]),
+                ('candidateDimensions', [{'key': '', 'reason': 'missing key'}]),
+                ('candidateDimensions', [{'key': 'x', 'reason': 'source', 'values': 'invalid'}]),
+                ('states', [None]), ('transitions', 'event')):
+            with self.subTest(field=field, value=value):
+                result = json.loads(json.dumps(original))
+                result['assessments'][0][field] = value
+                path.write_text(json.dumps(result))
+                with self.assertRaises(ValueError):
+                    mod.merge(self.root, self.run)
 
     def test_missing_foreign_duplicate_and_changed_source_rejected(self):
         self.prepare()

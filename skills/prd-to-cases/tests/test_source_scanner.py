@@ -26,17 +26,42 @@ class SourceScannerTest(unittest.TestCase):
 
 
 class DecisionVariantsTest(unittest.TestCase):
-    def test_variant_values_are_added_to_decision_table(self):
+    def test_unrelated_variants_are_observations_without_axis_promotion(self):
         script = ROOT / 'scripts/decision_variants.py'
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp); cases = run / 'cases'; cases.mkdir()
-            (cases / 'code-variants.json').write_text(json.dumps([{'value':'before','sourceRef':'x:1'}, {'value':'after','sourceRef':'x:2'}]), encoding='utf-8')
-            (cases / 'decision-table.json').write_text(json.dumps({'schemaVersion':1,'dimensions':[],'rows':[]}), encoding='utf-8')
+            variants = [{'value': 'before', 'sourceRef': 'order.ts:1'}, {'value': 'after', 'sourceRef': 'unrelated.ts:2'}]
+            (cases / 'code-variants.json').write_text(json.dumps(variants), encoding='utf-8')
+            original = {'schemaVersion': 1, 'dimensions': [{'name': 'existing', 'values': ['x']}], 'rows': [{'scenarioIds': ['SCN-1']}]}
+            (cases / 'decision-table.json').write_text(json.dumps(original), encoding='utf-8')
             import subprocess, sys
-            result = subprocess.run([sys.executable, str(script), str(run)], capture_output=True, text=True)
+            result = subprocess.run([sys.executable, str(script), str(run), '--dimension', 'invented-axis'], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             table = json.loads((cases / 'decision-table.json').read_text(encoding='utf-8'))
-        self.assertEqual(table['dimensions'][0]['values'], ['before', 'after'])
+            again = subprocess.run([sys.executable, str(script), str(run)], capture_output=True, text=True)
+            self.assertFalse(json.loads(again.stdout)['updated'])
+        self.assertEqual(table['dimensions'], original['dimensions'])
+        self.assertEqual(table['rows'], original['rows'])
+        self.assertEqual(table['codeVariantObservations'], variants)
+        self.assertFalse(json.loads(result.stdout)['axesUpdated'])
+
+    def test_single_variant_and_missing_table_never_create_an_axis(self):
+        script = ROOT / 'scripts/decision_variants.py'
+        import subprocess, sys
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp); cases = run / 'cases'; cases.mkdir()
+            (cases / 'code-variants.json').write_text(json.dumps([{'value': 'before', 'sourceRef': 'x:1'}]))
+            result = subprocess.run([sys.executable, str(script), str(run)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['status'], 'PROPOSAL_ONLY')
+            self.assertFalse((cases / 'decision-table.json').exists())
+            (cases / 'decision-table.json').write_text(json.dumps({'schemaVersion': 2, 'axes': [], 'instances': []}))
+            result = subprocess.run([sys.executable, str(script), str(run)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            table = json.loads((cases / 'decision-table.json').read_text())
+            self.assertEqual(table['axes'], [])
+            self.assertEqual(table['instances'], [])
+            self.assertNotIn('dimensions', table)
 
 
 if __name__ == '__main__': unittest.main()

@@ -214,11 +214,14 @@ def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=Fals
     coverage = coverage_report(rule_ratio, stats, baseline_ratio, thresholds(run))
     gaps.extend(coverage.pop('gaps'))
 
-    return {
+    result = {
         'acs': len(acs), 'scenarios': len(scenarios), 'cases': len(cases),
         'sourceUnits': len(units), 'obligations': len(obligations),
         'gaps': gaps, 'warnings': warnings, 'historyDiff': diff_note, 'coverage': coverage,
     }
+    if stats and 'modelCoverage' in stats:
+        result['decisionModel'] = {'coverage': stats['modelCoverage'], 'counts': stats['counts']}
+    return result
 
 
 def thresholds(run):
@@ -268,7 +271,7 @@ def baseline_coverage(diff, note):
 def coverage_report(rule_ratio, stats, baseline_ratio, limits):
     """综合覆盖率 = 规则-义务 0.5 + 组合矩阵 0.3 + 基线差集 0.2；缺失分量按权重归一。"""
     matrix_ratio = None
-    if stats:
+    if stats and stats['total'] is not None:
         # 分母只扣真正不适用的单元：越界与待确认都属于「该验而未验」，仍算未覆盖，
         # 否则把格子推给 out_of_scope 或 unknown 就能抬高覆盖率。
         denominator = stats['total'] - stats['notApplicable']
@@ -328,6 +331,8 @@ def matrix_report(cases_dir, cases, gaps, warnings, allow_large):
     data = load(cases_dir / 'coverage-matrix.json', 'cases/coverage-matrix.json（组合矩阵）')
     case_ids = [case['caseId'] for case in cases]
     table = decision_table.load(cases_dir.parent, 'cases/decision-table.json', required=False)
+    if decision_table.decision_model.is_v2(data) or decision_table.decision_model.is_v2(table):
+        return model_matrix_report(cases_dir, cases, table, data, gaps)
     dimensions = data.get('dimensions') or []
     names = [d.get('name') for d in dimensions]
     if not dimensions or any(not n or not d.get('values') for n, d in zip(names, dimensions)):
@@ -429,6 +434,25 @@ def matrix_report(cases_dir, cases, gaps, warnings, allow_large):
             gaps.append(f'组合矩阵二维组合未定论：…另有 {len(missing) - 5} 个组合缺少定论单元')
     gaps.extend(decision_gaps(cases_dir, cases_dir.parent, data, names, expanded, warnings))
     return stats
+
+
+def model_matrix_report(cases_dir, cases, table, data, gaps):
+    if not decision_table.decision_model.is_v2(table):
+        gaps.append('v2 组合矩阵缺少同版本决策模型，不能从矩阵反推合法分母')
+        return None
+    sources = load(cases_dir / 'scenarios.json', 'scenarios.json')
+    report = decision_table.decision_model.audit(table, cases, sources)
+    gaps.extend(report['errors'])
+    gaps.extend(decision_table.blocking(table, cases_dir.parent))
+    expected, _ = decision_table.matrix(table, decision_table.case_map(cases_dir.parent))
+    if data != expected:
+        gaps.append('v2 组合矩阵与模型或实例用例绑定不一致：重新 decision_table.py expand')
+    combinations = report['coverage'].get('combinations', {'total': None, 'covered': 0, 'missing': []})
+    if not report['enumerationComplete']:
+        gaps.append('合法组合搜索未完成，覆盖率未知，不能声称全覆盖')
+    return {'total': combinations['total'], 'covered': combinations['covered'],
+            'notApplicable': 0, 'outOfScope': 0, 'unknown': len(combinations['missing']),
+            'modelCoverage': report['coverage'], 'counts': report['counts']}
 
 
 def decision_gaps(cases_dir, run, data, names, expanded, warnings=None):

@@ -13,6 +13,9 @@ import json
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import decision_model
+
 MAX_CASES = 7
 CASE_FILES = ("cases.json", "scenarios.json", "acs.json", "impact-analysis.json")
 
@@ -157,6 +160,31 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
     return body + assigned
 
 
+def model_context(run, plan_path, task):
+    frozen = plan_path.parent / 'frozen/decision-table.json'
+    table = load_json(frozen if frozen.is_file() else run / 'cases/decision-table.json')
+    if not decision_model.is_v2(table):
+        if 'instanceIds' in task:
+            raise ValueError('实例任务缺少 v2 决策模型')
+        return ''
+    report = decision_model.compile_model(table, load_json(run / 'cases/scenarios.json'))
+    if report['errors']:
+        raise ValueError('; '.join(report['errors']))
+    assigned = task.get('instanceIds') or []
+    catalog = {item['instanceId']: item for item in report['instances']}
+    if not assigned or any(ident not in catalog for ident in assigned):
+        raise ValueError('v2 生成任务必须分配模型中存在的 instanceIds')
+    if {catalog[ident]['scenarioId'] for ident in assigned} != set(task['scenarioIds']):
+        raise ValueError('任务的场景与实例归属不一致')
+    context = {'candidateDimensions': table['candidateDimensions'],
+               'constraints': table.get('constraints', []),
+               'instances': [catalog[ident] for ident in assigned]}
+    return '\n'.join(['', '## 决策模型与本任务实例', '',
+        '按 instanceIds 逐实例生成。配置写入 fixtures，阶段变化写入步骤，规则、状态和转移引用绑定到对应断言。',
+        '保留原 scenarioIds；同场景的其他配置不属于本任务。不得只引用场景来借用其他配置的覆盖。',
+        '', '```json', dump(context), '```', ''])
+
+
 def write(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
@@ -213,6 +241,7 @@ def generation_plan(run, plan, plan_path):
         if case_file is not None and case_ids:
             cases = pick(cases_of(case_file), "caseId", case_ids)
         text = generation_markdown(run, task, cases, scenarios, acs, obligations, units)
+        text += model_context(run, plan_path, task)
         written.append(write(plan_path.parent / "inputs" / f"{task['taskId']}.md", text))
     if not written:
         raise ValueError("生成计划没有任务")

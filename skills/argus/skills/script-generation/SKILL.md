@@ -9,6 +9,8 @@ description: 可独立或由 Argus 调用，按批准用例和已验证地图生
 
 读取 [共享契约](../../references/contracts.md)、[共享调度](../../references/scheduling.md) 和 [产物生命周期](../../references/lifecycle.md)。输入为批准用例、完整矩阵、冻结配置、平台语言与 runner，以及每个 UI spec 的地图快照、哈希、探索计划和 check 回执。纯 API 无页面依赖。
 
+批准用例带 instanceIds 时，按 [决策实例契约](../../../prd-to-cases/references/decision-model.md) 将 configuration 落实为真实夹具、将 stageConfigurations 按 stageOrder 落实为操作。保留原 caseId、scenarioIds、实例和断言来源；不同配置不得只换标签而复用相同业务输入。Web 与 Mobile 沿用各自 runner，绑定执行入口时不得删除这些追溯字段。
+
 协调者负责队列、派发、回执校验、发布、discovery 和入口绑定；generation worker 仅实现分配文件，不访问业务目标或自行探索。沿用冻结角色及宿主能力，无法调用时 BLOCKED，不由主会话冒充。
 
 ## 职责与复用

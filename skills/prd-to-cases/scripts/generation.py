@@ -101,6 +101,9 @@ def validate_case(case, task, review_status):
             and isinstance(case["fixtures"], list), "invalid case fields")
     assigned = unique(case["scenarioIds"], "case scenarios")
     require(assigned and assigned <= set(task["scenarioIds"]), "case outside task scope")
+    if 'instanceIds' in task:
+        instances = unique(case.get('instanceIds', []), 'case instances')
+        require(instances and instances <= set(task['instanceIds']), 'case outside instance scope')
     validate_steps(case["steps"], case["assertions"])
     contract_traps(case, task)
     return assigned
@@ -128,7 +131,9 @@ def validate_plan(plan):
     require(scenarios and plan["tasks"], "empty generation plan")
     ids = unique([t["taskId"] for t in plan["tasks"]], "taskIds")
     path_names(ids)
-    tasks, owned_scenarios, owned_cases = {}, set(), set()
+    instance_mode = 'instanceIds' in plan
+    planned_instances = unique(plan['instanceIds'], 'instanceIds') if instance_mode else set()
+    tasks, owned_scenarios, owned_cases, owned_instances = {}, set(), set(), set()
     for task in plan["tasks"]:
         tid = task["taskId"]
         require(tid.isascii() and all(c.isalnum() or c in "_-" for c in tid), "invalid taskId")
@@ -140,7 +145,14 @@ def validate_plan(plan):
         files = unique(task["outputFiles"], "outputFiles")
         path_names([*files, "result.json"])
         require(assigned and cases and files, "empty task")
-        require(not assigned & owned_scenarios and not cases & owned_cases, "duplicate ownership")
+        require((instance_mode or not assigned & owned_scenarios) and not cases & owned_cases,
+                "duplicate ownership")
+        if instance_mode:
+            instances = unique(task.get('instanceIds', []), 'assigned instances')
+            require(instances and not instances & owned_instances, 'duplicate or empty instance ownership')
+            owned_instances |= instances
+        else:
+            require('instanceIds' not in task, 'instance tasks require plan instanceIds')
         require(deps <= ids and tid not in deps, "invalid dependency")
         for name in files:
             safe_path(Path("/generation-check"), name)
@@ -149,6 +161,8 @@ def validate_plan(plan):
         owned_cases |= cases
         tasks[tid] = task
     require(owned_scenarios == scenarios, "scenario assignment mismatch")
+    if instance_mode:
+        require(owned_instances == planned_instances, 'instance assignment mismatch')
     remaining, ordered = dict(tasks), []
     while remaining:
         ready = sorted(tid for tid, t in remaining.items() if set(t["dependsOn"]) <= set(ordered))
@@ -163,6 +177,30 @@ def validate_plan(plan):
         require(PurePosixPath(name).parts[0].casefold() not in {tid.casefold() for tid in ids},
                 "input overlaps worker directory")
     return tasks, ordered
+
+
+def instance_model(plan, root, tasks):
+    if 'instanceIds' not in plan:
+        return None
+    import decision_model
+    name = 'frozen/decision-table.json'
+    require(name in plan['inputArtifacts'], 'instance plan requires frozen decision-table.json')
+    table = json.loads(safe_path(root, name).read_text(encoding='utf-8'))
+    require(decision_model.is_v2(table), 'instance plan requires v2 model')
+    report = decision_model.compile_model(table)
+    require(not report['errors'], '; '.join(report['errors']))
+    catalog = {item['instanceId']: item for item in report['instances']}
+    require(set(plan['instanceIds']) == set(catalog), 'plan omits or invents model instances')
+    for task in tasks.values():
+        require({catalog[ident]['scenarioId'] for ident in task['instanceIds']} == set(task['scenarioIds']),
+                'task scenario and instance assignment mismatch')
+    return table
+
+
+def represented_instances(task, cases):
+    if 'instanceIds' in task:
+        require({ident for case in cases for ident in case.get('instanceIds', [])} == set(task['instanceIds']),
+                'unrepresented assigned instances')
 
 
 def evaluate(plan, state, root):
@@ -186,6 +224,7 @@ def evaluate(plan, state, root):
             require(current.is_file() and file_hash(current) == expected,
                     "changed live baseline; freeze a new plan: " + current.name)
     frozen_contract(plan, root)
+    table = instance_model(plan, root, tasks)
     completed, cases, artifacts = {}, [], {}
     for tid in ordered:
         task = tasks[tid]
@@ -236,11 +275,16 @@ def evaluate(plan, state, root):
                     require(assertion.get("evidenceRefs"), "missing assertion evidenceRefs: " + case["caseId"])
             validate_automation_ref(case, task, attempts[tid], receipt["files"], plan.get("phase", "legacy"))
         require(covered == set(task["scenarioIds"]), "unrepresented assigned scenarios: " + tid)
+        represented_instances(task, shard_cases)
         completed[tid] = receipt["resultHash"]
         cases.extend(shard_cases)
     ready = [tid for tid in ordered if tid not in completed and tid not in running | failed
              and set(tasks[tid]["dependsOn"]) <= completed.keys()]
     pending = sorted(set(tasks) - completed.keys())
+    if table is not None and not pending:
+        import decision_model
+        report = decision_model.audit(table, cases)
+        require(not report['errors'], '; '.join(report['errors']))
     return {"schemaVersion": 1, "planHash": plan_hash,
             "status": "PASSED" if not pending else "BLOCKED" if failed else "PENDING",
             "completed": completed, "ready": ready, "pending": pending, "failed": sorted(failed),
@@ -278,6 +322,8 @@ def seal(plan, state, root, task_id, gaps):
         covered |= validate_case(case, task, "draft")
         validate_automation_ref(case, task, attempt, files, "cases")
     require(covered == set(task["scenarioIds"]), "unrepresented assigned scenarios")
+    instance_model(plan, root, tasks)
+    represented_instances(task, shard_cases)
     dependency_hashes = {}
     for dep in task["dependsOn"]:
         dep_attempt = state["attempts"][dep]
