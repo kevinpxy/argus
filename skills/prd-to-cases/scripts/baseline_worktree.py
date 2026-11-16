@@ -17,7 +17,19 @@ def git(args, cwd):
     return result.stdout.strip()
 
 
-def add(repo, sha, dest):
+def resolve_baseline(repo, requested_ref=None):
+    """Resolve the source baseline: explicit user ref wins, otherwise main."""
+    repo = Path(repo).resolve()
+    ref = (requested_ref or "main").strip()
+    if not ref:
+        raise ValueError("baseline ref must not be empty")
+    sha = git(["git", "rev-parse", "--verify", f"{ref}^{{commit}}"], repo)
+    if not SHA.fullmatch(sha):
+        raise ValueError("resolved baseline is not a full 40-hex commit")
+    return {"ref": ref, "sha": sha, "explicit": requested_ref is not None}
+
+
+def add(repo, sha, dest, ref=None):
     repo = Path(repo).resolve()
     dest = Path(dest).resolve()
     if not SHA.fullmatch(sha):
@@ -27,20 +39,24 @@ def add(repo, sha, dest):
     if dest.exists():
         if git(["git", "-C", str(dest), "rev-parse", "HEAD"], repo) != sha:
             raise ValueError("worktree exists at a different commit")
-        return {"path": str(dest), "sha": sha, "created": False}
+        return {"path": str(dest), "ref": ref or sha, "sha": sha, "created": False}
     dest.parent.mkdir(parents=True, exist_ok=True)
     git(["git", "worktree", "add", "--detach", str(dest), sha], repo)
-    return {"path": str(dest), "sha": sha, "created": True}
+    return {"path": str(dest), "ref": ref or sha, "sha": sha, "created": True}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("repo", type=Path)
-    parser.add_argument("sha")
     parser.add_argument("dest", type=Path)
+    parser.add_argument("ref", nargs="?", default=None,
+                        help="用户明确指定的基线分支/提交；省略时严格使用 main")
     args = parser.parse_args()
     try:
-        print(json.dumps(add(args.repo, args.sha, args.dest)))
+        baseline = resolve_baseline(args.repo, args.ref)
+        result = add(args.repo, baseline["sha"], args.dest, baseline["ref"])
+        result.update({"baselineRef": baseline["ref"], "explicitRef": baseline["explicit"]})
+        print(json.dumps(result, ensure_ascii=False))
     except (OSError, ValueError) as exc:
         parser.exit(2, f"BLOCKED: {exc}\n")
 

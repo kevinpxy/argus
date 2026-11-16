@@ -14,7 +14,7 @@
 
 ## 2. 决定探索方式
 
-PRD 输入时，主 Agent 先核对来源采集完成的初步来源清单和变更对象；已有用例输入按外部用例接入建立来源清单。核对冻结的 main@SHA，所有 worker 从同一提交读取源码与契约。检查以下可定位证据，而非按文件数量或需求标题估计复杂度：
+PRD 输入时，主 Agent 先核对来源采集完成的初步来源清单和变更对象；已有用例输入按外部用例接入建立来源清单。先解析源码基线：用户明确指定分支/提交时优先使用该引用；未指定时严格解析生产分支 `main`，不以当前分支、测试分支或工作区 HEAD 代替；`main` 无法解析时 BLOCKED。冻结 `baselineRef`、`baselineSha` 和 detached worktree，所有 frontend/backend/path-matrix 与影响分析 worker 从同一提交读取源码与契约。该 detached worktree 是只读证据源，禁止编辑、写入、删除、格式化、生成文件、切换分支、提交或执行会改变源码/配置的命令；回执、计划、证据和产物写入 runDir 独占目录。检查以下可定位证据，而非按文件数量或需求标题估计复杂度：
 
 - 变更对象有跨业务模块或服务的调用、读写、事件或契约消费者。
 - 涉及消息、回调、定时任务，或多个写入者对共享状态进行并发、重试与补偿。
@@ -40,7 +40,7 @@ PRD 快照冻结后，来源清单和代码索引并行。代码事实探索默�
 
 探索任务按互斥的 objectId 切分；按对象复杂度、调用链体量和预计耗时组合，短小对象可合并，大对象可单独成片。同一对象和同一调用链只进一个任务；跨任务的边写成 handoff，不在两个任务里各查一遍。`plan.json` 的每个 task 写 `objectIds`。任务书只传本任务的窗口、对象和来源定位，不继承完整探索历史。
 
-计划写好后，按任务生成任务包，不手写契约字段：
+计划写好后，按任务生成任务包，不手写契约字段。任务包必须携带 `baselineRef`、`baselineSha` 和 baseline worktree 路径；worker 回执中的每条源码证据必须能回溯到该 SHA，不能引用当前工作区或其他分支：
 
 ```text
 python3 <prd-to-cases>/scripts/generation.py packet --task <taskId> --plan <plan.json> --baseline <基线工作树> --run <runDir> --prd <相对 PRD> --source-id <ID> --out cases/exploration/packets/<taskId>.json
@@ -54,7 +54,7 @@ python3 <argus>/scripts/scheduler.py <runDir>/cases/exploration/queue/plan.json 
 
 队列目录先由协调者创建。该适配器把 `objectIds` 任务识别为只读影响探索（不是 UI 探索），独占输出为 `<taskId>/<attempt>.json`，保持原探索回执目录和 `dependsOn`；claim/finish 自动写真实 exploration 阶段计时。首次等待前把可启动任务派满；每个回执验收并确认 worker 停止后立即 finish、claim 补位，不等待整批最慢任务。宿主槽位减少时少启动，恢复后在冻结上限内补位，预算或上限增加须按新计划规则处理。记录每次槽位、预算、就绪数和实际并发，不能把计划并发当实际执行数。
 
-worker 只读这份任务包。已经附上原文的窗口不再执行 `sed`。shell 不超过 25 次。每条 check 按复杂度提供证据；已足以说明受影响或不受影响后停止，不再逐个调用者翻文件。点名窗口里没有该符号时，允许一次限定目录的检索（`rg --version` 含 ripgrep 才用 `rg`，否则 `grep -n`）；仍没有则写入 handoff。不从 `/` 或 `$HOME` 递归搜索，禁止 `git show <SHA>:<path>`。路径不存在时回报具体缺口，由主 Agent 核对后补发，不能猜测路径或忽略依赖。`sources` 原样复制 `copyVerbatim.sources`。
+worker 只读这份任务包和指定的 detached baseline worktree；baseline worktree 只能读取，禁止任何写操作或会改变源码/配置的命令。已经附上原文的窗口不再执行 `sed`。shell 不超过 25 次。每条 check 按复杂度提供证据；已足以说明受影响或不受影响后停止，不再逐个调用者翻文件。点名窗口里没有该符号时，允许一次限定目录的检索（`rg --version` 含 ripgrep 才用 `rg`，否则 `grep -n`）；仍没有则写入 handoff。不从 `/` 或 `$HOME` 递归搜索，禁止 `git show <SHA>:<path>`。路径不存在时回报具体缺口，由主 Agent 核对后补发，不能猜测路径或忽略依赖。`sources` 原样复制 `copyVerbatim.sources`。
 
 墙钟 6 分钟。到点把已完成的对象写入回执，`status` 为 `partial`，并列出未完成的 objectId 与 dimension。主 Agent 只补这些缺口。partial 不能当作探索完成。
 

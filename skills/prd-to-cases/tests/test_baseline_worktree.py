@@ -28,8 +28,8 @@ class BaselineWorktreeTest(unittest.TestCase):
             git(repo, "commit", "-m", "base")
             sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
             dest = root / "baseline"
-            first = worktree.add(repo, sha, dest)
-            second = worktree.add(repo, sha, dest)
+            first = worktree.add(repo, sha, dest, "main")
+            second = worktree.add(repo, sha, dest, "main")
             self.assertTrue(first["created"])
             self.assertFalse(second["created"])
             self.assertEqual((dest / "A.java").read_text(encoding="utf-8"), "class A {}\n")
@@ -37,7 +37,28 @@ class BaselineWorktreeTest(unittest.TestCase):
             git(repo, "commit", "-am", "next")
             other = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
             with self.assertRaises(ValueError):
-                worktree.add(repo, other, dest)
+                worktree.add(repo, other, dest, "main")
+
+    def test_resolves_main_by_default_and_preserves_explicit_ref(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-b", "main")
+            git(repo, "config", "user.email", "t@example.com")
+            git(repo, "config", "user.name", "t")
+            (repo / "A.java").write_text("class A {}\n", encoding="utf-8")
+            git(repo, "add", "A.java")
+            git(repo, "commit", "-m", "base")
+            resolved = worktree.resolve_baseline(repo)
+            self.assertEqual(resolved["ref"], "main")
+            self.assertFalse(resolved["explicit"])
+            self.assertEqual(len(resolved["sha"]), 40)
+            explicit = worktree.resolve_baseline(repo, "main")
+            self.assertTrue(explicit["explicit"])
+            self.assertEqual(explicit["sha"], resolved["sha"])
+            with self.assertRaises(ValueError):
+                worktree.resolve_baseline(repo, "missing-branch")
 
 
 if __name__ == "__main__":
