@@ -75,6 +75,16 @@ class DedupCasesTest(unittest.TestCase):
                            'probabilities': {'equivalent': .949, 'distinct': .03, 'uncertain': .021}}
         self.assertEqual(dedup_cases.classify(below_threshold, plan['thresholds']), 'uncertain')
 
+    def test_distinct_threshold_accepts_080_and_keeps_lower_confidence_uncertain(self):
+        plan = self.plan([sample('A'), sample('B')])
+        self.assertEqual(plan['thresholds']['distinct'], .80)
+        at_threshold = {'reason': '节点人数和待办归属不同',
+                        'probabilities': {'equivalent': .14, 'distinct': .80, 'uncertain': .06}}
+        self.assertEqual(dedup_cases.classify(at_threshold, plan['thresholds']), 'keep')
+        below_threshold = {'reason': '仍有业务条件无法确定',
+                           'probabilities': {'equivalent': .14, 'distinct': .799, 'uncertain': .061}}
+        self.assertEqual(dedup_cases.classify(below_threshold, plan['thresholds']), 'uncertain')
+
     def test_parallel_plan_adapts_to_persistent_scheduler(self):
         from scheduler import design_plan
         plan = self.plan([sample(case_id) for case_id in "ABCD"], batch_size=2)
