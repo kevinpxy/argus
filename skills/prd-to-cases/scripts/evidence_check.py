@@ -26,7 +26,7 @@ def refs(item):
     found = set()
     for key in ("pageRef", "handlerRef", "apiRef", "controllerRef", "serviceRef", "observableRef"):
         if isinstance(item.get(key), str) and item[key].strip(): found.add(item[key].strip())
-    for key in ("frontendRefs", "backendRefs"):
+    for key in ("frontendRefs", "backendRefs", "ruleRefs"):
         found.update(x.strip() for x in item.get(key, []) if isinstance(x, str) and x.strip())
     return found
 
@@ -96,6 +96,7 @@ def check(run, required=False):
                 elif not isinstance(value, str) or not value.strip(): result["gaps"].append(f"{name}[{index}] 缺少 {key}")
     front_refs = set().union(*(refs(x) for x in front if isinstance(x, dict))); back_refs = set().union(*(refs(x) for x in back if isinstance(x, dict)))
     path_refs = set().union(*(({*x.get("frontendRefs", []), *x.get("backendRefs", [])} for x in matrix if isinstance(x, dict)))) if matrix else set()
+    path_refs |= set().union(*(set(x.get("ruleRefs") or []) for x in matrix if isinstance(x, dict))) if matrix else set()
     for index, item in enumerate(matrix):
         if not isinstance(item, dict): continue
         for key, known in (("frontendRefs", front_refs), ("backendRefs", back_refs)):

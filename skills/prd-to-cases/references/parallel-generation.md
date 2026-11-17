@@ -62,7 +62,7 @@ state.json 仅由主 Agent 写：`{schemaVersion:1, planHash, attempts:{任务ID
 
 任务书只给四样路径：这份输入包、`<taskId>.rows.tsv`、独占目录、写完 outputFiles 后要运行的 emit 和 seal 命令。主 Agent 从已加载的 Skill 位置解析并核实 seal 命令中 `generation.py` 的绝对路径；若任务确需 `case_contract.py` 或 `phase_gate.py`，也直接给出核实后的绝对路径及完整命令，缺失则回报，不搜索全盘。写明不得搜索其他目录，不得递归 `find`/`grep -r`，不读其他 run，不读被测仓库、基线工作树、PRD 全文和整份 impact-analysis.json，不跑 `playwright`/`mvn`/`npm`，不连业务目标。证据只用任务包里的行号摘录。shell 用于建目录、写 `<taskId>.rows.tsv` 和 outputFiles，以及运行任务书给出的 emit 和 seal 命令。
 
-每个任务墙钟默认 10 分钟；仅当该组用例或步骤明显多于同批其他组时用 15 分钟。bash 最多 6 次。读文件不是加长墙钟或放宽 bash 的理由。超预算中止该任务并按失败重派。预算与已用值记入 `manifest.budgets`，报告用真实耗时判定是否需要再切分。
+每个任务墙钟默认 10 分钟；仅当该组用例或步骤明显多于同批其他组时用 15 分钟。bash 最多 6 次。单条命令超时与终止按任务包内的[生成共享契约](shared-contract.md#命令范围与超时)执行。读文件不是加长墙钟或放宽 bash 的理由。超预算中止该任务并按失败重派。预算与已用值记入 `manifest.budgets`，报告用真实耗时判定是否需要再切分。
 
 ## 4. 回执和合并
 
