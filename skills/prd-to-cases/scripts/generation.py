@@ -212,6 +212,13 @@ def evaluate(plan, state, root):
             "invalid attempt assignments")
     running = unique(state["running"], "running tasks")
     failed = unique(state["failed"], "failed tasks")
+    retry_cases = state.get("retryCaseIds", {})
+    require(isinstance(retry_cases, dict) and set(retry_cases) <= tasks.keys(),
+            "invalid retryCaseIds")
+    for tid, case_ids in retry_cases.items():
+        require(tid in failed or attempts[tid] > 1, "retry cases require failed task")
+        require(isinstance(case_ids, list) and case_ids and
+                set(case_ids) <= set(tasks[tid]["caseIds"]), "invalid retry case IDs")
     require(running <= tasks.keys() and failed <= tasks.keys() and not running & failed,
             "invalid active tasks")
     for name, expected in plan["inputArtifacts"].items():
@@ -304,6 +311,15 @@ def seal(plan, state, root, task_id, gaps):
     attempt = state["attempts"][task_id]
     require(type(attempt) is int and attempt > 0, "invalid attempt")
     require(isinstance(gaps, list), "unresolvedObligations must be a list")
+    retry_ids = set((state.get("retryCaseIds") or {}).get(task_id, task["caseIds"]))
+    prior_cases = []
+    if attempt > 1 and retry_ids != set(task["caseIds"]):
+        prior_path = safe_path(root, f"{task_id}/{attempt - 1}/result.json")
+        require(prior_path.is_file(), "partial retry requires previous receipt: " + task_id)
+        prior = json.loads(prior_path.read_text(encoding="utf-8"))
+        require(prior.get("state") == "completed" and prior.get("taskId") == task_id,
+                "invalid previous receipt: " + task_id)
+        prior_cases = [case for case in prior["cases"] if case["caseId"] not in retry_ids]
     for item in gaps:
         require(isinstance(item, dict) and isinstance(item.get("obligationId"), str) and item["obligationId"]
                 and isinstance(item.get("reason"), str) and item["reason"].strip(),
@@ -314,13 +330,18 @@ def seal(plan, state, root, task_id, gaps):
         path = safe_path(directory, name)
         require(path.is_file(), "missing worker output: " + name)
         files[name] = file_hash(path)
-    shard_cases = json.loads(safe_path(directory, "cases.json").read_text(encoding="utf-8"))
+    worker_cases = json.loads(safe_path(directory, "cases.json").read_text(encoding="utf-8"))
+    require(unique([case["caseId"] for case in worker_cases], "caseIds") == retry_ids,
+            "retry worker must emit only requested case IDs")
+    for case in worker_cases:
+        validate_case(case, task, "draft")
+        validate_automation_ref(case, task, attempt, files, "cases")
+    shard_cases = prior_cases + worker_cases
     require(unique([case["caseId"] for case in shard_cases], "caseIds") == set(task["caseIds"]),
             "case assignment mismatch")
     covered = set()
     for case in shard_cases:
         covered |= validate_case(case, task, "draft")
-        validate_automation_ref(case, task, attempt, files, "cases")
     require(covered == set(task["scenarioIds"]), "unrepresented assigned scenarios")
     instance_model(plan, root, tasks)
     represented_instances(task, shard_cases)
@@ -423,6 +444,7 @@ def main():
     parser.add_argument("--root", type=Path, required=True, help="Private generation directory")
     parser.add_argument("--merge", type=Path, help="Write draft cases only when all shards are complete")
     parser.add_argument("--seal", help="Write result.json for this cases-phase task from its output files")
+    parser.add_argument("--retry-case-ids", help="Comma-separated case IDs regenerated in this attempt")
     parser.add_argument("--seal-ready", action="store_true",
                         help="Seal every finished cases-phase task that has no receipt")
     parser.add_argument("--gaps", default="[]", help="JSON array of unresolved obligations for --seal")
@@ -436,11 +458,17 @@ def main():
         parser.error("seal-ready does not combine with seal or merge")
     if args.gaps_file and not args.seal_ready:
         parser.error("--gaps-file requires --seal-ready")
+    if args.retry_case_ids and not args.seal:
+        parser.error("--retry-case-ids requires --seal")
     started = time.monotonic()
     status = "BLOCKED"
     try:
         plan = json.loads(args.plan.read_text())
         state = json.loads(args.state.read_text())
+        if args.retry_case_ids:
+            case_ids = [item.strip() for item in args.retry_case_ids.split(",") if item.strip()]
+            require(case_ids, "empty retry case IDs")
+            state.setdefault("retryCaseIds", {})[args.seal] = case_ids
         if plan.get("phase") == "cases":
             check_draft(args.root.resolve().parent.parent, args.root,
                         receipt_only=bool(args.seal or args.seal_ready))

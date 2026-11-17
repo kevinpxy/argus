@@ -353,7 +353,14 @@
         "planHash": {"$ref": "#/$defs/GenerationHash"},
         "attempts": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "integer", "minimum": 1}},
         "running": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
-        "failed": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}
+        "failed": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "retryCaseIds": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array", "minItems": 1, "uniqueItems": true,
+            "items": {"type": "string", "minLength": 1}
+          }
+        }
       }
     },
     "GenerationResult": {

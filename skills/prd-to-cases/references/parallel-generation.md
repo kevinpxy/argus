@@ -48,7 +48,7 @@ state.json 仅由主 Agent 写：`{schemaVersion:1, planHash, attempts:{任务ID
 
 每次派发先持久化 running，再把 planHash、任务范围、本任务输入包路径、依赖结果哈希、独占目录 `任务ID/attempt/`、验收要求和 `--seal` 命令交给 worker。生成期间只操作私有文件；不连接业务目标执行测试。worker 写 generation 根目录的 `<taskId>.rows.tsv`，并写独占目录里的 outputFiles；只读输入包和上游已完成产物，不写 manifest、state.json、最终 cases.json、Excel 或 Markdown。`result.json` 只由 seal 写入同一目录。
 
-主 Agent 等待任一任务结束即收取回执，确认 worker 已停止写入后移出 running，再校验并启动新就绪任务，无需等待整批最慢任务。失败记录原因并加入 failed；预算允许才重派。重派先停止旧 worker，将该任务及已消费旧结果的全部传递下游任务 attempt 加一、清除对应 running/failed 后持久化；下游重新等待。旧目录保留，迟到的旧回执不参与合并。恢复不修改已完成产物。
+主 Agent 等待任一任务结束即收取回执，确认 worker 已停止写入后移出 running，再校验并启动新就绪任务，无需等待整批最慢任务。失败记录原因并加入 failed；预算允许才重派。重派范围必须记录为 taskId + caseIds + 原因：任务级失败无法定位用例时使用该任务全部 caseIds；可定位的契约/质量失败只使用失败 caseIds，禁止把整组成功用例混入 worker 重跑。重派先停止旧 worker；默认只增加失败任务的 attempt。若失败可定位到该任务内的 caseId，则在 state.retryCaseIds[taskId] 写入失败 caseId 集合，worker 只生成这些 caseId，协调者从上一 attempt 携带其余已通过 case。只有任务结果被下游消费且发生会改变其输入的任务级重派时，才将受影响下游 attempt 加一并重新等待。旧目录保留，迟到的旧回执不参与合并。恢复不修改已完成产物。
 
 ## 3.1 worker 输入包与工具预算
 
@@ -66,7 +66,7 @@ state.json 仅由主 Agent 写：`{schemaVersion:1, planHash, attempts:{任务ID
 
 ## 4. 回执和合并
 
-worker 写完 outputFiles 后运行 `python3 <本技能>/scripts/generation.py <plan.json> <state.json> --root <generation目录> --seal <taskId> --gaps '[]'`。脚本写入 `任务ID/attempt/result.json` 并计算文件哈希和 resultHash。有未覆盖义务时 `--gaps` 传 `[{obligationId, reason}]`。主 Agent 不编写回执字段或哈希，也不改已有回执。多名 worker 已写出 outputFiles 但未 seal 时，主 Agent 运行一次 `--seal-ready --gaps-file <json>`；文件是 taskId → unresolvedObligations，缺省 `[]`。已有回执或输出未齐的任务跳过。dependencyHashes 绑定直接上游已接受的 resultHash。每组 cases 必须完整包含分配的 caseIds，场景关联不能越组，reviewStatus 为 draft。
+worker 写完 outputFiles 后运行 `python3 <本技能>/scripts/generation.py <plan.json> <state.json> --root <generation目录> --seal <taskId> --retry-case-ids '<失败 caseId 逗号分隔>' --gaps '[]'`；完整任务级重派省略 `--retry-case-ids`。partial retry 必须复用上一 attempt 的已通过 cases，并由 seal 生成完整分片回执。脚本写入 `任务ID/attempt/result.json` 并计算文件哈希和 resultHash。有未覆盖义务时 `--gaps` 传 `[{obligationId, reason}]`。主 Agent 不编写回执字段或哈希，也不改已有回执。多名 worker 已写出 outputFiles 但未 seal 时，主 Agent 运行一次 `--seal-ready --gaps-file <json>`；文件是 taskId → unresolvedObligations，缺省 `[]`。已有回执或输出未齐的任务跳过。dependencyHashes 绑定直接上游已接受的 resultHash。每组 cases 必须完整包含分配的 caseIds，场景关联不能越组，reviewStatus 为 draft。
 
 回执另必填 `unresolvedObligations`：无缺口填 `[]`；未覆盖或交给其他组的义务填 `{obligationId, reason}`，新增候选也先分配稳定义务ID。notes 同步解释但不替代此字段。非空或缺字段时 generation.py 阻断。主 Agent 对照原始回执逐项落实到接收任务、场景、caseId和断言；缺失场景按新计划版本补生成并重新收回回执，不能只把清单清空、代 worker 改哈希或说“其他组负责”就合并。
 
