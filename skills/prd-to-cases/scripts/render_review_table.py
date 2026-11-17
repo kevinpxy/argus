@@ -41,6 +41,7 @@ import pathlib
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 import unicodedata
 from math import ceil
@@ -249,11 +250,11 @@ def prompt_text():
     return contract.split('## 固定提示词（原样派发）\n', 1)[1].split('\n## 主 Agent 验收', 1)[0].strip()
 
 
-def stat_slices(run_dir, round_id):
+def stat_slices(run_dir, round_id, validate=False):
     if not re.fullmatch(r'[A-Za-z0-9_-]+', round_id):
         raise ValueError('展示轮次无效')
     plan = json.loads((run_dir / 'cases/presentation' / round_id / 'plan.json').read_text(encoding='utf-8'))
-    missing, empty, ok = [], [], []
+    missing, empty, failed, ok = [], [], [], []
     for row in plan.get('slices') or []:
         rel = row.get('output')
         path = run_dir / rel if isinstance(rel, str) else None
@@ -261,10 +262,22 @@ def stat_slices(run_dir, round_id):
             missing.append(rel)
         elif path.stat().st_size == 0:
             empty.append(rel)
+        elif validate:
+            command = row.get('checkCommand')
+            if not isinstance(command, str) or not command.strip():
+                failed.append({'output': rel, 'reason': 'missing checkCommand'})
+            else:
+                result = subprocess.run(command, shell=True, cwd=run_dir, check=False,
+                                        capture_output=True, text=True)
+                if result.returncode:
+                    failed.append({'output': rel, 'returncode': result.returncode,
+                                   'stderr': result.stderr[-2000:]})
+                else:
+                    ok.append(rel)
         else:
             ok.append(rel)
-    return {'status': 'READY' if not missing and not empty else 'REDISPATCH',
-            'missing': missing, 'empty': empty, 'ok': ok}
+    return {'status': 'READY' if not missing and not empty and not failed else 'REDISPATCH',
+            'missing': missing, 'empty': empty, 'failed': failed, 'validated': validate, 'ok': ok}
 
 
 def artifact_refs(round_id):
@@ -585,6 +598,7 @@ def main():
     ap.add_argument('--notes-only', action='store_true', help='待确认片：只校验 notes，cases 必须为空')
     ap.add_argument('--cases-only', action='store_true', help='业务片：notes 必须为空数组')
     ap.add_argument('--stat-slices', action='store_true', help='核对分片产物存在且非空')
+    ap.add_argument('--validate-slices', action='store_true', help='存在性检查后立即执行每片 checkCommand')
     ap.add_argument('--print-input', action='store_true', help='输出无损分片输入 JSON，不写文件或批准门禁')
     ap.add_argument('--case-ids', nargs='+', help='自检或输入提取：本分片分配的有序 caseId')
     ap.add_argument('--round', default='1')
@@ -601,6 +615,10 @@ def main():
         ap.error('--case-ids 只能与 --check-only 或 --print-input 一起使用')
     if args.print_input and (not args.case_ids or args.check_only or args.content or args.out_dir or args.plan_slices or args.fill_receipt):
         ap.error('--print-input 需要 --case-ids，不能与自检、文案或输出目录参数混用')
+    if (args.validate_slices and not args.stat_slices):
+        ap.error('--validate-slices 需要和 --stat-slices 一起使用')
+    if (args.validate_slices and (args.check_only or args.print_input or args.content or args.case_ids or args.out_dir or args.notes_only or args.cases_only)):
+        ap.error('--validate-slices 与分片渲染参数不能混用')
     if (args.plan_slices or args.fill_receipt or args.stat_slices) and (args.check_only or args.print_input or args.content or args.case_ids or args.out_dir or args.notes_only or args.cases_only):
         ap.error('分片计划和回执哈希与渲染参数分开使用')
     if sum(bool(flag) for flag in (args.plan_slices, args.fill_receipt, args.stat_slices)) > 1:
@@ -609,7 +627,7 @@ def main():
     run_dir = args.run_dir.resolve()
     if args.stat_slices:
         try:
-            result = stat_slices(run_dir, args.round)
+            result = stat_slices(run_dir, args.round, validate=args.validate_slices)
         except (OSError, ValueError, json.JSONDecodeError) as exc:
             ap.error(str(exc))
         print(json.dumps(result, ensure_ascii=False))
