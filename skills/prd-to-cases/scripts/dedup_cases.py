@@ -37,24 +37,42 @@ def similarity(left, right):
 
     left_actions = " ".join(text(step.get("action")) for step in left.get("steps", []))
     right_actions = " ".join(text(step.get("action")) for step in right.get("steps", []))
-    left_expected = " ".join(text(row.get("expected")) for row in left.get("assertions", []))
     right_expected = " ".join(text(row.get("expected")) for row in right.get("assertions", []))
+    left_assertions = text(left.get("assertions", []))
+    right_assertions = text(right.get("assertions", []))
+    # Compare the complete observable contract, not just titles and action
+    # wording. These fields are intentionally signals: the detector proposes
+    # candidates and never merges cases automatically.
     fields = {
         "title": ratio(left.get("title"), right.get("title")),
         "fixtures": ratio(left.get("fixtures"), right.get("fixtures")),
+        "role": ratio(left.get("role", left.get("actor", left.get("roles", []))),
+                      right.get("role", right.get("actor", right.get("roles", [])))),
         "actions": ratio(left_actions, right_actions),
+        "decision": ratio(left.get("decisionConditions", left.get("conditions", [])),
+                          right.get("decisionConditions", right.get("conditions", []))),
+        "state": ratio(left.get("stateTransition", left.get("states", [])),
+                        right.get("stateTransition", right.get("states", []))),
+        "sideEffects": ratio(left.get("sideEffects", left.get("effects", [])),
+                              right.get("sideEffects", right.get("effects", []))),
         "expected": ratio(left_expected, right_expected),
+        "assertions": ratio(left_assertions, right_assertions),
         # A shared path with different outcomes is precisely the useful
         # consolidation candidate: merge the common setup/action once, but
         # retain both outcome assertions.
         "pathCore": ratio("驳回 再次提交" + left_actions, "驳回 再次提交" + right_actions),
         "scenario": 1.0 if set(left.get("scenarioIds", [])) & set(right.get("scenarioIds", [])) else 0.0,
         "instances": 1.0 if set(left.get("instanceIds", [])) & set(right.get("instanceIds", [])) else 0.0,
+        "evidence": ratio(left.get("evidenceRefs", left.get("evidence", [])),
+                           right.get("evidenceRefs", right.get("evidence", []))),
     }
-    # Business contract matters more than title wording.
-    score = (fields["fixtures"] * .20 + fields["actions"] * .20 +
-             fields["pathCore"] * .20 + fields["expected"] * .25 +
-             fields["scenario"] * .10 + fields["instances"] * .05)
+    # Business contract matters more than title wording. Role, decision,
+    # state, side effects and evidence keep superficially similar cases apart.
+    score = (fields["fixtures"] * .15 + fields["role"] * .10 +
+             fields["actions"] * .15 + fields["decision"] * .10 +
+             fields["state"] * .10 + fields["sideEffects"] * .10 +
+             fields["pathCore"] * .10 + fields["expected"] * .15 +
+             fields["scenario"] * .03 + fields["instances"] * .02)
     return round(score, 4), fields
 
 
