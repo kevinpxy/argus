@@ -18,7 +18,7 @@ content.json 结构：
     "group": "业务分组（同组连续，纵向合并）",
     "title": "用例标题（不含 caseId）",
     "fixtures": ["管理员已登录", ...],
-    "steps": ["进入 工作流程 → 催办配置", ...],
+    "steps": ["打开通知设置", ...],
     "expected": ["提示『保存成功』", ...],
     "stepSources": [["S1"], ["S2", "S3"]],        // 可选，默认按位置 1:1
     "expectedSources": [[0], [1]],                 // 可选，默认按位置 1:1
@@ -30,7 +30,7 @@ content.json 结构：
     "technicalExceptions": [{"field": "steps", "index": 1, "token": "GET /api/x",
                                "reason": "接口本身是测试对象", "evidenceRef": "cases.json:..."}]
   }],
-  "notes": [{"category": "规则适用版本", "question": "再次提交时按哪个版本审批？",
+  "notes": [{"category": "规则适用版本", "question": "已有业务对象按创建时还是当前配置处理？",
              "action": "请产品确认适用版本", "sourceRefs": ["impact-analysis.json:..."]}]
 }
 """

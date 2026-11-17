@@ -4,40 +4,45 @@
 
 ## 1. 先写决策表
 
-场景冻结前先把组合分母定下来，再决定派发方式。决策表 `cases/decision-table.json` 声明决定本轮行为的维度及取值（如驳回操作人角色、驳回后路径、重新审批方式、实例发起时开关），把它们的笛卡尔积作为分母逐格裁定：
+决策表 `cases/decision-table.json` 适用于任意业务。先从本轮来源提取决定行为的条件变量、取值和约束，确定组合分母，再决定派发方式。示例只演示结构；业务名称、角色、状态、操作及预期均从当前输入提取。
 
-```text
-{"dimensions": [{"name": "驳回操作人角色", "family": "subject", "values": ["原审批人", "转办接手人"]},
-                {"name": "重新审批方式", "family": "target", "values": ["驳回后重新发起", "驳回后从当前节点继续审批"]}],
- "axes": {"repeat": {"waiver": "本需求不涉及重复提交与并发，流程无共享可变状态"}},
- "rows": [{"values": {"重新审批方式": "驳回后重新发起"},
-           "status": "covered",
-           "scenarios": ["SCN-01"],
-           "expected": "驳回弹窗出现两种方式，选重新发起后重新走流程",
-           "sideEffects": ["原实例置为取消，新实例重新生成任务"],
-           "notExpectedToChange": ["历史审批记录仍可查看"],
-           "illegalTransitions": ["取消后不能再从当前节点继续审批"]},
-          {"values": {"重新审批方式": "驳回后从当前节点继续审批"},
-           "status": "out_of_scope",
-           "reason": "本轮只改重新发起路径，从当前节点继续审批沿用基线行为，没有规则变化"}],
- "defaults": [{"values": {"驳回操作人角色": "转办接手人", "重新审批方式": "驳回后重新发起"},
-               "status": "out_of_scope",
-               "reviewer": "产品-张工", "approvalRef": "评审记录 2026-11-09 #4",
-               "reason": "转办接手人驳回后重新发起沿用基线行为，本轮不改这条路径的处理"}],
- "expansions": [{"kind": "surface", "waiver": "本例只演示组合裁定，来源没有单独点名的文案、说明或字数"},
-                {"kind": "subtype", "waiver": "本例的角色没有再拆开的子类型，检索无命中也尚未发生"},
-                {"kind": "both-arms", "waiver": "本例没有第二条会改变结果的原因，不交叉选择和原因"},
-                {"kind": "identity", "waiver": "本例不按标识回找变更前的原对象，没有改名或被替换"}]}
+### 定义变量和取值
+
+- 一条决策轴是一个会改变适用性、业务结果或关键副作用的条件变量，写入 `dimensions[].name`。逐条回查 PRD、接口契约或已确认业务规则；代码只证明分支存在，不自动成为业务预期。主体、状态、输入、配置时点、权限、操作顺序、并发和边界仅作发现提示，按实际业务选择。
+- `dimensions[].values` 是该变量在本轮范围内的离散取值或等价类，至少两个且不重复。同一轴使用同一判定口径，取值互斥并覆盖来源规定的范围；数值与时间按规则边界划分。父类别和其子类型不并列成互斥取值。缺失、空值或异常值仅在会影响规则时加入。
+- 固定前置放进 fixture；操作结果写进 `expected`；不影响决策的界面检查单独写场景。三者都不作为额外轴参与相乘。存在不同快照时点或先后顺序时，把条件中的时点写清。
+- `family` 和 `axes` 是可选分类与引用元数据，不增加组合，也不要求逐族声明或补豁免。真正参与相乘的只有 `dimensions` 中的变量及其 `values`。
+- 仅合并有证据表明条件、结果及副作用等价的取值。业务耦合条件分别保留并交叉检查；取值之间有约束时，先保留组合，再按约束裁定，不能把依赖关系当成独立性证明。
+
+### 组合和裁定
+
+若第 i 条轴的取值集合为 Vᵢ，则候选组合为 V₁ × V₂ × … × Vₙ，格数为各轴取值数相乘。每格从每条轴各取一个值。例如文件格式两类、输入内容两类，共 2 × 2 = 4 格。以下示例假定来源已确认两种格式的导入与校验规则，四格分别绑定独立场景：
+
+```json
+{"dimensions": [{"name": "文件格式", "values": ["CSV", "JSON"]},
+                {"name": "输入内容", "values": ["字段完整", "缺必填字段"]}],
+ "rows": [{"values": {"文件格式": "CSV", "输入内容": "字段完整"},
+           "status": "covered", "scenarios": ["SCN-01"],
+           "expected": "导入 CSV 并创建业务记录",
+           "sideEffects": ["新增本次导入的记录"], "notExpectedToChange": ["已有记录保持不变"]},
+          {"values": {"文件格式": "JSON", "输入内容": "字段完整"},
+           "status": "covered", "scenarios": ["SCN-02"],
+           "expected": "导入 JSON 并创建业务记录"},
+          {"values": {"文件格式": "CSV", "输入内容": "缺必填字段"},
+           "status": "covered", "scenarios": ["SCN-03"],
+           "expected": "拒绝导入 CSV，指出缺失字段，现有记录保持不变"},
+          {"values": {"文件格式": "JSON", "输入内容": "缺必填字段"},
+           "status": "covered", "scenarios": ["SCN-04"],
+           "expected": "拒绝导入 JSON，指出缺失字段，现有记录保持不变"}]}
 ```
 
-- 只登记来源真正裁定过的组合。PRD 没写、但可以由维度级事实推出的（如开关关闭时行为不变），写进 `defaults` 继承到所有未被显式登记的格子。
-- `not_applicable`、`out_of_scope`、`unknown` 可以少写轴，表示这一片同一个结论。限定的轴越多越具体，一格同时命中多条时更具体的优先。`covered` 不能这样省：一个场景展开后如果落在同一轴的两个取值上，检查直接阻断。转办的重新发起、加签的重新发起要各自有场景，不能都写 `SCN-01`。
-- 继承不到、来源也没有规则时不要猜：先找 `defaults`，仍推不出就 `status: unknown` 并写 `risk`。`risk: high`（会改变本轮验收结论）进待确认事项；`medium`/`low` 必须写 `assumption`，由 `decision_table.py expand` 连同未规定原因落进 `cases/assumptions.md`，不占评审预算。判断标准只有一条——它会不会改变本轮验收结论。
-- `covered` 必填 `scenarios`（一条以上）和 `expected`（页面上能看到的判定结果）；`not_applicable`/`out_of_scope`/`unknown` 的理由简明说明依据，说清为什么这一格不受影响，不能只写「不适用」。
-- 两条口径限定的轴一样多、又同时命中一格，视为未裁定，脚本阻断，不能按书写顺序取后一条：要么把其中一条写得更具体，要么合并成一条。
-- 按需求、来源和风险选择会改变结果的维度。主体、时点、触发、状态、集合、权限、并发和边界可作为思考提示；仅展开适用维度，不要求逐族声明或填写豁免。
-- `expansions` 四类各一条。上面的例子用豁免带过。来源里有界面、子类型、交叉原因或原对象查找时，按 [展开四类](#展开四类) 把取值写上轴。
-- 不设人为格数上限，但每个二维组合必须有定论；只有 `out_of_scope` 的取值或整片裁剪算越界，还需 `reviewer` 与 `approvalRef` 签署。硬上限 400 格：超出时先用等价类收敛取值，不靠删维度绕开。
+- 每格裁定 `covered`、`not_applicable`、`out_of_scope` 或 `unknown`。规则已明确的拒绝、校验失败和非法转换也需要场景，可标 `covered`；只有来源约束证明组合不可达或规则不适用时才标 `not_applicable`。来源缺失用 `unknown`，范围外用 `out_of_scope`，两者不能互换。
+- 同一条件片有共同依据时可写进 `defaults`。`rows` 与 `defaults` 共同参与匹配，限定轴最多的规则优先；显式行不天然优先于默认规则。两条同样具体的规则命中同一格时阻断，不按书写顺序选择。
+- `not_applicable`、`out_of_scope`、`unknown` 可少写轴，未写的轴表示匹配该轴全部取值。`covered` 建议写全坐标，为不同有效组合分别绑定场景；同一场景实际落到同轴多个互斥取值时阻断。例如 CSV 的成功导入场景不能替代 JSON 的成功导入场景。
+- 继承不到、来源也没有规则时不要猜，写 `status: unknown` 并标 `risk`。`high` 表示会改变本轮验收结论，进待确认事项；`medium`/`low` 必须写 `assumption`，由 `expand` 连同未规定原因写入 `cases/assumptions.md`，保留可反驳的合并口径。
+- `covered` 必填 `scenarios`（一条以上）和 `expected`（可通过页面、接口响应、数据或事件核验的结果）；其他状态写清来源约束、范围依据或未规定原因。关键副作用、不应变化的对象和禁止转移分别写在 `sideEffects`、`notExpectedToChange`、`illegalTransitions`。
+- `expansions` 按 [展开四类](#展开四类) 记录实际发现，无关类别可省略；不是固定业务对象清单。
+- 检查完整组合，不用二维抽样替代多条件耦合分支。`not_applicable` 从覆盖率分母扣除，`out_of_scope` 与 `unknown` 保留为未覆盖；越界签署沿用覆盖检查的 `reviewer` 与 `approvalRef` 要求。当前决策表门禁最多 400 格；超出时先按有依据的等价类收敛，不能删掉影响结果的变量，也不能用覆盖检查的 `--allow-large-matrix` 绕过此门禁。
 
 派发前跑一次分母门禁，不通过就不派发：
 
@@ -60,18 +65,18 @@ python3 <prd-to-cases>/scripts/decision_table.py expand <runDir>
 - `surface`：来源点名的页面、弹窗、表单上，每一条可见文案、随选项变化的说明、可填字段、字数上限、按钮各占一个场景。`object` 写这个界面的名字。这些项不作为轴去乘角色。
 - `subtype`：来源或代码把一个对象拆成几种做法时，每种做法是某条轴上的一个取值。`evidence` 写 `文件:行号`。检索后没有拆分，`evidence` 以 `检索无命中` 开头并写检索范围，轴上保留父取值。代码拆了但结果相同，写 `sameOutcome`。
 - `both-arms`：每个用户选择都要和每个会改结果的原因交叉。`choice` 是选择所在的轴名，`arms` 是该轴上的取值，`cause` 是另一条轴上的取值。原因单独成一个取值。
-- `identity`：规则要按标识找回变更前的原对象时，轴上至少三个取值：仍能找到并沿用、标识改了找不到、定义换了找不到。
+- `identity`：规则依赖对象标识定位时，按来源定义会改变结果的定位状态，至少两个取值。例如存在与不存在；改名、替换或过期只有在来源区分其结果时才单列。无定位分支时省略此项，固定对象放进前置。
 
 ```json
 "expansions": [
-  {"kind": "surface", "object": "驳回弹窗", "items": [{"name": "选中方式的说明", "scenario": "SCN-12"}]},
-  {"kind": "subtype", "parent": "加签处理人", "values": ["向前加签", "向后加签"], "evidence": "BpmTaskSignTypeEnum.java:12"},
-  {"kind": "both-arms", "choice": "重新审批方式", "cause": "分支已改", "arms": ["驳回后重新发起", "驳回后从当前节点继续审批"]},
-  {"kind": "identity", "target": "原驳回节点", "values": ["仍能找到并沿用", "标识改名后找不到", "定义被替换后找不到"]}
+  {"kind": "surface", "object": "数据导入页", "items": [{"name": "支持格式说明", "scenario": "SCN-12"}]},
+  {"kind": "subtype", "parent": "文件格式", "values": ["CSV", "JSON"], "evidence": "ImportFormat.java:12"},
+  {"kind": "both-arms", "choice": "文件格式", "cause": "缺必填字段", "arms": ["CSV", "JSON"]},
+  {"kind": "identity", "target": "映射模板", "values": ["存在", "不存在"]}
 ]
 ```
 
-取值要出现在 `dimensions` 里。已有用例时，界面项的 `scenario` 必须被某条用例引用，一项一个场景。`decision_table.py check` 缺任一类即阻断。
+以上片段展示可选字段，按当前来源选择实际条目；涉及原对象定位时，需把对应取值补入本业务的维度。除单独成场景的界面项外，展开项取值必须出现在 `dimensions` 里。已有用例时，界面项的 `scenario` 必须被某条用例引用，一项一个场景。`decision_table.py check` 校验已声明条目的结构和引用，不要求补齐四类。
 
 ## 2. 决定探索方式
 

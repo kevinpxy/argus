@@ -4,18 +4,19 @@
   decision_table.py check  RUN    # 场景冻结前的分母门禁（不写文件）
   decision_table.py expand RUN    # 决策表 → cases/coverage-matrix.json
 
-决策表只登记来源真正裁定过的组合；没裁定的组合按维度级 defaults 继承，
-仍继承不到的才阻塞。这样「未规定」不会事后悄悄变成 out_of_scope。
+决策轴来自当前业务的条件变量，dimensions 中的取值做完整笛卡尔积。
+rows 与 defaults 共同按具体程度匹配；未命中或同级歧义均阻断。
+来源未规定的组合保持 unknown，不能事后悄悄变成 out_of_scope。
 
 行里 status=unknown 表示来源确实没给规则。为了不把每个未规定项都推给评审，
 unknown 必须写 risk：只有 risk=high 进入待确认事项；medium/low 必须写
 assumption（本轮采用的合并口径），由用例按该口径执行，不占用评审名单。
 
 行长什么样：
-  {"values": {"触发角色": "转办接手人", ...},
+  {"values": {"文件格式": "CSV", "输入内容": "字段完整"},
    "status": "covered|not_applicable|out_of_scope|unknown",
    "scenarios": ["SCN-1"],              # status=covered 必填，一条以上
-   "expected": "页面上能看到的判定结果",  # status=covered 必填
+   "expected": "可观察、可核验的业务结果",  # status=covered 必填
    "sideEffects": [], "notExpectedToChange": [], "illegalTransitions": [],
    "reason": "为什么 Not applicable / out_of_scope / unknown",
    "risk": "high", "assumption": "medium/low 时的合并口径"}
@@ -23,8 +24,8 @@ assumption（本轮采用的合并口径），由用例按该口径执行，不�
 expansions 按实际来源选填 surface、subtype、both-arms、identity。
 不适用的类别可以省略。
 
-values 可以只写部分轴，少写就是「管这一片」：{"重新审批方式": "驳回后重新发起"}
-一条顶掉这条轴上所有角色的格子，格子的数量由轴相乘得出，不靠人手写。
+非覆盖行可以只写部分轴，少写就是「管这一片」：{"输入内容": "缺必填字段"}。
+covered 场景不能替代同轴不同取值；格子的数量由轴相乘得出，不靠人手写。
 一格同时命中多条时，限定的轴越多的越具体、优先；两条同级口径同时命中
 就是没裁定，阻断而不是按书写顺序取一条。
 """
@@ -72,7 +73,8 @@ def axes_of(table):
 def product(dimensions):
     combos = [{}]
     for axis in dimensions:
-        combos = [dict(combo, **{axis["name"]: value}) for combo in combos for value in axis["values"]]
+        combos = [dict(combo, **{axis["name"]: value})
+                  for combo in combos for value in axis["values"]]
     return combos
 
 
@@ -170,7 +172,7 @@ def table_errors(table, cases=None):
         errors.extend(row_errors(row, names, index))
     for index, default in enumerate(defaults):
         errors.extend(default_errors(default, names, index))
-    combos = product(table.get(DIMENSIONS) or [])
+    combos = product(axes_of(table))
     valid = {axis["name"]: axis["values"] for axis in table.get(DIMENSIONS) or []}
     candidates = rows + defaults
     seen = {}
@@ -234,7 +236,7 @@ def cells_of(table):
     """展开成完整笛卡尔积：最具体的行优先，未登记的格子由 defaults 兜底。"""
     candidates = list(table.get("rows") or []) + list(table.get("defaults") or [])
     cells, uncovered = [], []
-    for combo in product(table.get(DIMENSIONS) or []):
+    for combo in product(axes_of(table)):
         source = pick(combo, candidates)
         if source is None:
             uncovered.append(combo)
@@ -390,15 +392,15 @@ def identity_errors(entry, homes):
     errors = []
     if not target:
         errors.append("展开项 identity：写 target，点名被找回的原对象")
-    if len(values) < 3:
-        errors.append(f"展开项 identity：{who} 要有三个取值：仍能找到并沿用、标识改了找不到、定义换了找不到")
+    if len(values) < 2:
+        errors.append(f"展开项 identity：{who} 的 values 至少两个，按来源定义会改变结果的定位状态")
     errors.extend(f"展开项 identity：取值不在任何维度上：{value}；加进轴，每个取值单独写场景"
                   for value in values if value not in homes)
     return errors
 
 
 def borrowed_coverage(table):
-    """一个场景只能证明一个取值。把它同时标到互斥取值上，格子会显示已覆盖，用例里却没有这个人。"""
+    """一个场景不能同时证明同轴的互斥取值，覆盖必须对应实际测试条件。"""
     cells, _ = cells_of(table)
     candidates = list(table.get("rows") or []) + list(table.get("defaults") or [])
     by_scenario = {}

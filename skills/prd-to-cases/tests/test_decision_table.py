@@ -45,6 +45,74 @@ def run(root, command="check"):
 
 
 class CheckTest(unittest.TestCase):
+    def test_identity_uses_source_defined_values(self):
+        for states, declared, accepted in [
+            (["存在", "不存在"], ["存在", "不存在"], True),
+            (["存在", "不存在", "已过期"], ["存在", "不存在", "已过期"], True),
+            (["存在"], ["存在", "不存在"], False),
+            (["存在", "未登记"], ["存在", "不存在"], False),
+        ]:
+            with self.subTest(states=states), tempfile.TemporaryDirectory() as directory:
+                write(directory, "decision-table.json", {
+                    "dimensions": [{"name": "模板状态", "values": declared}],
+                    "rows": [{"values": {"模板状态": value}, "status": "covered",
+                              "scenarios": [f"SCN-{index}"], "expected": f"按来源规定处理模板{value}的情况"}
+                             for index, value in enumerate(declared)],
+                    "expansions": [{"kind": "identity", "target": "映射模板", "values": states}],
+                })
+                result = run(directory)
+                self.assertEqual(result.returncode, 0 if accepted else 2, result.stdout)
+                if accepted:
+                    self.assertEqual(json.loads(result.stdout)["cells"], len(declared))
+                else:
+                    self.assertTrue(any("identity" in error for error in json.loads(result.stdout)["errors"]))
+
+    def test_documented_decision_table_checks_and_expands(self):
+        doc = SCRIPT.parents[1] / "references/impact-exploration.md"
+        example = doc.read_text(encoding="utf-8").split("```json\n", 1)[1].split("```", 1)[0]
+        data = json.loads(example)
+        write(self.root, "decision-table.json", data)
+        checked = run(self.root)
+        self.assertEqual(checked.returncode, 0, checked.stdout)
+        self.assertEqual(json.loads(checked.stdout)["counts"]["covered"], 4)
+        scenarios = [entry["scenarios"][0] for entry in data["rows"]]
+        write(self.root, "cases.json", [{"caseId": f"CASE-{index}", "scenarioId": scenario}
+                                       for index, scenario in enumerate(scenarios, 1)])
+        expanded = run(self.root, "expand")
+        self.assertEqual(expanded.returncode, 0, expanded.stdout)
+        matrix = json.loads((Path(self.root) / "cases/coverage-matrix.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(matrix["cells"]), 4)
+        owners = {tuple(sorted(cell["values"].items())): cell["caseIds"] for cell in matrix["cells"]}
+        for index, entry in enumerate(data["rows"], 1):
+            self.assertEqual(owners[tuple(sorted(entry["values"].items()))], [f"CASE-{index}"])
+
+    def test_business_defined_axes_need_no_fixed_families_or_expansions(self):
+        from itertools import product
+        domains = [
+            [("支付方式", ["余额", "银行卡"]), ("库存", ["充足", "不足"])],
+            [("调度方式", ["立即", "定时"]), ("时区", ["UTC", "Asia/Shanghai"]),
+             ("输入数量", ["零", "边界内", "超上限"])],
+        ]
+        for axes in domains:
+            with self.subTest(axes=axes), tempfile.TemporaryDirectory() as directory:
+                combos = [dict(zip([name for name, _ in axes], values))
+                          for values in product(*(values for _, values in axes))]
+                write(directory, "decision-table.json", {
+                    "dimensions": [{"name": name, "values": values} for name, values in axes],
+                    "rows": [{"values": values, "status": "covered", "scenarios": [f"SCN-{index}"],
+                              "expected": "返回该组合在来源中已确认的业务结果"}
+                             for index, values in enumerate(combos)],
+                })
+                write(directory, "cases.json", [{"caseId": f"CASE-{index}", "scenarioId": f"SCN-{index}"}
+                                               for index in range(len(combos))])
+                result = run(directory, "expand")
+                self.assertEqual(result.returncode, 0, result.stdout)
+                matrix = json.loads((Path(directory) / "cases/coverage-matrix.json").read_text(encoding="utf-8"))
+                self.assertEqual({tuple(sorted(cell["values"].items())) for cell in matrix["cells"]},
+                                 {tuple(sorted(combo.items())) for combo in combos})
+                self.assertEqual({case for cell in matrix["cells"] for case in cell["caseIds"]},
+                                 {f"CASE-{index}" for index in range(len(combos))})
+
     def test_covered_by_is_not_a_field(self):
         import importlib.util
         spec = importlib.util.spec_from_file_location("decision_table", SCRIPT)
