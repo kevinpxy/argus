@@ -269,7 +269,7 @@ def owners(tasks):
     return owned
 
 
-def collect(plan, receipts):
+def collect(plan, receipts, evidence_bundle=None):
     if plan.get("schemaVersion") != 1 or not isinstance(plan.get("inputHash"), str) or not plan["inputHash"]:
         raise ValueError("invalid plan inputHash or schemaVersion")
     tasks = plan.get("tasks")
@@ -353,7 +353,16 @@ def collect(plan, receipts):
     gaps = matrix_gaps(object_ids, flat_checks, dimensions)
     conflicts = [f"{group}: {ident}" for group, values in entries.items()
                  for ident, variants in values.items() if len(variants) > 1]
-    return {"schemaVersion": 1, "inputHash": plan["inputHash"],
+    bundle_status = "legacy-full-exploration"
+    bundle_meta = None
+    if evidence_bundle is not None:
+        bundle_status = "evidence-bundle"
+        bundle_meta = {"baselineSha": evidence_bundle.get("baselineSha"),
+                       "inputHash": evidence_bundle.get("inputHash"),
+                       "conflicts": evidence_bundle.get("conflicts", []),
+                       "unresolved": len(evidence_bundle.get("unresolved", []))}
+    return {"schemaVersion": 1, "inputHash": plan["inputHash"], "mode": bundle_status,
+            "evidenceBundle": bundle_meta,
             "status": "BLOCKED" if errors or conflicts else "READY_FOR_REVIEW",
             "errors": sorted(errors), "conflicts": sorted(conflicts), "candidates": entries,
             "gaps": gaps, "hints": merged_hints(object_ids, flat_checks, dimensions),
@@ -659,11 +668,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan", type=Path)
     parser.add_argument("receipts", type=Path, nargs="+")
+    parser.add_argument("--evidence-bundle", type=Path)
     args = parser.parse_args()
     try:
         plan = json.loads(args.plan.read_text(encoding="utf-8"))
         receipts = [json.loads(path.read_text(encoding="utf-8")) for path in args.receipts]
-        result = collect(plan, receipts)
+        bundle = json.loads(args.evidence_bundle.read_text(encoding="utf-8")) if args.evidence_bundle else None
+        result = collect(plan, receipts, bundle)
     except (OSError, ValueError, TypeError, AttributeError) as exc:
         result = {"status": "BLOCKED", "errors": [str(exc)]}
     print(json.dumps(result, ensure_ascii=False, indent=2))

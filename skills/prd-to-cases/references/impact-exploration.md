@@ -48,6 +48,8 @@ python3 <prd-to-cases>/scripts/generation.py packet --task <taskId> --plan <plan
 
 packet 从 `assemble_baseline.py` 与 `merge_impact_candidates.py` 的同一份常量写出必填字段、ID 规则、`evidenceRef` 的分号字符串形状、`emptyFields`（含 reviewRef、approvalRef 留空的理由）、`copyVerbatim.sources`、窗口原文和一份最小回执。run 里已有 `cases/acs.json` 时，包里带 `acCatalog`；预期已明的义务在这份回执里写 `acIds`，不要等合并后再回填。worker 把回执写到 `packet.output`，然后原样运行 `packet.checkCommand`。失败只改这份回执。`emptyFields` 已冻结，除 `acCatalog` 要求填写的 acIds 外，留空合法，不再询问主 Agent。`windows[].text` 是必要范围的原文，`evidenceRef` 使用其中的字面量，sourceUnits 按实际业务义务组织。全部 worker 返回后运行 `python3 <prd-to-cases>/scripts/merge_impact_candidates.py --stat --plan <plan.json> --run <runDir>`。缺失或 0 字节用同一 packet 重派，再运行合并命令。在途探索任务按「当前独立就绪任务数、宿主实际可用 Agent 槽位、冻结预算允许并发数、显式配置上限（如有）」取最小值，不设固定 2 个上限；三个代码事实 lane 仅是默认分组，业务对象更多时可继续拆分，但同一对象和调用链不得重复派发。计划就绪后接入共享持久队列：
 
+前置探索合并完成后，协调者运行 `merge_source_evidence.py <explorationDir> --out <explorationDir>/evidence-bundle.json`（`explore_parallel.py merge` 会自动执行）。该包绑定 `inputHash`、可选 `baselineSha`，保留冲突、partial、unknown 和未闭合路径；它是影响分析的只读证据索引，不是最终结论。影响分析完成后运行 `impact_coverage.py <runDir> --out <runDir>/cases/exploration/impact-coverage.json`，六维空格、未消费证据和缺少具体理由的 N/A 必须进入补查或待确认事项。旧产物可继续读取，但没有证据包时结果必须标记 `mode: legacy-full-exploration`，不得伪装为复用流程。
+
 ```text
 python3 <argus>/scripts/scheduler.py <runDir>/cases/exploration/queue/plan.json <runDir>/cases/exploration/queue/state.json prepare --leases <机器级leases> --source <runDir>/cases/exploration/plan.json --run-id <runId> --host-slots <实际可用槽位> --budget-concurrency <冻结预算允许数>
 ```

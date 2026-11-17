@@ -106,6 +106,14 @@ def validate_case(case, task, review_status):
         require(instances and instances <= set(task['instanceIds']), 'case outside instance scope')
     validate_steps(case["steps"], case["assertions"])
     contract_traps(case, task)
+    evidence_refs = set()
+    for item in (case.get("steps", []) + case.get("assertions", [])):
+        value = item.get("evidenceRefs") if isinstance(item, dict) else None
+        if isinstance(value, str): evidence_refs.add(value)
+        elif isinstance(value, list): evidence_refs.update(value)
+    required_evidence = task.get("requiredEvidenceRefs") or []
+    require(set(required_evidence) <= evidence_refs,
+            "case missing required evidence: " + case["caseId"])
     return assigned
 
 

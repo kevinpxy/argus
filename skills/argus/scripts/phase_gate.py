@@ -278,6 +278,15 @@ class Gate:
     def _impact_completeness(self) -> None:
         """六维缺口必须被登记为待确认事项，证据必须真实；大面积留空仍不算完成。"""
         from merge_impact_candidates import BASE_DIMENSIONS, matrix_errors, matrix_gaps
+        bundle_path = self.run_dir / "cases/exploration/evidence-bundle.json"
+        if bundle_path.is_file():
+            bundle = read_json(bundle_path) or {}
+            self.need(bundle.get("schemaVersion") == 1, "统一证据包 schemaVersion 无效")
+            self.need(bool(bundle.get("inputHash")), "统一证据包缺少 inputHash")
+            self.need(not bundle.get("conflicts"), "统一证据包存在冲突证据，必须独立复核")
+        elif any((self.run_dir / "cases/exploration" / name).is_file()
+                  for name in ("frontend-evidence.json", "backend-evidence.json", "path-matrix.json")):
+            self.gaps.append("缺少 cases/exploration/evidence-bundle.json（旧流程仅允许 legacy-full-exploration）")
         try:
             impact = read_json(self.run_dir / "cases/impact-analysis.json")
         except ValueError as exc:
@@ -302,6 +311,12 @@ class Gate:
                           if isinstance(row, dict)} if isinstance(register, dict) else set()
                 self.need(listed == {row["gapId"] for row in blanks},
                           "cases/exploration/impact-gaps.json 与实际六维空格不一致，先重跑 assemble_baseline.py impact")
+        coverage = read_json(self.run_dir / "cases/exploration/impact-coverage.json")
+        if bundle_path.is_file():
+            self.need(isinstance(coverage, dict), "缺少 cases/exploration/impact-coverage.json")
+        if isinstance(coverage, dict):
+            self.need(coverage.get("status") == "READY", "统一证据覆盖检查未通过")
+            self.need(not coverage.get("unconsumedEvidence"), "存在未被影响分析消费的关键证据")
         evidence = read_json(self.run_dir / "cases/exploration/evidence-check.json")
         if not self.need(isinstance(evidence, dict), "缺少 cases/exploration/evidence-check.json（先运行 verify_evidence.py）"):
             return

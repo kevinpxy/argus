@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse, hashlib, json
 from pathlib import Path
 from source_scanner import FRONTEND_EXT, BACKEND_EXT, scan_paths
+from merge_source_evidence import merge as merge_evidence
 
 LANES = ("frontend", "backend", "variants")
 
@@ -48,7 +49,8 @@ def merge(root, directory, out):
         matches=[b for b in back if f.get('api','').split(' ',1)[-1] == b.get('api','').split(' ',1)[-1]]
         paths.append({'capability':f.get('action','unknown'),'variant':'normal','frontendRefs':[f.get('apiRef')], 'backendRefs':[b.get('controllerRef') for b in matches], 'pathDifference':'', 'status':'confirmed' if matches else 'partial'})
     write(out/'frontend-evidence.json', front); write(out/'backend-evidence.json', back); write(out/'path-matrix.json', paths); write(out/'code-variants.json', variants)
-    write(out/'exploration-receipt.json', {'schemaVersion':1,'status':'complete','receipts':receipts,'inputHash':digest([p.name for p in sorted(directory.glob('*.json'))]),'counts':{'frontend':len(front),'backend':len(back),'paths':len(paths),'variants':len(variants)}})
+    bundle = merge_evidence(out, out/'evidence-bundle.json', input_hash=digest([p.name for p in sorted(directory.glob('*.json'))]))
+    write(out/'exploration-receipt.json', {'schemaVersion':1,'status':'complete','receipts':receipts,'inputHash':digest([p.name for p in sorted(directory.glob('*.json'))]),'counts':{'frontend':len(front),'backend':len(back),'paths':len(paths),'variants':len(variants)}, 'evidenceBundle': 'evidence-bundle.json', 'bundleInputHash': bundle['inputHash']})
     print(json.dumps({'status':'PASSED','frontend':len(front),'backend':len(back),'paths':len(paths),'variants':len(variants)}, ensure_ascii=False))
 
 def main():
