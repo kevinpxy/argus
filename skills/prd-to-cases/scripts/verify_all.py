@@ -55,11 +55,13 @@ def evidence_gate(run, required=False):
 def case_gates(run, baseline, previous=None):
     from assertion_check import check as assertion_check
     from coverage_check import check as coverage_check
+    from dedup_cases import check_run as dedup_check
     from notes_check import check as notes_check
 
     sections = {}
     for name, call in (
         ("coverage", lambda: coverage_check(run, previous)),
+        ("dedup", lambda: {"gaps": dedup_check(run)[0]}),
         ("assertion", lambda: assertion_check(run)),
         ("notes", lambda: notes_check(run, baseline)),
         ("evidence", lambda: evidence_gate(run, required=True)),

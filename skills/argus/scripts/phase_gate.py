@@ -197,6 +197,13 @@ class Gate:
             planned = {cid for task in tasks for cid in (task.get("caseIds") or [])}
             if planned and case_ids:
                 lost = sorted(planned - case_ids)
+                if lost:
+                    from dedup_cases import check_run as dedup_check
+                    gaps, merged = dedup_check(self.run_dir)
+                    self.gaps.extend(f"去重: {gap}" for gap in gaps)
+                    if not gaps:
+                        lost = sorted(set(lost) - {old for old, canonical in merged.items()
+                                                   if canonical in case_ids})
                 self.need(not lost, "合并用例缺少计划分配的 caseIds：" + ", ".join(lost[:8]))
 
     # --- 门禁三：页面地图与用例可执行性 ---
