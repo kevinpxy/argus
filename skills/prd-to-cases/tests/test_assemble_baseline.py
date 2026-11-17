@@ -69,6 +69,59 @@ class AssembleBaselineTest(unittest.TestCase):
                                  capture_output=True, text=True)
         self.assertEqual(blocked.returncode, 0, blocked.stderr)
 
+    def test_flat_candidate_input_returns_actionable_cli_error(self):
+        for merged in ([], {"status": "READY_FOR_REVIEW", "candidates": {"sources": []}},
+                       {"status": "READY_FOR_REVIEW", "candidates": {"sources": {"PRD": [{}]}}}):
+            with self.subTest(merged=merged):
+                path = self.run / "merged.json"
+                path.write_text(json.dumps(merged), encoding="utf-8")
+                result = subprocess.run([sys.executable, str(SCRIPT), "impact", "--run", str(self.run),
+                                         "--prd", self.relative, "--source-id", "PRD", "--candidates", str(path)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("BLOCKED:", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+                self.assertRegex(result.stderr, "merge_impact_candidates|value")
+        self.assertFalse((self.run / "cases/impact-analysis.json").exists())
+
+    def test_unbound_unknown_path_survives_assembly(self):
+        path = {"schemaVersion": 1, "pathId": "A-P1", "sourceIds": ["PRD"], "objectIds": ["O1"],
+                "evidence": "A.java:1", "branch": "return", "disposition": "unknown",
+                "scenarioIds": [], "caseIds": []}
+        source = {"sourceId": "PRD", "kind": "prd", "sourceRef": "run://" + self.relative,
+                  "sourceHash": assemble.file_hash(self.prd)}
+        merged = {"status": "READY_FOR_REVIEW", "candidates": {
+            "sources": {"PRD": [{"value": source, "tasks": ["A"]}]},
+            "candidatePaths": {"A-P1": [{"value": path, "tasks": ["A"]}]}}}
+        candidate = self.run / "merged.json"
+        candidate.write_text(json.dumps(merged), encoding="utf-8")
+        assemble.command_impact(self.run, self.relative, "PRD", candidate)
+        result = json.loads((self.run / "cases/impact-analysis.json").read_text(encoding="utf-8"))
+        self.assertEqual(result["candidatePaths"], [path])
+
+    def test_impact_check_does_not_write_and_conflicts_do_not_partially_publish(self):
+        source = {"sourceId": "PRD", "kind": "prd", "sourceRef": "run://" + self.relative,
+                  "sourceHash": assemble.file_hash(self.prd)}
+        merged = {"status": "READY_FOR_REVIEW", "candidates": {
+            "sources": {"PRD": [{"value": source, "tasks": ["A"]}]}}}
+        path = self.run / "merged.json"
+        path.write_text(json.dumps(merged), encoding="utf-8")
+        result = subprocess.run([sys.executable, str(SCRIPT), "impact", "--run", str(self.run),
+                                 "--prd", self.relative, "--source-id", "PRD", "--candidates", str(path),
+                                 "--check"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["checkOnly"])
+        self.assertFalse((self.run / "cases/impact-analysis.json").exists())
+        self.assertFalse((self.run / "cases/exploration").exists())
+        target = self.run / "cases/exploration/impact-gaps.json"
+        target.parent.mkdir(parents=True)
+        target.write_text("old evidence", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "publication conflicts"):
+            assemble.command_impact(self.run, self.relative, "PRD", path)
+        self.assertEqual(target.read_text(), "old evidence")
+        self.assertFalse((self.run / "cases/impact-analysis.json").exists())
+        self.assertFalse((target.parent / "impact-matrix.json").exists())
+
     def test_impact_keeps_the_cross_task_handoffs(self):
         digest = assemble.file_hash(self.prd)
         handoff = {"schemaVersion": 1, "handoffId": "A-H1", "producer": "A", "receiver": "",

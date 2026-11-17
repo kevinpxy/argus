@@ -19,7 +19,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from generation import file_hash, publish_bytes, safe_path
 from merge_impact_candidates import (BASE_DIMENSIONS, EMPTY_FIELD_NAMES, IMPACT_REQUIRED, bundle_errors,
-                                     evidence_errors, matrix_errors, matrix_gaps, matrix_summary, merged_hints)
+                                     evidence_errors, matrix_errors, matrix_gaps, matrix_summary, merged_hints, path_errors)
 
 PRIORITIES = {"P0", "P1", "P2", "P3"}
 DISPOSITIONS = {"covered", "not_applicable", "unknown", "out_of_scope"}
@@ -219,7 +219,16 @@ def command_cover(run, prd, acs_name):
 
 def one(candidates, group):
     rows = []
-    for ident, variants in (candidates.get(group) or {}).items():
+    if not isinstance(candidates, dict):
+        raise ValueError("candidates 必须是 merge_impact_candidates.py 输出的对象")
+    values = candidates.get(group, {})
+    if not isinstance(values, dict):
+        raise ValueError(f"candidates.{group} 必须是 {{ID: [{{value: 对象, tasks: [taskId]}}]}}；请传 merge_impact_candidates.py 的完整输出")
+    for ident, variants in values.items():
+        if (not isinstance(variants, list) or not variants
+                or any(not isinstance(item, dict) or not isinstance(item.get("value"), dict)
+                       or not isinstance(item.get("tasks"), list) for item in variants)):
+            raise ValueError(f"candidates.{group}.{ident} 必须是 [{{value: 对象, tasks: [taskId]}}]")
         if len(variants) != 1:
             raise ValueError(f"未解决的候选冲突: {group} {ident}")
         rows.append(variants[0]["value"])
@@ -233,9 +242,11 @@ def require_fields(row, fields, label):
         raise ValueError(f"{label} 缺少 {', '.join(missing)}")
 
 
-def command_impact(run, prd, source_id, candidates_path):
+def command_impact(run, prd, source_id, candidates_path, *, check=False):
     path = prd_file(run, prd)
     merged = json.loads(Path(candidates_path).read_text(encoding="utf-8"))
+    if not isinstance(merged, dict):
+        raise ValueError("--candidates 必须是 merge_impact_candidates.py 的完整 JSON 对象，不能是列表")
     if merged.get("status") != "READY_FOR_REVIEW":
         raise ValueError("探索候选还不是 READY_FOR_REVIEW")
     dimensions = merged.get("dimensions") or list(BASE_DIMENSIONS)
@@ -274,21 +285,21 @@ def command_impact(run, prd, source_id, candidates_path):
     for item in objects:
         item.setdefault("schemaVersion", 1)
         require_fields(item, IMPACT_REQUIRED["objects"], item.get("objectId", "object"))
-    for check in checks:
-        check.setdefault("schemaVersion", 1)
-        check.setdefault("reviewRef", "")
-        check.setdefault("obligationIds", [])
-        require_fields(check, IMPACT_REQUIRED["checks"], check.get("checkId", "check"))
-        listed = check.get("dimensions")
+    for item in checks:
+        item.setdefault("schemaVersion", 1)
+        item.setdefault("reviewRef", "")
+        item.setdefault("obligationIds", [])
+        require_fields(item, IMPACT_REQUIRED["checks"], item.get("checkId", "check"))
+        listed = item.get("dimensions")
         if listed is None:
-            if check.get("dimension") not in set(dimensions):
-                raise ValueError(f"dimension 无效: {check.get('checkId')}")
+            if item.get("dimension") not in set(dimensions):
+                raise ValueError(f"dimension 无效: {item.get('checkId')}")
         else:
-            issues = bundle_errors(str(check.get("checkId")), check, dimensions)
+            issues = bundle_errors(str(item.get("checkId")), item, dimensions)
             if issues:
                 raise ValueError("；".join(issues))
-        if check.get("disposition") not in DISPOSITIONS:
-            raise ValueError(f"disposition 无效: {check.get('checkId')}")
+        if item.get("disposition") not in DISPOSITIONS:
+            raise ValueError(f"disposition 无效: {item.get('checkId')}")
     for duty in obligations:
         duty.setdefault("schemaVersion", 1)
         duty.setdefault("expected", "")
@@ -298,17 +309,9 @@ def command_impact(run, prd, source_id, candidates_path):
         require_fields(duty, IMPACT_REQUIRED["obligations"], duty.get("obligationId", "obligation"))
     for item in candidate_paths:
         item.setdefault("schemaVersion", 1)
-        require_fields(item, IMPACT_REQUIRED["candidatePaths"], item.get("pathId", "path"))
-        if item.get("disposition") not in {"covered", "equivalent", "unrelated", "needs_confirmation", "unknown"}:
-            raise ValueError(f"候选路径处置无效: {item.get('pathId')}")
-        if item.get("disposition") == "covered" and not item.get("scenarioIds"):
-            raise ValueError(f"covered 候选路径缺少场景: {item.get('pathId')}")
-        if item.get("disposition") == "equivalent" and not item.get("representativePathId"):
-            raise ValueError(f"equivalent 候选路径缺少代表路径: {item.get('pathId')}")
-        if item.get("disposition") == "needs_confirmation" and not item.get("question"):
-            raise ValueError(f"待确认候选路径缺少问题: {item.get('pathId')}")
-        if item.get("disposition") in {"covered", "needs_confirmation"} and not item.get("observableDifference"):
-            raise ValueError(f"候选路径缺少可观察差异: {item.get('pathId')}")
+        issues = path_errors(item)
+        if issues:
+            raise ValueError("；".join(issues))
     for item in handoffs:
         item.setdefault("schemaVersion", 1)
         item.setdefault("receiver", "")
@@ -324,15 +327,25 @@ def command_impact(run, prd, source_id, candidates_path):
     document = {"schemaVersion": 1, "dimensions": list(dimensions), "sources": sources,
                 "sourceUnits": units, "objects": objects, "checks": checks, "obligations": obligations,
                 "handoffs": handoffs, "candidatePaths": candidate_paths}
-    target = safe_path(run, "cases/impact-analysis.json")
-    write_json(target, document)
     gaps = matrix_gaps(object_ids, checks, dimensions)
-    write_json(safe_path(run, "cases/exploration/impact-matrix.json"),
-               {**matrix_summary(object_ids, checks, dimensions), "gaps": gaps})
-    write_json(safe_path(run, "cases/exploration/impact-gaps.json"),
-               {"schemaVersion": 1, "gaps": gaps})
+    outputs = {
+        "cases/impact-analysis.json": document,
+        "cases/exploration/impact-matrix.json": {**matrix_summary(object_ids, checks, dimensions), "gaps": gaps},
+        "cases/exploration/impact-gaps.json": {"schemaVersion": 1, "gaps": gaps},
+    }
+    payloads = {name: (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
+                for name, value in outputs.items()}
+    for name, payload in payloads.items():
+        target = safe_path(run, name)
+        if target.exists() and target.read_bytes() != payload:
+            raise ValueError(f"publication conflicts with existing artifact: {target}；保留旧产物，使用新的 run 装配修订版本")
+    if not check:
+        for name, payload in payloads.items():
+            target = safe_path(run, name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            publish_bytes(target, payload)
     print(json.dumps({"path": "cases/impact-analysis.json", "sourceUnits": len(units),
-                      "obligations": len(obligations), "handoffs": len(handoffs),
+                      "obligations": len(obligations), "handoffs": len(handoffs), "checkOnly": check,
                       "cells": len(object_ids) * len(dimensions),
                       "gaps": len(gaps), "hints": merged_hints(object_ids, checks, dimensions)},
                      ensure_ascii=False))
@@ -348,8 +361,11 @@ def main():
     parser.add_argument("--acs", default="cases/acs.json")
     parser.add_argument("--candidates", type=Path)
     parser.add_argument("--baseline", default="draft")
+    parser.add_argument("--check", action="store_true", help="impact: 完整校验并预检发布冲突，不写产物")
     args = parser.parse_args()
     try:
+        if args.check and args.mode != "impact":
+            parser.error("--check 只用于 impact")
         run = args.run.resolve()
         if args.mode == "rows":
             command_rows(run, args.prd)
@@ -362,7 +378,7 @@ def main():
         else:
             if not args.source_id or not args.candidates:
                 parser.error("impact 需要 --source-id 和 --candidates")
-            command_impact(run, args.prd, args.source_id, args.candidates)
+            command_impact(run, args.prd, args.source_id, args.candidates, check=args.check)
     except (OSError, ValueError, KeyError, TypeError, csv.Error, json.JSONDecodeError) as exc:
         print(f"BLOCKED: {exc}", file=sys.stderr)
         return 2

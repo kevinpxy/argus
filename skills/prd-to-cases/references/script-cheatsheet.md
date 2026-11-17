@@ -14,7 +14,7 @@
 | 表行 | `python3 <本技能>/scripts/assemble_baseline.py rows --run <runDir> --prd <相对路径>` |
 | 绑定 AC | `python3 <本技能>/scripts/assemble_baseline.py ac --run <runDir> --prd <相对路径> --source-id <ID> --bindings <tsv>` |
 | 覆盖 | `python3 <本技能>/scripts/assemble_baseline.py cover --run <runDir> --prd <相对路径> --acs cases/acs.json` |
-| 影响分析 | `python3 <本技能>/scripts/assemble_baseline.py impact --run <runDir> --prd <相对路径> --source-id <ID> --candidates <merged.json>` |
+| 影响分析 | `python3 <本技能>/scripts/assemble_baseline.py impact --run <runDir> --prd <相对路径> --source-id <ID> --candidates <merged.json> --check`；完整校验通过后去掉 `--check` 发布 |
 | 决策表（分母门禁） | `python3 <本技能>/scripts/decision_table.py check <runDir>`，不通过不派发探索 |
 | 决策表展开组合矩阵 | `python3 <本技能>/scripts/decision_table.py expand <runDir>`，用例合并后跑，写出 `coverage-matrix.json` 和 `assumptions.md` |
 | 探索任务包 | `python3 <本技能>/scripts/generation.py packet --task <taskId> --plan <plan.json> --baseline <基线工作树> --run <runDir> --prd <相对路径> --source-id <ID> --out cases/exploration/packets/<taskId>.json` |
@@ -69,6 +69,9 @@ AC 绑定 TSV，制表符分隔：
 | `evidenceRef 必须是分号拼接的字符串` | 写成 `文件:起-止`，两条用 `;` 连接。不要写成 JSON 数组 |
 | `sources 必须原样复制` | 使用任务包 `copyVerbatim.sources`，三个任务写同一份 |
 | `缺少 sourceIds` / `缺少 reason` / `missing schemaVersion` | 按任务包 `requiredFields` 和 `sample` 补字段。reviewRef、approvalRef 留空字符串 |
+| 候选路径字段 | 使用任务包的非空路径样例；`scenarioIds`、`caseIds` 必须是数组，待确认路径可为空。`covered` 必须绑定场景；`needs_confirmation` 必须写 question |
+| 候选合并结构错误 | `--candidates` 使用 `merge_impact_candidates.py` 的完整输出，结构为 `candidates[group][id] = [{value, tasks}]`，不手写裸列表 |
+| `publication conflicts with existing artifact` | 先用 `impact --check` 修完结构再发布。相同内容可重跑；已发布内容变化时使用新 run，保留原产物与引用，不通过删除文件绕过冲突 |
 | `六维留空 24/36 超过三分之一` | 先把变更对象查完再登记空格。允许的空格会自动写成 `impact-gaps.json` 的 `GAP-<obj>-<dim>` |
 | `交接项 X-H1 缺少 producer` / `交接项 X-H1: evidence span > 3 lines` | handoff 按任务包 `sample` 写全 `handoffId`、`producer`、`receiver`、`path`、`evidenceRef`、`question`；无接收任务时 `receiver` 留空字符串 |
 | `六维结论不成立 … 理由不足` | `not_applicable`/`out_of_scope` 的理由不能只写“不适用/无”；写清该维度为何不被本次变更触及 |

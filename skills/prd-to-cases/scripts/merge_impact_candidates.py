@@ -39,6 +39,10 @@ IMPACT_REQUIRED = {
     "handoffs": ("handoffId", "producer", "path", "evidenceRef", "question"),
 }
 EMPTY_FIELDS = (
+    {"field": "scenarioIds", "groups": ["candidatePaths"], "value": [],
+     "reason": "尚未绑定场景时留空；covered 必须绑定真实场景。"},
+    {"field": "caseIds", "groups": ["candidatePaths"], "value": [],
+     "reason": "用例尚未生成时留空，不编造用例 ID。"},
     {"field": "reviewRef", "groups": ["sourceUnits", "checks"], "value": "",
      "reason": "本轮没有人工评审引用。留空字符串，不要为此询问主 Agent。"},
     {"field": "approvalRef", "groups": ["obligations"], "value": "",
@@ -54,6 +58,31 @@ EMPTY_FIELDS = (
 )
 EMPTY_FIELD_NAMES = frozenset(row["field"] for row in EMPTY_FIELDS)
 EVIDENCE_RULE = "evidenceRef 是字符串。多条用英文分号 ';' 拼接，每条是 文件:行 或 文件:起-止，按来源复杂度选择必要范围。不要写成 JSON 数组。"
+
+
+def path_errors(row):
+    label = row.get("pathId", "candidatePaths")
+    errors = []
+    missing = [field for field in IMPACT_REQUIRED["candidatePaths"]
+               if field not in row or (field not in {"scenarioIds", "caseIds"} and not filled(row, field))]
+    if missing:
+        errors.append(f"{label} 缺少 {', '.join(missing)}")
+    for field in ("sourceIds", "objectIds", "scenarioIds", "caseIds"):
+        if field in row and (not isinstance(row[field], list)
+                            or any(not isinstance(value, str) or not value.strip() for value in row[field])):
+            errors.append(f"{label}: {field} 必须是字符串数组")
+    disposition = row.get("disposition")
+    if disposition not in PATH_DISPOSITIONS:
+        errors.append(f"{label}: invalid disposition")
+    if disposition == "covered" and not row.get("scenarioIds"):
+        errors.append(f"{label}: covered candidate path needs scenarioIds")
+    if disposition == "equivalent" and not row.get("representativePathId"):
+        errors.append(f"{label}: equivalent candidate path needs representativePathId")
+    if disposition == "needs_confirmation" and not row.get("question"):
+        errors.append(f"{label}: candidate path needs question")
+    if disposition in {"covered", "needs_confirmation"} and not row.get("observableDifference"):
+        errors.append(f"{label}: 候选路径缺少可观察差异")
+    return errors
 
 
 def evidence_errors(value):
@@ -311,14 +340,7 @@ def collect(plan, receipts, evidence_bundle=None):
                 if group == "sourceUnits" and row.get("disposition") not in DISPOSITIONS:
                     errors.append(f"{tid}: source unit {row[key]}: invalid disposition")
                 if group == "candidatePaths":
-                    if row.get("disposition") not in PATH_DISPOSITIONS:
-                        errors.append(f"{tid}: candidate path {row[key]}: invalid disposition")
-                    if row.get("disposition") == "covered" and not row.get("scenarioIds"):
-                        errors.append(f"{tid}: covered candidate path {row[key]} needs scenarioIds")
-                    if row.get("disposition") == "equivalent" and not row.get("representativePathId"):
-                        errors.append(f"{tid}: equivalent candidate path {row[key]} needs representativePathId")
-                    if row.get("disposition") == "needs_confirmation" and not row.get("question"):
-                        errors.append(f"{tid}: candidate path {row[key]} needs question")
+                    errors.extend(f"{tid}: {issue}" for issue in path_errors(row))
                 if group == "sources" and row.get("kind") == "prd":
                     ref = row.get("sourceRef")
                     if not isinstance(ref, str) or not ref.startswith("run://"):
@@ -430,7 +452,11 @@ def minimal_sample(task, plan, source, windows):
     return {
         "schemaVersion": 1, "taskId": task_id, "attempt": task["attempt"],
         "inputHash": plan["inputHash"], "status": "complete", "sources": [source],
-        "candidatePaths": [],
+        "candidatePaths": [{
+            "schemaVersion": 1, "pathId": f"{task_id}-P1", "sourceIds": [source["sourceId"]],
+            "objectIds": [object_id], "evidence": ref, "branch": "替换成发现的分支",
+            "disposition": "unknown", "scenarioIds": [], "caseIds": [],
+        }],
         "sourceUnits": [{
             "schemaVersion": 1, "unitId": f"{task_id}-U1", "sourceIds": [source["sourceId"]],
             "sourceExcerpt": "替换成冻结来源中的原文。", "evidenceRef": "cases/sources/prd.md:1",
@@ -578,7 +604,7 @@ def check_receipt(packet, receipt):
             if row.get("schemaVersion") != 1:
                 errors.append(f"{group}: missing schemaVersion")
             label = row.get(key) if isinstance(row.get(key), str) else group
-            missing = [field for field in IMPACT_REQUIRED[group] if not filled(row, field)]
+            missing = [field for field in IMPACT_REQUIRED[group] if not filled(row, field)] if group != "candidatePaths" else []
             if missing:
                 errors.append(f"{label} 缺少 {', '.join(missing)}")
             if isinstance(row.get(key), str):
@@ -590,6 +616,8 @@ def check_receipt(packet, receipt):
             if group in {"sourceUnits", "checks", "handoffs"}:
                 for issue in evidence_errors(row.get("evidenceRef")):
                     errors.append(f"{label}: {issue}")
+            if group == "candidatePaths":
+                errors.extend(path_errors(row))
             if group == "sourceUnits" and row.get("disposition") not in DISPOSITIONS:
                 errors.append(f"{label}: invalid disposition")
             if group == "objects" and row.get("objectId") not in assigned:

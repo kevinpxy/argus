@@ -34,6 +34,33 @@ class CollectTest(unittest.TestCase):
                  "disposition": "covered", "evidenceRef": f"{task_id}.java:{index}"}
                 for index, dimension in enumerate(merge.DIMENSION_ORDER, start=1)]
 
+    def test_unknown_path_allows_unbound_scenarios_and_cases_but_requires_the_fields(self):
+        path = {"schemaVersion": 1, "pathId": "A-P1", "sourceIds": ["PRD"],
+                "objectIds": ["O1"], "evidence": "A.java:1", "branch": "return",
+                "disposition": "unknown", "scenarioIds": [], "caseIds": []}
+        receipt = {**self.a, "status": "complete", "candidatePaths": [path]}
+        packet = {"taskId": "A", "attempt": 2, "inputHash": "snapshot", "objectIds": ["O1"],
+                  "copyVerbatim": {"sources": []}}
+        self.assertEqual(merge.check_receipt(packet, receipt), [])
+        del path["caseIds"]
+        self.assertTrue(any("caseIds" in error for error in merge.check_receipt(packet, receipt)))
+        self.assertTrue(any("caseIds" in error for error in merge.collect(self.plan, [receipt, self.b])["errors"]))
+
+    def test_path_conditions_are_checked_before_the_worker_returns(self):
+        path = {"schemaVersion": 1, "pathId": "A-P1", "sourceIds": ["PRD"],
+                "objectIds": ["O1"], "evidence": "A.java:1", "branch": "return",
+                "disposition": "needs_confirmation", "scenarioIds": [], "caseIds": []}
+        packet = {"taskId": "A", "attempt": 2, "inputHash": "snapshot", "objectIds": ["O1"],
+                  "copyVerbatim": {"sources": []}}
+        receipt = {**self.a, "status": "complete", "candidatePaths": [path]}
+        errors = merge.check_receipt(packet, receipt)
+        self.assertTrue(any("question" in error for error in errors))
+        self.assertTrue(any("可观察差异" in error for error in errors))
+        path.update(question="返回时如何选择节点？", observableDifference="可返回节点范围")
+        self.assertEqual(merge.check_receipt(packet, receipt), [])
+        path.update(disposition="covered")
+        self.assertTrue(any("scenarioIds" in error for error in merge.check_receipt(packet, receipt)))
+
     def test_collects_identical_candidates_with_provenance(self):
         source = {"sourceId": "PRD", "kind": "prd", "sourceRef": "run://cases/sources/prd.md"}
         self.a["sources"] = [source]
