@@ -45,6 +45,8 @@ class VerifyAllTest(unittest.TestCase):
             self.assertEqual(report["sections"]["xlsx"]["status"], "BLOCKED")
             self.assertTrue(any("表头" in gap for gap in report["sections"]["xlsx"]["gaps"]))
             self.assertIn("coverage", report["sections"])
+            self.assertEqual(report["sections"]["dedup"]["status"], "BLOCKED")
+            self.assertTrue(report["sections"]["dedup"]["gaps"])
 
             sheet.delete_rows(1, sheet.max_row)
             sheet.append(headers)

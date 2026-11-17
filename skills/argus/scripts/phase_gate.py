@@ -197,6 +197,13 @@ class Gate:
             planned = {cid for task in tasks for cid in (task.get("caseIds") or [])}
             if planned and case_ids:
                 lost = sorted(planned - case_ids)
+                if (self.run_dir / "cases/dedup/plan.json").exists() or (self.run_dir / "cases/dedup-report.json").exists():
+                    from dedup_cases import check_run as dedup_check
+                    gaps, merged = dedup_check(self.run_dir)
+                    self.gaps.extend(f"去重: {gap}" for gap in gaps)
+                    if not gaps:
+                        lost = sorted(set(lost) - {old for old, canonical in merged.items()
+                                                   if canonical in case_ids})
                 self.need(not lost, "合并用例缺少计划分配的 caseIds：" + ", ".join(lost[:8]))
 
     # --- 门禁三：页面地图与用例可执行性 ---
@@ -368,7 +375,7 @@ class Gate:
             return
         for key in ('agentId', 'model', 'effort', 'isolation'):
             self.need(isinstance(receipt.get(key), str) and bool(receipt[key].strip()), f'展示回执缺少 {key}')
-        from render_review_table import SLICE_CAP, prompt_text, slice_case_ids
+        from render_review_table import SLICE_CAP, artifact_refs, prompt_text, slice_case_ids
         cases = read_json(self.run_dir / 'cases/cases.json')
         expected = slice_case_ids(cases) if isinstance(cases, list) and cases else []
         plan = read_json(safe_path(self.run_dir, f'{base}/plan.json')) or {}
@@ -410,12 +417,16 @@ class Gate:
                               '评审表分片缺少完成回执')
         prompt_hash = hashlib.sha256(prompt_text().encode('utf-8')).hexdigest()
         self.need(receipt.get('promptHash') == prompt_hash, '固定提示词哈希不一致')
-        required = [f'cases/{name}.json' for name in ('cases', 'scenarios', 'acs', 'impact-analysis')]
-        required += [f'{base}/{name}' for name in ('content.json', 'cases.xlsx', 'cases.md', 'mapping.json')]
+        required = artifact_refs(round_id, self.run_dir)
         hashes = receipt.get('artifactHashes') or {}
         for ref in required:
             path = safe_path(self.run_dir, ref)
             self.need(path.is_file() and hashes.get(ref) == file_hash(path), f'展示材料缺失或哈希不一致：{ref}')
+        report_path = self.run_dir / 'cases/dedup-report.json'
+        if report_path.is_file():
+            mapping = read_json(safe_path(self.run_dir, f'{base}/mapping.json')) or {}
+            self.need(mapping.get('dedupReportHash') == file_hash(report_path),
+                      '去重报告与渲染时不一致，重新生成评审表')
         content = read_json(safe_path(self.run_dir, f'{base}/content.json'))
         if content is not None:
             for issue in presentation_issues(content, load_run(self.run_dir)):

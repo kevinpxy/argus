@@ -47,6 +47,7 @@ import unicodedata
 from math import ceil
 
 from openpyxl import Workbook
+from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
 
@@ -166,8 +167,23 @@ def load_run(run_dir):
         'acs': {a['acId']: a for a in read('acs.json')},
         'impact': read('impact-analysis.json'),
     }
+    data['dedup'] = load_dedup_report(run_dir, data['cases'])
+    if data['dedup'] is not None:
+        read('dedup-report.json')
     data['sourceArtifacts'] = artifacts
     return data
+
+
+def load_dedup_report(run_dir, cases):
+    path = run_dir / 'cases/dedup-report.json'
+    if not path.is_file():
+        return None
+    report = json.loads(path.read_text(encoding='utf-8'))
+    final_hash = hashlib.sha256(json.dumps(cases, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+    if (report.get('schemaVersion') != 3 or report.get('status') != 'APPLIED' or
+            report.get('finalHash') != final_hash):
+        raise ValueError('去重报告未完成或与当前用例不一致，请重新完成去重后出表')
+    return report
 
 
 def case_weight(case):
@@ -280,11 +296,14 @@ def stat_slices(run_dir, round_id, validate=False):
             'missing': missing, 'empty': empty, 'failed': failed, 'validated': validate, 'ok': ok}
 
 
-def artifact_refs(round_id):
+def artifact_refs(round_id, run_dir=None):
     """Files whose bytes the presentation receipt binds. verify_all uses the same list."""
     names = ('content.json', 'cases.xlsx', 'cases.md', 'mapping.json')
     refs = [f'cases/{name}.json' for name in ('cases', 'scenarios', 'acs', 'impact-analysis')]
     refs += [f'cases/presentation/{round_id}/{name}' for name in names]
+    if run_dir is not None and any((run_dir / ref).exists() for ref in
+                                   ('cases/dedup-report.json', 'cases/dedup/plan.json')):
+        refs.append('cases/dedup-report.json')
     return refs
 
 
@@ -298,7 +317,7 @@ def fill_receipt(run_dir, round_id):
     for key in ('agentId', 'model', 'effort', 'isolation'):
         if not isinstance(receipt.get(key), str) or not receipt[key].strip():
             raise ValueError('展示回执缺少 ' + key)
-    refs = artifact_refs(round_id)
+    refs = artifact_refs(round_id, run_dir)
     hashes = {}
     for ref in refs:
         artifact = run_dir / ref
@@ -492,6 +511,28 @@ def render_notes(wb, notes):
     return ws
 
 
+def render_dedup(wb, report, units, sheet_rows):
+    if report is None:
+        return []
+    original = {case['caseId']: case for case in report['sourceCases']}
+    positions = {unit['case']['caseId']: row for unit, row in zip(units, sheet_rows)}
+    merged = report['mergedInto']
+    entries = []
+    for decision in report['decisions']:
+        if decision['disposition'] != 'uncertain':
+            continue
+        left, right = decision['caseIds']
+        rows = sorted({positions[merged.get(case_id, case_id)] for case_id in (left, right)
+                       if merged.get(case_id, case_id) in positions})
+        if len(rows) == 2:
+            cell = wb['用例主表'].cell(rows[0], 2)
+            cell.comment = Comment(f'疑似重复项：第 {rows[1]} 行', 'Argus')
+            cell.fill = PatternFill('solid', fgColor='FFF2CC')
+        entries.append({'caseIds': [left, right], 'disposition': 'uncertain',
+                        'sheet': '用例主表', 'rows': rows})
+    return entries
+
+
 def disposition(note):
     return note.get('disposition') or 'decision'
 
@@ -659,7 +700,10 @@ def main():
             sys.exit(2)
         content['cases'] = []
     errors = []
-    source = {'cases': []} if args.notes_only else load_run(run_dir)
+    try:
+        source = {'cases': []} if args.notes_only else load_run(run_dir)
+    except (OSError, ValueError) as exc:
+        ap.error(str(exc))
     if args.case_ids:
         assigned = set(args.case_ids)
         source['cases'] = [c for c in source['cases'] if c['caseId'] in assigned]
@@ -733,6 +777,7 @@ def main():
     sheet_rows = render_main(wb, units, source)
     pending = [note for note in notes if disposition(note) == 'decision']
     render_notes(wb, pending)
+    dedup_mapping = render_dedup(wb, source.get('dedup'), units, sheet_rows)
     xlsx = out_dir / 'cases.xlsx'
     wb.save(xlsx)
     md_lines = render_md(out_dir / 'cases.md', content, units, source, notes)
@@ -744,6 +789,9 @@ def main():
         if rendered != mirrored.resolve():
             shutil.copyfile(rendered, mirrored)
     mapping = build_mapping(units, source, sheet_rows, round_dir)
+    if source.get('dedup') is not None:
+        mapping['dedup'] = dedup_mapping
+        mapping['dedupReportHash'] = source['sourceArtifacts']['cases/dedup-report.json']
     mapping['notes'] = []
     row = 2
     for note in notes:

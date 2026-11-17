@@ -15,6 +15,52 @@ SKILLS = SCRIPT.parents[2]
 
 
 class ReviewTableTest(unittest.TestCase):
+    def test_uncertain_annotations_without_extra_sheet_survive_workbook_save(self):
+        spec = importlib.util.spec_from_file_location('render', SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        source = [{'caseId': 'C1', 'title': '提交成功'},
+                  {'caseId': 'C2', 'title': '成功发起申请'},
+                  {'caseId': 'C3', 'title': '提交后通知'}]
+        final = [source[0], source[2]]
+        units = [{'case': case, 'row': {'group': '申请', 'title': case['title'],
+                  'fixtures': ['已登录'], 'steps': ['提交申请'], 'expected': ['申请成功']}}
+                 for case in final]
+        report = {'schemaVersion': 3, 'status': 'APPLIED', 'sourceCases': source,
+                  'mergedInto': {'C2': 'C1'},
+                  'finalHash': hashlib.sha256(json.dumps(final, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
+                  'decisions': [
+                      {'caseIds': ['C1', 'C2'], 'disposition': 'merge', 'reason': '同一条件、操作及结果'},
+                      {'caseIds': ['C1', 'C3'], 'disposition': 'uncertain', 'reason': '通知是否为独立结果待确认'},
+                      {'caseIds': ['C2', 'C3'], 'disposition': 'keep', 'reason': '独立结果'}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'cases').mkdir()
+            path = root / 'cases/dedup-report.json'
+            self.assertIsNone(module.load_dedup_report(root, final))
+            path.write_text(json.dumps(report, ensure_ascii=False))
+            loaded = module.load_dedup_report(root, final)
+            from openpyxl import Workbook
+            book = Workbook()
+            rows = module.render_main(book, units, {})
+            mapping = module.render_dedup(book, loaded, units, rows)
+            output = root / 'cases.xlsx'
+            book.save(output)
+            book = load_workbook(output)
+            self.assertEqual(book.sheetnames, ['用例主表'])
+            self.assertEqual(mapping, [{'caseIds': ['C1', 'C3'], 'disposition': 'uncertain',
+                                        'sheet': '用例主表', 'rows': [2, 3]}])
+            cell = book['用例主表']['B2']
+            self.assertEqual(cell.comment.text, '疑似重复项：第 3 行')
+            self.assertEqual(cell.fill.fgColor.rgb, '00FFF2CC')
+            self.assertIsNone(book['用例主表']['B3'].comment)
+            with self.assertRaisesRegex(ValueError, '当前用例不一致'):
+                module.load_dedup_report(root, [dict(final[0], title='已修改'), final[1]])
+            report['schemaVersion'] = 1
+            path.write_text(json.dumps(report))
+            with self.assertRaises(ValueError):
+                module.load_dedup_report(root, final)
+
     def test_bad_mapping_returns_field_error(self):
         spec = importlib.util.spec_from_file_location("render", SCRIPT)
         module = importlib.util.module_from_spec(spec)

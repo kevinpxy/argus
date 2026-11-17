@@ -287,7 +287,7 @@ def design_plan(source, run_id, concurrency=None, host_slots=None, budget_concur
         outputs = [output] if output else ([f"{tid}/{row.get('attempt', 1)}.json"] if exploration else
                                           [f"{tid}/{name}" for name in row.get('outputFiles', [])])
         tasks.append({'taskId': tid, 'kind': 'generation', 'platform': 'shared',
-                      'taskType': ('presentation' if 'slices' in source else 'source-extraction' if extraction
+                      'taskType': row.get('taskType') or ('presentation' if 'slices' in source else 'source-extraction' if extraction
                                    else 'impact-exploration' if exploration else 'cases'),
                       'dependsOn': row.get('dependsOn', []), 'outputs': outputs,
                       'caseIds': row.get('caseIds', []),
