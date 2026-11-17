@@ -19,11 +19,16 @@ def write(path, value): path.parent.mkdir(parents=True, exist_ok=True); path.wri
 
 def plan(root, out, workers):
     all_files = files(root); jobs = []
-    for lane, exts in (("frontend", FRONTEND_EXT), ("backend", BACKEND_EXT), ("variants", FRONTEND_EXT | BACKEND_EXT)):
+    for lane, exts in (("frontend", FRONTEND_EXT), ("backend", BACKEND_EXT), ("variants", set())):
+        # Variants are collected while the frontend/backend lanes already read
+        # their files. Keep a durable compatibility task, but do not schedule a
+        # third full source scan.
         selected = [p for p in all_files if p.suffix.lower() in exts]
         lanes = partition(selected, max(1, min(workers, len(selected) or 1)))
         for index, shard in enumerate(lanes, 1):
             jobs.append({'taskId': f'{lane}-{index:02d}', 'lane': lane, 'files': [p.relative_to(root).as_posix() for p in shard], 'output': f'{lane}-{index:02d}.json', 'status':'ready'})
+    # The variants lane is represented for receipt compatibility, but has no
+    # file shard: variant facts are emitted by the frontend/backend reads.
     manifest = {'schemaVersion':1, 'root':str(root), 'parallelism': {'requested':workers, 'actual':min(workers, len(LANES)), 'lanes':list(LANES)}, 'inputHash':digest([j['files'] for j in jobs]), 'tasks':jobs}
     write(out/'exploration-plan.json', manifest); print(json.dumps({'status':'PASSED','tasks':len(jobs),'parallelism':manifest['parallelism']}, ensure_ascii=False))
 
@@ -54,6 +59,8 @@ def main():
     args=p.parse_args(); root=args.root.resolve()
     if args.command=='plan': return plan(root,args.out.resolve(),max(1,args.workers))
     if args.command=='worker':
-        manifest=json.loads(args.plan.read_text()); task=next(x for x in manifest['tasks'] if x['taskId']==args.task); paths=[root / x for x in task['files']]; f,b,_,v=scan_paths(root,paths,{task['lane']}); write(args.out,{'schemaVersion':1,'taskId':args.task,'lane':task['lane'],'inputHash':digest(task['files']),'status':'complete','frontend':f,'backend':b,'variants':v}); return 0
+        manifest=json.loads(args.plan.read_text()); task=next(x for x in manifest['tasks'] if x['taskId']==args.task); paths=[root / x for x in task['files']]
+        modes = {'frontend', 'variants'} if task['lane'] == 'frontend' else {'backend', 'variants'} if task['lane'] == 'backend' else set()
+        f,b,_,v=scan_paths(root,paths,modes); write(args.out,{'schemaVersion':1,'taskId':args.task,'lane':task['lane'],'inputHash':digest(task['files']),'status':'complete','frontend':f,'backend':b,'variants':v}); return 0
     return merge(root,args.receipts.resolve(),args.out.resolve())
 if __name__=='__main__': raise SystemExit(main())

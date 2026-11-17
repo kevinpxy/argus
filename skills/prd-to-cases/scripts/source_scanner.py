@@ -33,7 +33,8 @@ def scan_paths(root, paths, modes=None):
                     api = f"{method.upper()} {m.group(3) or ''}"
                     page = next((i for i in range(n-1, max(-1, n-80), -1) if 'route' in data[i].lower() or '<template' in data[i].lower()), n)
                     front.append({'businessObject': path.stem, 'pageRef': ref(rel, page+1), 'action': '调用接口', 'handlerRef': ref(rel,n), 'apiRef': ref(rel,n), 'api': api, 'observableRef': ref(rel,n), 'status':'confirmed'})
-                if 'variants' in modes and VARIANT_RE.search(line): variants.append({'sourceRef':ref(rel,n),'value': next((x for x in ('before','after','前','后','向前','向后') if x in line), 'unknown'), 'kind':'code_variant'})
+                # Variant facts are collected during this existing read pass.
+                if VARIANT_RE.search(line) and 'variants' in modes: variants.append({'sourceRef':ref(rel,n),'value': next((x for x in ('before','after','前','后','向前','向后') if x in line), 'unknown'), 'kind':'code_variant'})
         elif ext in BACKEND_EXT and ('backend' in modes or 'variants' in modes):
             route = None
             for n, line in enumerate(data, 1):
@@ -45,7 +46,8 @@ def scan_paths(root, paths, modes=None):
                         name = mm.group(2) if mm else path.stem
                         back.append({'api':route, 'controllerRef':ref(rel,n), 'requestType':'unknown', 'serviceRef':ref(rel,n), 'variant':'normal', 'stateChange':'unknown', 'observableRef':ref(rel,n), 'status':'partial'})
                         route = None
-                if 'variants' in modes and VARIANT_RE.search(line): variants.append({'sourceRef':ref(rel,n),'value': next((x for x in ('before','after','前','后','向前','向后') if x in line), 'unknown'), 'kind':'code_variant'})
+                # Variant facts are collected during this existing read pass.
+                if VARIANT_RE.search(line) and 'variants' in modes: variants.append({'sourceRef':ref(rel,n),'value': next((x for x in ('before','after','前','后','向前','向后') if x in line), 'unknown'), 'kind':'code_variant'})
     paths=[]
     for f in front:
         matches=[b for b in back if f.get('api','').split(' ',1)[0] == b.get('api','').split(' ',1)[0] and (f.get('api','').split(' ',1)[-1] == b.get('api','').split(' ',1)[-1] or b.get('api','').endswith(f.get('api','').split(' ',1)[-1]))]
