@@ -132,6 +132,8 @@ class Queue:
             rows = state['tasks']
             for tid in self.tasks:
                 rows.setdefault(tid, {'status': 'pending', 'attempt': 0})
+                if rows[tid].get('status') == 'pending':
+                    rows[tid].setdefault('enqueuedAt', now)
             result = None
             if operation == 'claim':
                 require(isinstance(worker, str) and worker, 'worker required')
@@ -159,9 +161,15 @@ class Queue:
                     if binding is None:
                         continue
                     tid = task['taskId']
+                    dependency_finished = [rows[dep].get('finishedAt') for dep in task.get('dependsOn', [])
+                                           if rows[dep].get('finishedAt') is not None]
+                    # Ready time is observable from the queue: dependencies are
+                    # the lower bound; the host can therefore separate queue
+                    # delay from actual worker occupancy without guessing.
+                    ready_at = max(dependency_finished, default=now)
                     row = {'status': 'running', 'attempt': rows[tid]['attempt'] + 1,
                            'worker': worker, 'token': uuid.uuid4().hex, 'startedAt': now,
-                           'deadline': now + task.get('timeoutSeconds', 600), 'binding': binding}
+                           'readyAt': ready_at, 'deadline': now + task.get('timeoutSeconds', 600), 'binding': binding}
                     rows[tid] = row
                     owner = {'runId': self.plan['runId'], 'taskId': tid, 'token': row['token']}
                     for resource in binding['resources']:
@@ -176,7 +184,11 @@ class Queue:
                     require(row['status'] == 'running' and stopped, 'confirm worker and session stopped before finishing')
                     require(outcome in ('completed', 'failed', 'cancelled') and evidence, 'outcome and evidence required')
                     require(now >= row['startedAt'], 'finish precedes start')
-                    row.update(status=outcome, finishedAt=now, evidence=evidence, usage=usage or {})
+                    observed = dict(usage or {})
+                    observed.setdefault('queueSeconds', max(0, row['startedAt'] - row.get('readyAt', row['startedAt'])))
+                    if 'enqueuedAt' in row:
+                        observed.setdefault('dependencyWaitSeconds', max(0, row.get('readyAt', row['startedAt']) - row['enqueuedAt']))
+                    row.update(status=outcome, finishedAt=now, evidence=evidence, usage=observed)
                     state['history'].append({'taskId': task_id, **row})
                     for resource in row.get('binding', {'resources': task.get('resources', [])})['resources']:
                         owner = leases.get(resource)
