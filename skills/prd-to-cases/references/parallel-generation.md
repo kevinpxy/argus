@@ -25,7 +25,7 @@
 - 业务先后与执行资源竞争单独保留在用例前置条件和执行计划中，不能直接充当生成依赖。业务并发仍在单条用例内真实安排。
 - 使用 questions.json 的集中阈值；不确定交 reasoning/主 Agent 核查，仍不明确则合并相关组或保持 blocked，不能按 no 调度。Jev 不可用遵循 decision-router 的阻断规则。
 
-v1 每个场景由唯一组负责。v2 按 instanceIds 独占分配，允许同一原始场景的不同实例分到不同组；详见 [动态建模契约](decision-model.md)。跨场景用例涉及的实例归入同组。主 Agent 分配稳定 caseId；发现必须新增场景、用例 ID、输出文件或变更公共契约时停止相关生成，重审并创建新计划版本，不能让 worker 扩大范围。冻结前合并循环依赖组或修正错误依赖；脚本拒绝环和未知依赖。
+每个场景由唯一组负责，跨场景用例涉及的场景归入同组。主 Agent 分配稳定 caseId；发现必须新增场景、用例 ID、输出文件或变更公共契约时停止相关生成，重审并创建新计划版本，不能让 worker 扩大范围。冻结前合并循环依赖组或修正错误依赖；脚本拒绝环和未知依赖。
 预分配每个用例前，按原文检查数量词（如任一、所有、至少、至多、恰好）修饰的对象和范围。区分「任一人处理即可」这类资格/完成条件与待办如何分配、分配几条；不能仅据任一人可完成推断只有一个接收人或只有一条待办。来源未明确分配人数或接收集合时，不预设数量；将该规则标为待确认并阻断更强的测试预期。
 
 冻结计划前，对照原文逐项检查义务 → AC → 场景 → 预分配 caseId，将规则分支、边界值、动作顺序及必需副作用写入对应任务的完成条件。一个场景需要多个独立用例时在此分配全部 ID，未知规则保留待确认。该检查随分组一次完成，覆盖计算仍在生成后运行。
@@ -36,7 +36,7 @@ v1 每个场景由唯一组负责。v2 按 instanceIds 独占分配，允许同�
 
 plan.json 包含 schemaVersion、phase="cases"、runId、inputHash、baselineHash、完整 scenarioIds、inputArtifacts 和 tasks。inputArtifacts 是相对此目录的冻结输入文件路径 → 原始字节 SHA-256，至少包含来源清单、impact-analysis.json、AC/场景、run 配置、共享 harness/fixture 契约、分组决策记录，以及每个任务的输入包。主 Agent 核对副本与本 run 源文件一致、scenarioIds 与冻结基线完全相等。这些冻结源供计划哈希和主 Agent 核对；worker 的阅读范围只在 §3.1 的输入包。inputHash 绑定这些输入、PRD 设计采用的 main@SHA（有源码时）和必需矩阵；生成时还没有最终用例内容，用计划哈希另行绑定分配，不能冒用执行 inputHash。
 
-每项 task 为 `{taskId, scenarioIds, caseIds, dependsOn, outputFiles}`。v2 的计划和每项任务另写 instanceIds；冻结 frozen/decision-table.json，实例全集必须与模型一致。outputFiles 是 worker 本次目录内的相对文件路径，不能包含 result.json、绝对路径、上级路径或符号链接。公共输入目录与 taskId 目录不重叠。计划哈希是 generation.digest(plan)。冻结后不原地改计划；新版本用新 generation 目录并保存旧版。
+每项 task 为 `{taskId, scenarioIds, caseIds, dependsOn, outputFiles}`。outputFiles 是 worker 本次目录内的相对文件路径，不能包含 result.json、绝对路径、上级路径或符号链接。公共输入目录与 taskId 目录不重叠。计划哈希是 generation.digest(plan)。冻结后不原地改计划；新版本用新 generation 目录并保存旧版。
 
 state.json 仅由主 Agent 写：`{schemaVersion:1, planHash, attempts:{任务ID:正整数}, running:[], failed:[]}`。首次 attempt=1；running 是已派发未确认结束的任务，failed 是明确失败且待处理的任务。状态应原子落盘，恢复前核对宿主真实 Agent 状态，不能只因本地状态过旧就重复派发。
 

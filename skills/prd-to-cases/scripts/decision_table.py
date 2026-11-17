@@ -36,7 +36,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge_impact_candidates import explained  # noqa: E402
-import decision_model  # noqa: E402
 
 DIMENSIONS = "dimensions"
 TABLE = "cases/decision-table.json"
@@ -60,16 +59,12 @@ def load(run, name, required=True):
 
 
 def names_of(table):
-    if decision_model.is_v2(table):
-        return [axis['name'] for axis in axes_of(table)]
     dimensions = table.get(DIMENSIONS) or []
     return [row.get("name") for row in dimensions]
 
 
 def axes_of(table):
     """决策表的维度定义，顺序即组合里的键顺序。"""
-    if decision_model.is_v2(table):
-        return decision_model.axes_of(table)
     return [{"name": axis.get("name"), "values": list(axis.get("values") or [])}
             for axis in (table.get(DIMENSIONS) or [])]
 
@@ -163,10 +158,6 @@ def default_errors(default, names, index):
 
 
 def table_errors(table, cases=None):
-    if decision_model.is_v2(table):
-        report = (decision_model.compile_model(table) if cases is None
-                  else decision_model.audit(table, cases))
-        return report['errors']
     errors = axis_errors(table)
     names = names_of(table)
     if errors:
@@ -241,8 +232,6 @@ def rivals(combo, items):
 
 def cells_of(table):
     """展开成完整笛卡尔积：最具体的行优先，未登记的格子由 defaults 兜底。"""
-    if decision_model.is_v2(table):
-        return decision_model.compile_model(table)['cells'], []
     candidates = list(table.get("rows") or []) + list(table.get("defaults") or [])
     cells, uncovered = [], []
     for combo in product(table.get(DIMENSIONS) or []):
@@ -433,8 +422,6 @@ def borrowed_coverage(table):
 
 
 def scenarios_of(table):
-    if decision_model.is_v2(table):
-        return {row['scenarioId'] for row in table.get('scenarios', [])}
     found = set()
     for row in table.get("rows") or []:
         found.update(row.get("scenarios") or [])
@@ -452,24 +439,11 @@ def case_map(run):
         listed = case.get("scenarioIds") or ([case["scenarioId"]] if case.get("scenarioId") else [])
         for scenario_id in listed:
             mapping.setdefault(scenario_id, []).append(case["caseId"])
-        for instance_id in case.get('instanceIds') or []:
-            mapping.setdefault('instance:' + instance_id, []).append(case['caseId'])
     return mapping
 
 
 def matrix(table, mapping):
     """把裁定的结果投影成矩阵；covered 格附上真正引用这些场景的用例。"""
-    if decision_model.is_v2(table):
-        report = decision_model.compile_model(table)
-        cells = []
-        for cell in report['cells']:
-            cell = dict(cell)
-            cell['caseIds'] = sorted({case_id for ident in cell['instanceIds']
-                                      for case_id in (mapping or {}).get('instance:' + ident, [])})
-            cells.append(cell)
-        return {'schemaVersion': 2, 'dimensions': axes_of(table), 'cells': cells,
-                'instances': report['instances'], 'modelHash': model_hash(table),
-                'modelReport': report}, []
     cells, uncovered = cells_of(table)
     candidates = list(table.get("rows") or []) + list(table.get("defaults") or [])
     for cell in cells:
@@ -498,8 +472,6 @@ def matrix(table, mapping):
 
 
 def blocking(table, run=None):
-    if decision_model.is_v2(table):
-        return model_report(table, run)['errors']
     cases = None
     path = Path(run) / "cases/cases.json" if run else None
     if path is not None and path.is_file():
@@ -508,50 +480,8 @@ def blocking(table, run=None):
     return table_errors(table, cases)
 
 
-def model_report(table, run=None):
-    sources = load(run, 'cases/scenarios.json', required=False) if run else None
-    cases = load(run, 'cases/cases.json', required=False) if run else None
-    report = (decision_model.compile_model(table, sources) if cases is None
-              else decision_model.audit(table, cases, sources))
-    if run and sources is None:
-        report['errors'].append('缺少原始 cases/scenarios.json：不能删除追溯基线')
-    elif sources is not None and table.get('sourceScenarioHash') != model_hash(sources):
-        report['errors'].append('原始场景指纹缺失或变化：重新 build 并冻结新基线，不得删除原始场景')
-    report['status'] = 'BLOCKED' if report['errors'] else 'PASSED'
-    return report
-
-
-def model_hash(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, ensure_ascii=False,
-                                    separators=(',', ':')).encode()).hexdigest()
-
-
-def command_build(run):
-    if (Path(run) / 'cases/generation/plan.json').exists():
-        raise ValueError('生成计划已冻结：模型变更必须建立新 run，不能覆盖原基线')
-    table = load(run, 'cases/decision-model.json')
-    if not decision_model.is_v2(table):
-        raise ValueError('decision-model.json 必须显式声明 schemaVersion=2')
-    sources = load(run, 'cases/scenarios.json')
-    report = decision_model.compile_model(table, sources)
-    path = Path(run) / 'cases/decision-model-report.json'
-    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    if report['errors']:
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 2
-    table['sourceScenarioHash'] = model_hash(sources)
-    table['dimensions'] = axes_of(table)
-    (Path(run) / TABLE).write_text(json.dumps(table, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    print(json.dumps({'status': 'PASSED', 'table': TABLE, 'counts': report['counts']}, ensure_ascii=False))
-    return 0
-
-
 def command_check(run):
     table = load(run, TABLE)
-    if decision_model.is_v2(table):
-        report = model_report(table, run)
-        print(json.dumps(report, ensure_ascii=False, indent=2))
-        return 2 if report['errors'] else 0
     errors = blocking(table, run)
     cells, uncovered = cells_of(table)
     counts = {status: len([cell for cell in cells if cell["status"] == status]) for status in STATUSES}
@@ -614,9 +544,6 @@ def command_expand(run):
     path = Path(run) / MATRIX
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(produced, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    if decision_model.is_v2(table):
-        (Path(run) / 'cases/decision-model-report.json').write_text(
-            json.dumps(model_report(table, run), ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     note = write_assumptions(run, cells_of(table)[0])
     print(json.dumps({"status": "PASSED", "matrix": str(path), "cells": len(produced["cells"]),
                       "assumptions": str(note)}, ensure_ascii=False))
@@ -625,13 +552,11 @@ def command_expand(run):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("build", "check", "expand"))
+    parser.add_argument("command", choices=("check", "expand"))
     parser.add_argument("run_dir", type=Path)
     args = parser.parse_args()
     run = args.run_dir.resolve()
     try:
-        if args.command == 'build':
-            return command_build(run)
         if args.command == "check":
             return command_check(run)
         return command_expand(run)

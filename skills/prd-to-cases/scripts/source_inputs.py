@@ -11,7 +11,6 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from source_snapshot import digest, write_once
-from axis_candidates import validate_candidate
 
 
 def normalized(path):
@@ -138,17 +137,11 @@ def prepare(source, source_id, out, max_chars):
     for task, group in zip(tasks, slices):
         packet = {key: plan[key] for key in ('schemaVersion', 'sourceId', 'sourceHash', 'normalizedHash', 'planHash')}
         packet.update(taskId=task['taskId'], blocks=group, context=context_for(blocks, group),
-                      extractionInstructions={
-                          'candidateDimensions': 'Extract possible variables, values, scope and dependencies only from these source blocks. Include key, reason and values; classification is a proposal, never an admitted axis. Do not infer dimensions from business field names. Missing facts remain unknown.',
-                          'statesAndTransitions': 'Optionally preserve explicitly stated states and ordered transitions as states/transitions string arrays on each assessment. Retain conditions, exceptions and assertions in the existing fact arrays.',
-                          'classificationQuestions': 'references/axis-questions.json'},
                       resultContract={'taskId': task['taskId'], 'sourceHash': plan['sourceHash'],
                                       'normalizedHash': plan['normalizedHash'], 'planHash': plan['planHash'],
                                       'assessments': [{'blockId': block['blockId'], 'disposition': 'unknown',
                                                        'reason': '', 'rules': [], 'conditions': [],
-                                                       'exceptions': [], 'questions': [],
-                                                       'candidateDimensions': [], 'states': [],
-                                                       'transitions': []} for block in group]})
+                                                       'exceptions': [], 'questions': []} for block in group]})
         artifacts.append((out / task['packet'], encoded(packet)))
     for target, data in artifacts:
         if target.exists() and target.read_bytes() != data:
@@ -174,7 +167,7 @@ def merge(root, run, task_id=None):
     if digest(Path(plan['sourcePath']).read_bytes()) != plan['sourceHash'] or digest((root / 'normalized.txt').read_bytes()) != plan['normalizedHash']:
         raise ValueError('冻结来源或规范化文本已变化，须重新分片')
     relative = (root / 'normalized.txt').resolve().relative_to(run.resolve()).as_posix()
-    units, candidates, dimensions, seen = [], [], [], set()
+    units, candidates, seen = [], [], set()
     blocks = {row['blockId']: row for row in plan['blocks']}
     if task_id is not None and task_id not in {task['taskId'] for task in plan['tasks']}:
         raise ValueError('未知提取任务')
@@ -198,41 +191,21 @@ def merge(root, run, task_id=None):
             for key in ('rules', 'conditions', 'exceptions', 'questions'):
                 if not isinstance(row.get(key), list) or any(not isinstance(value, str) or not value.strip() for value in row[key]):
                     raise ValueError(f'{ident} 的 {key} 须为字符串数组')
-            for key in ('states', 'transitions'):
-                if key in row and (not isinstance(row[key], list) or any(not isinstance(value, str) or not value.strip() for value in row[key])):
-                    raise ValueError(f'{ident} 的 {key} 须为字符串数组')
-            proposed = row.get('candidateDimensions', [])
-            if not isinstance(proposed, list):
-                raise ValueError(f'{ident} 的 candidateDimensions 须为候选对象数组')
-            for candidate in proposed:
-                validate_candidate(candidate, require_evidence=False)
             if disposition == 'covered' and not row['rules']:
                 raise ValueError(f'covered 来源块没有规则: {ident}')
             evidence = f'run://{relative}:{block["normalizedLine"]}-{block["normalizedLineEnd"]}'
-            anchored = []
-            for candidate in proposed:
-                observation = {key: value for key, value in candidate.items()
-                               if key not in ('classification', 'confidence', 'admission', 'decisionEvidence')}
-                if 'classification' in candidate:
-                    observation['proposedClassification'] = candidate['classification']
-                anchored.append({**observation, 'classification': 'unresolved', 'confidence': 0,
-                                 'sourceRefs': [evidence], 'sourceExcerpt': block['text'],
-                                 'blockId': ident, 'originalLocator': block['locator']})
-            dimensions.extend(anchored)
             units.append({'schemaVersion': 1, 'unitId': ident, 'sourceIds': [plan['sourceId']],
                           'sourceExcerpt': block['text'], 'evidenceRef': evidence, 'disposition': disposition,
                           'obligationIds': [], 'reason': row['reason'],
                           'reviewRef': f'{root.relative_to(run)}/{task["result"]}', 'originalLocator': block['locator']})
-            candidates.append({**row, 'candidateDimensions': anchored,
-                               'evidenceRef': evidence, 'originalLocator': block['locator']})
+            candidates.append({**row, 'evidenceRef': evidence, 'originalLocator': block['locator']})
     if task_id is not None:
         return {'status': 'PASSED', 'taskId': task_id, 'blocks': len(seen)}
     if seen != set(blocks):
         raise ValueError('全文来源块覆盖不完整')
     store(root / 'units.json', units)
     store(root / 'extraction.json', {'schemaVersion': 1, 'sourceId': plan['sourceId'],
-                                    'sourceHash': plan['sourceHash'], 'candidates': candidates,
-                                    'candidateDimensions': dimensions})
+                                    'sourceHash': plan['sourceHash'], 'candidates': candidates})
     return {'status': 'READY_FOR_REVIEW', 'blocks': len(seen), 'units': str(root / 'units.json'),
             'candidates': str(root / 'extraction.json')}
 

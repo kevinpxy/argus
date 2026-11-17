@@ -24,7 +24,7 @@ description: Generates reviewable test cases from requirements, or imports exist
 - 来源单元 evidenceRef 保留可核对的来源范围，数量与跨度按内容复杂度选择，不凑固定窗口数。
 - `cases/acs.json` 先于探索任务包。包里的 `acCatalog` 是义务 acIds 的唯一清单；预期已明的义务当场填写，只有 needs_clarification 且 expected 为空才留空。
 - 编号规则抽出时就写 `cases/rule-coverage.json`。
-- 新 run 使用 [v2 动态决策模型](references/decision-model.md)，实例绑定保留原 scenarioIds。旧 v1 的 covered 行仍用 scenarios，不用 coveredBy。
+- 决策表 `covered` 行直接写 `scenarios`（场景 ID）。没有 `coveredBy`。
 - 路径类预期说明可辨认的业务结果，节点名称、业务称呼或稳定标识均可，不要求 anchors 字段或固定句式。
 - 生成计划只冻结一次。worker 的 seal 在 `emit_cases.py --check` 通过后跑一次。
 
@@ -40,7 +40,7 @@ description: Generates reviewable test cases from requirements, or imports exist
 
 ## 1.1. 分析变更影响
 
-- 执行 [变更影响与测试义务](references/impact-analysis.md)，先登记来源单元和变更对象，按 [动态决策建模](references/decision-model.md) 提取候选、核对来源和分类、生成合法配置与实例，运行 `decision_table.py build` 与 `decision_table.py check`，再按其探索调度规则选择单 Agent 或多 Agent 并行追踪六类影响，合并并复核跨任务依赖后形成义务和待确认规则。无源码或证据缺失明确保留未知。基线工作树只建一次。探索任务包用 `generation.py packet` 生成，内含已核对窗口的原文；worker 按包内 checkCommand 自检。checks 使用六类 dimension，可测性写入 handoff。
+- 执行 [变更影响与测试义务](references/impact-analysis.md)，先登记来源单元、变更对象和决策表取值轴，按 [影响探索](references/impact-exploration.md#1-先写决策表) 把每格结论写进 `cases/decision-table.json` 并跑 `decision_table.py check`，再按其探索调度规则选择单 Agent 或多 Agent 并行追踪六类影响，合并并复核跨任务依赖后形成义务和待确认规则。无源码或证据缺失明确保留未知。基线工作树只建一次。探索任务包用 `generation.py packet` 生成，内含已核对窗口的原文；worker 按包内 checkCommand 自检。checks 使用六类 dimension，可测性写入 handoff。
 - 完成条件：每个来源单元和发现的依赖均有处置；每项范围内义务有已确认预期。未决项可先交付评审材料，但阻断冻结完成与执行。发现的疑问先按 [待确认事项](references/pending-items.md) 自查分流：代码、配置、接口契约或既有测试里能查到答案的不得作为疑问上报，写成结论落进断言。
 
 ## 2. 提取验收条件
@@ -70,7 +70,7 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 - 一个独立可验证行为一个场景。按适用性覆盖正常、异常、边界、权限、幂等、重试、并发、状态和输入校验。
 - 对每项需求检查是否存在共享资源或状态竞争、重复提交/重复请求、超时重试或重复消息等业务边界。结合 PRD、业务规则和已有证据判断适用性，记录依据；不适用记录原因，规则或预期不明标 needs_clarification，不自行假设业务结果。
 - 适用时在冻结基线前补充对应场景与用例：明确操作主体、共享对象、并发或重复方式、前置数据、预期响应及最终业务状态，分别断言关键副作用的次数和状态。需要同时竞争时在单条用例内安排并发操作；普通分片并行和测试失败重试不能替代业务并发或重复操作验证。
-- 组合口径按 [动态决策模型](references/decision-model.md)。按场景作用域、依赖和约束生成合法实例，零轴和同场景多配置均合法；不同阶段的赋值变化保留为步骤，同阶段矛盾和证据不足保持阻断。独立保留原场景、关键规则、状态与转移分母，不能因缩减轴或预算而删除。新 run 使用 v2；冻结的 v1 沿用旧口径。生成后运行 `decision_table.py expand`，覆盖矩阵和实例绑定只从决策模型投影，不手改。
+- 组合口径以决策表 `cases/decision-table.json` 为准：维度及取值的完整笛卡尔积就是分母，逐格在场景冻结前裁定 `covered`（附场景与预期）、`not_applicable`、`out_of_scope` 或 `unknown`，仅在需要解释适用性时记录简明依据。`not_applicable`、`out_of_scope`、`unknown` 可以少写轴，表示这一片同一个结论，更具体的行优先，其余由 `defaults` 继承，仍继承不到的阻断。`covered` 不能少写轴来充覆盖：一个场景展开后如果落在同一轴的两个取值上，`decision_table.py check` 直接阻断。每个取值单独写场景，用例的操作和结果要对应该取值（转办重新发起不能借原审批人的重新发起场景）。`unknown` 标 `risk`：`high` 进待确认事项；`medium`/`low` 写 `assumption`，由 `expand` 落进 `cases/assumptions.md` 作为可反驳的合并口径。用例合并后运行 `decision_table.py expand` 展开出组合矩阵 `cases/coverage-matrix.json`，矩阵是决策表的投影，不手改；`coverage_check.py` 核对两者一致。结构见 [影响探索](references/impact-exploration.md#1-先写决策表)。
 - 来源写「以发起时为准、之后的变化不影响已发起实例」时，生命周期轴要有两个方向，各一条用例：发起时关闭、发起后再打开；发起时开启、发起后再关闭。只测新建当时的开关，不算覆盖这一轴。
 - 决策维度按需求、来源复杂度和实际业务分支选择；主体、时点、权限、并发、边界等仅作分析提示，不要求逐族声明或补豁免。
 - `expansions` 按需记录界面、子类型、选择与原因交叉、对象定位等发现；不存在的类别可省略。

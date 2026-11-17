@@ -19,9 +19,6 @@ SUITES = {"ui", "api", "performance", "security"}
 PRIORITIES = {"P0", "P1", "P2", "P3"}
 KINDS = {"action", "setup", "cleanup"}
 META = ("title", "priority", "suite", "spec", "scenarioId")
-MODEL_REFS = ('ruleRefs', 'stateRefs', 'transitionRefs', 'assertionRefs')
-MODEL_FIELDS = ('configuration', 'stageConfigurations', 'stageOrder', 'fixtureClasses', 'pathRefs')
-MODEL_COLUMNS = ('instanceIds', *MODEL_REFS, *MODEL_FIELDS)
 
 
 def cell(row, key):
@@ -34,9 +31,7 @@ def parts(value):
 
 def convert(text, ac_ids=None):
     reader = csv.DictReader(io.StringIO(text), delimiter="\t")
-    fields = reader.fieldnames or []
-    if (fields[:len(HEADERS)] != list(HEADERS) or len(set(fields)) != len(fields)
-            or any(name not in MODEL_COLUMNS for name in fields[len(HEADERS):])):
+    if reader.fieldnames != list(HEADERS):
         raise ValueError("TSV header must be " + "\t".join(HEADERS))
     order, groups = [], {}
     for raw in reader:
@@ -61,7 +56,7 @@ def build(rows, ac_ids):
         raise ValueError("invalid case fields: " + case_id)
     steps, assertions = [], []
     for row in rows:
-        for key in (*META, 'instanceIds', *MODEL_FIELDS):
+        for key in META:
             value = cell(row, key)
             if value and value != cell(first, key):
                 raise ValueError(f"{case_id}: {key} differs across steps")
@@ -90,10 +85,6 @@ def build(rows, ac_ids):
             assertion_evidence = parts(row.get("assertionEvidence") or "")
             if assertion_evidence:
                 assertion["evidenceRefs"] = assertion_evidence
-            for field in MODEL_REFS:
-                references = parts(cell(row, field))
-                if references:
-                    assertion[field] = references
             assertions.append(assertion)
     case = {
         "schemaVersion": 1, "caseId": case_id, "scenarioIds": parts(cell(first, "scenarioId")),
@@ -101,15 +92,6 @@ def build(rows, ac_ids):
         "fixtures": parts(cell(first, "fixtures")), "steps": steps, "assertions": assertions,
         "reviewStatus": "draft", "automationIntent": cell(first, "suite"),
     }
-    if cell(first, 'instanceIds'):
-        case['instanceIds'] = parts(cell(first, 'instanceIds'))
-    for key in MODEL_FIELDS:
-        value = cell(first, key)
-        if value:
-            parsed = json.loads(value) if key in ('configuration', 'stageConfigurations') else parts(value)
-            if key in ('configuration', 'stageConfigurations') and not isinstance(parsed, dict):
-                raise ValueError(f'{case_id}: {key} must be a JSON object')
-            case[key] = parsed
     validate_steps(case["steps"], case["assertions"])
     task = {"scenarioIds": case["scenarioIds"]}
     if ac_ids is not None:
