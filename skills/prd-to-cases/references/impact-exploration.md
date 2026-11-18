@@ -80,7 +80,7 @@ python3 <prd-to-cases>/scripts/decision_table.py expand <runDir>
 
 ## 2. 决定探索方式
 
-PRD 输入时，主 Agent 先核对来源采集完成的初步来源清单和变更对象；已有用例输入按外部用例接入建立来源清单。先解析源码基线：用户明确指定分支/提交时优先使用该引用；未指定时严格解析生产分支 `main`，不以当前分支、测试分支或工作区 HEAD 代替；`main` 无法解析时 BLOCKED。冻结 `baselineRef`、`baselineSha` 和 detached worktree，所有 frontend/backend/path-matrix 与影响分析 worker 从同一提交读取源码与契约。该 detached worktree 是只读证据源，禁止编辑、写入、删除、格式化、生成文件、切换分支、提交或执行会改变源码/配置的命令；回执、计划、证据和产物写入 runDir 独占目录。检查以下可定位证据，而非按文件数量或需求标题估计复杂度：
+PRD 输入时，主 Agent 先核对来源采集完成的初步来源清单和变更对象；已有用例输入按外部用例接入建立来源清单。先按 [生产基线规则](impact-analysis.md#冻结生产稳定业务基线) 冻结 `main@SHA` 和 detached worktree，所有 frontend/backend/path-matrix 与影响分析 worker 从同一提交读取源码与契约。该 detached worktree 是只读证据源，禁止编辑、写入、删除、格式化、生成文件、切换分支、提交或执行会改变源码/配置的命令；回执、计划、证据和产物写入 runDir 独占目录。检查以下可定位证据，而非按文件数量或需求标题估计复杂度：
 
 - 变更对象有跨业务模块或服务的调用、读写、事件或契约消费者。
 - 涉及消息、回调、定时任务，或多个写入者对共享状态进行并发、重试与补偿。
@@ -90,7 +90,13 @@ PRD 输入时，主 Agent 先核对来源采集完成的初步来源清单和变
 
 主 Agent 根据来源定位、调用链和任务输出核对依赖相关性、规则支持及义务等价；证据不足先补证据，未决冲突保留待确认，不新增语义评分或重评门禁。
 
-PRD 快照冻结后，来源清单和代码索引并行。代码事实探索默认拆为三个只读 lane：frontend 页面事实、backend 实现事实、variants/contract 变体与 DTO；每个 lane 按文件或业务对象分片，worker 只写独占回执。使用 `scripts/explore_parallel.py plan <baseline> --out <run>/cases/exploration --workers 3` 计算计划并发；实际并发为 `min(3, 就绪 lane 数, 宿主可用槽位, 冻结预算)`。worker 完成后由协调者单独执行 `explore_parallel.py merge`，统一去重、冲突标记并写最终证据，禁止 worker 直接并发写 `frontend-evidence.json`、`backend-evidence.json`、`path-matrix.json` 或 `decision-table.json`。采集只做快照和 sourceUnits；索引只依赖 PRD 原文里的对象、方法和契约名，不等来源提取与清单核对结束。索引墙钟 3 分钟，到点交出已命中的 `文件:行号` 和未命中符号。被测检出含 `.codegraph/` 时，索引用一次 `codegraph_explore`：`query` 写这条链上的符号，`projectPath` 指含索引的检出。一次调用拿调用路径和带行号的源码，收成保留必要上下文的窗口。没有 `.codegraph/` 时做一次限定目录检索。先看 `rg --version`，输出含 ripgrep 才用 `rg`；否则用 `grep -n`。有的宿主把 `rg` 接成别的 grep。探索任务在该对象的行号写入任务书之后才派发。清单缺口仍阻断最终冻结。索引和探索派发前运行 `python3 <argus>/scripts/dispatch.py <runConfigPath> generation`，只传它打印的非 null 参数。generation 绑定为宿主已发现的快速模型，effort 取该模型关闭思考的档位；目录里没有关闭档时用它列出的最低档。不在任务书里另写模型名。已派发的 worker 保持原模型。
+PRD 快照冻结后，来源清单和代码索引并行。代码事实探索默认拆为三个只读 lane：frontend 页面事实、backend 实现事实、variants/contract 变体与 DTO；每个 lane 按文件或业务对象分片，worker 只写独占回执。使用 `scripts/explore_parallel.py plan <baseline> --out <run>/cases/exploration --workers 3` 计算计划并发；实际并发为 `min(3, 就绪 lane 数, 宿主可用槽位, 冻结预算)`。worker 完成后由协调者单独执行 `explore_parallel.py merge`，统一去重、冲突标记并写最终证据，禁止 worker 直接并发写 `frontend-evidence.json`、`backend-evidence.json`、`path-matrix.json` 或 `decision-table.json`。采集只做快照和 sourceUnits；索引只依赖 PRD 原文里的对象、方法和契约名，不等来源提取与清单核对结束。索引墙钟 3 分钟，到点交出已命中的 `文件:行号` 和未命中符号。按下文的基线定位规则取得调用路径和带行号的源码窗口。探索任务在该对象的行号写入任务书之后才派发。清单缺口仍阻断最终冻结。索引和探索派发前运行 `python3 <argus>/scripts/dispatch.py <runConfigPath> generation`，只传它打印的非 null 参数。generation 绑定为宿主已发现的快速模型，effort 取该模型关闭思考的档位；目录里没有关闭档时用它列出的最低档。不在任务书里另写模型名。已派发的 worker 保持原模型。
+
+### 基线内代码定位
+
+1. 首次检索、恢复或派发前，协调者确认本轮冻结记录的 `baselineRef=main`，基线目录的实际路径就是冻结的工作树根目录，`git -C <baseline> rev-parse HEAD` 等于 `baselineSha`，且受 Git 跟踪的文件没有改动。校验失败时标记 BLOCKED。协调者和 worker 只检索该提交跟踪的源码，证据路径解析后必须仍在基线目录内。
+2. 只有基线根目录内有独立的 `.codegraph/`，且有可核验的构建记录证明该索引来自这个工作树的 `baselineSha`，才调用一次 `codegraph_explore`。显式设置 `projectPath` 为基线工作树的绝对路径，`query` 写相关符号。用基线文件核对返回的路径、行号和源码再入证据。禁止使用父目录、原检出或其他工作树的索引，也禁止复制或链接这些索引。
+3. 索引缺失、来源不明、查询失败或结果无法核对时，跳过该索引，通过 `git -C <baseline> grep -n` 定位符号，再从同一工作树读取必要行段。未命中的符号记录为基线内未找到，禁止切换到当前分支、开发分支或测试分支补查。记录本轮使用的定位方式及跳过索引的原因。
 
 ## 3. 派发只读任务
 

@@ -39,7 +39,7 @@ class BaselineWorktreeTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 worktree.add(repo, other, dest, "main")
 
-    def test_resolves_main_by_default_and_preserves_explicit_ref(self):
+    def test_explores_main_from_a_development_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             repo = root / "repo"
@@ -50,6 +50,10 @@ class BaselineWorktreeTest(unittest.TestCase):
             (repo / "A.java").write_text("class A {}\n", encoding="utf-8")
             git(repo, "add", "A.java")
             git(repo, "commit", "-m", "base")
+            git(repo, "checkout", "-b", "dev")
+            (repo / "DevelopmentOnly.java").write_text("class DevelopmentOnly {}\n", encoding="utf-8")
+            git(repo, "add", "DevelopmentOnly.java")
+            git(repo, "commit", "-m", "dev only")
             resolved = worktree.resolve_baseline(repo)
             self.assertEqual(resolved["ref"], "main")
             self.assertFalse(resolved["explicit"])
@@ -57,8 +61,16 @@ class BaselineWorktreeTest(unittest.TestCase):
             explicit = worktree.resolve_baseline(repo, "main")
             self.assertTrue(explicit["explicit"])
             self.assertEqual(explicit["sha"], resolved["sha"])
+            dest = root / "baseline"
+            worktree.add(repo, resolved["sha"], dest, resolved["ref"])
+            self.assertTrue((dest / "A.java").is_file())
+            self.assertFalse((dest / "DevelopmentOnly.java").exists())
+            with self.assertRaisesRegex(ValueError, "source baseline must be"):
+                worktree.resolve_baseline(repo, "dev")
+            git(repo, "tag", "main")
+            git(repo, "branch", "-D", "main")
             with self.assertRaises(ValueError):
-                worktree.resolve_baseline(repo, "missing-branch")
+                worktree.resolve_baseline(repo)
 
 
 if __name__ == "__main__":

@@ -18,15 +18,14 @@ def git(args, cwd):
 
 
 def resolve_baseline(repo, requested_ref=None):
-    """Resolve the source baseline: explicit user ref wins, otherwise main."""
+    """Resolve the local production branch, even from another checkout."""
     repo = Path(repo).resolve()
-    ref = (requested_ref or "main").strip()
-    if not ref:
-        raise ValueError("baseline ref must not be empty")
-    sha = git(["git", "rev-parse", "--verify", f"{ref}^{{commit}}"], repo)
+    if requested_ref not in (None, "main", "refs/heads/main"):
+        raise ValueError("source baseline must be refs/heads/main")
+    sha = git(["git", "rev-parse", "--verify", "refs/heads/main^{commit}"], repo)
     if not SHA.fullmatch(sha):
         raise ValueError("resolved baseline is not a full 40-hex commit")
-    return {"ref": ref, "sha": sha, "explicit": requested_ref is not None}
+    return {"ref": "main", "sha": sha, "explicit": requested_ref is not None}
 
 
 def add(repo, sha, dest, ref=None):
@@ -50,7 +49,7 @@ def main():
     parser.add_argument("repo", type=Path)
     parser.add_argument("dest", type=Path)
     parser.add_argument("ref", nargs="?", default=None,
-                        help="用户明确指定的基线分支/提交；省略时严格使用 main")
+                        help="仅接受 main 或 refs/heads/main；默认 main")
     args = parser.parse_args()
     try:
         baseline = resolve_baseline(args.repo, args.ref)

@@ -15,7 +15,7 @@ description: Generates reviewable test cases from requirements, or imports exist
 
 ## 分片并发
 
-输入提取、影响探索、用例生成和评审分片分别按「就绪独立任务数、宿主实际可用 Agent 槽位、冻结预算允许并发」的最小值派发，完成即补位；共用宿主槽位时合计占用不能超限。保留 dependsOn、独占输出和资源互斥，实际槽位不足时记录等待原因。生成任务的 caseIds 不超过 7 个，超出先拆开再冻结计划。评审分片仍按脚本的条数和体量上限切，不把多片合成一片。生成前必须产出并校验 `cases/frontend-evidence.json`、`cases/backend-evidence.json` 和 `cases/path-matrix.json`；探索默认使用 3 个只读 lane（frontend、backend、variants），通过 `scripts/explore_parallel.py plan` 按文件分片、worker 独占回执、merge 单写最终证据；并发数取 `min(3, 就绪 lane 数, 实际可用槽位, 冻结预算)`，不为并行增加共享写入者。无法闭合的路径使用 `partial`、`unknown` 或 `needs_confirmation`，不得写成确定性页面步骤。按工作量平衡分片，不等待整批最慢任务。
+输入提取、影响探索、用例生成和评审分片分别按「就绪独立任务数、宿主实际可用 Agent 槽位、冻结预算允许并发」的最小值派发，完成即补位；共用宿主槽位时合计占用不能超限。保留 dependsOn、独占输出和资源互斥，实际槽位不足时记录等待原因。生成任务的 caseIds 不超过 4 个，超出先拆开再冻结计划。评审分片仍按脚本的条数和体量上限切，不把多片合成一片。生成前必须产出并校验 `cases/frontend-evidence.json`、`cases/backend-evidence.json` 和 `cases/path-matrix.json`；探索默认使用 3 个只读 lane（frontend、backend、variants），通过 `scripts/explore_parallel.py plan` 按文件分片、worker 独占回执、merge 单写最终证据；并发数取 `min(3, 就绪 lane 数, 实际可用槽位, 冻结预算)`，不为并行增加共享写入者。无法闭合的路径使用 `partial`、`unknown` 或 `needs_confirmation`，不得写成确定性页面步骤。按工作量平衡分片，不等待整批最慢任务。
 
 ## 一次写对
 
@@ -77,14 +77,14 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 - 完整组合逐格裁定，不能只检查二维组合来替代多条件耦合规则。`out_of_scope` 要有 `reviewer` 与 `approvalRef` 签署并计入覆盖率分母；仅有越界结论的整片取值仍会阻断。当前决策表门禁最多 400 格，超出先按有依据的等价类收敛，不能删掉影响结果的变量。
 - P0 用例必须全部落在矩阵单元上，不参与等价类抽样：核心路径不允许只靠同族邻格代表。
 - P0 按已确认的核心流程、资金/关键数据、严重权限边界定级，保留理由。
-- 冻结前执行 [形式化路由](../decision-router/references/formal-routing.md)，选中时调用 Argus 的形式化子技能并接收反例及边界义务。将其映射到来源 AC 和真实用例，未确认的业务规则保持 needs_clarification。已有同指纹路由和模型证据直接复用，不重复运行。代码变体扫描结果只扩大决策表覆盖范围，不自动变成 PRD 预期；`decision_table.py check` 必须在生成前通过。
+- 冻结前执行 [形式化路由](../decision-router/references/formal-routing.md)（必须在 `slice_inputs.py` 冻结生成计划之前完成 `acs.json` 的 `formalRoute` 写入，避免冻结后修改触发 `frozenInputDrift`），选中时调用 Argus 的形式化子技能并接收反例及边界义务。将其映射到来源 AC 和真实用例，未确认的业务规则保持 needs_clarification。已有同指纹路由和模型证据直接复用，不重复运行。代码变体扫描结果只扩大决策表覆盖范围，不自动变成 PRD 预期；`decision_table.py check` 必须在生成前通过。
 
 ## 4. 冻结基线并生成用例
 
 用例及脚本任务按 [资源规划契约](../argus/references/scheduling.md#新-run-执行规划必需) 声明 requiresLogin、accountRequirements、业务隔离依据、共享可变资源和 dependsOn；凭据仅用私有文件引用。实际执行并发留给主 Agent 根据真实资源计算，生成并发保持独立。
 
 - 交叉核对来源清单、影响义务与场景全集；全部已确认义务都有场景，排除和未知均保留。冻结 impactHash、baselineVersion 和 SHA-256，再生成用例。冻结前先过「一次写对」的 `--draft`。派发前运行 `python3 <本目录>/scripts/slice_inputs.py <runDir> --plan cases/generation/plan.json`，worker 只读它写出的 `inputs/<taskId>.md`。
-- 按 [并行生成流程](references/parallel-generation.md) 判断依赖与冲突，主 Agent 冻结分组、ID 和公共契约。生成前先运行 `python3 <本目录>/scripts/baseline_worktree.py <项目仓库> <runDir>/baseline [用户明确指定的分支或提交]`，省略指定引用时严格解析 `main`；记录并校验 `baselineRef`、`baselineSha`、仓库路径和 `explicitRef`。该 baseline 目录是只读证据输入，不是工作目录；所有 worker 禁止向其中写入，回执、计划、证据和最终产物写入 runDir 独占目录。随后运行 `python3 scripts/explore_parallel.py plan <runDir>/baseline --out <run>/cases/exploration --workers 3`，对每个计划任务运行 `worker`（可由宿主并行派发），全部回执完成后仅由协调者运行 `merge` 写入最终证据；随后运行 `python3 scripts/decision_variants.py <run>`，再执行 `decision_table.py check`。这套流程生成前端/后端事实、路径矩阵和待分类的代码变体观察；变体不能自动提升为全局轴。随后调度 generation 子 Agent 在独立目录**只生成用例**（步骤 TSV 经 `scripts/emit_cases.py` 写出 cases.json，另写 notes.md），不写 spec。切分粒度按 AC 域，任务数按工作量、依赖和启动成本确定，允许单组；预分配用例超过 40 条时按该流程至少拆成两个可同时领取的任务。按 [共享调度](../argus/references/scheduling.md) 动态领取；单组沿用同一契约。全部分片经 `scripts/generation.py` 校验合并后再核对遗漏。生成分片必须齐全，所有必需场景和用例均须完整。
+- 按 [并行生成流程](references/parallel-generation.md) 判断依赖与冲突，主 Agent 冻结分组、ID 和公共契约。生成前按 [生产基线规则](references/impact-analysis.md#冻结生产稳定业务基线) 冻结 `main@SHA`，按 [基线内代码定位](references/impact-exploration.md#基线内代码定位) 检索源码。该 baseline 目录是只读证据输入，不是工作目录；所有 worker 禁止向其中写入，回执、计划、证据和最终产物写入 runDir 独占目录。随后运行 `python3 scripts/explore_parallel.py plan <runDir>/baseline --out <run>/cases/exploration --workers 3`，对每个计划任务运行 `worker`（可由宿主并行派发），全部回执完成后仅由协调者运行 `merge` 写入最终证据；随后运行 `python3 scripts/decision_variants.py <run>`，再执行 `decision_table.py check`。这套流程生成前端/后端事实、路径矩阵和待分类的代码变体观察；变体不能自动提升为全局轴。随后调度 generation 子 Agent 在独立目录**只生成用例**（步骤 TSV 经 `scripts/emit_cases.py` 写出 cases.json，另写 notes.md），不写 spec。切分粒度按 AC 域，任务数按工作量、依赖和启动成本确定，允许单组；预分配用例超过 40 条时按该流程至少拆成两个可同时领取的任务。按 [共享调度](../argus/references/scheduling.md) 动态领取；单组沿用同一契约。全部分片经 `scripts/generation.py` 校验合并后再核对遗漏。生成分片必须齐全，所有必需场景和用例均须完整。
 - 用例粒度按「一个标题只回答一个结果」：同一 AC 内的正向、反向、边界和主体差异分别成条。配置的展示、默认、保存与生效范围按独立结果拆分；业务路径按决策表中的有效组合区分，步骤保留触发该组合所需的动作。一条用例里塞进互不依赖的结论，评审表无法扫读，按未完成拆开。
 - 共同入口或相同步骤不足以证明用例重复。若条件、状态转移、对象归属或副作用不同，保留独立用例；若使用参数化综合用例，每个有效组合仍保留独立场景、前置、操作和预期，不能只验证共同界面而丢掉结果差异。
 - 各用例有 fixtures、步骤、步骤绑定断言和 suite；步骤 TSV 的 `evidence` 与 `assertionEvidence` 字段分别写入 `evidenceRefs`，并按[回执和合并](references/parallel-generation.md#4-回执和合并)保留步骤与预期关联。每个步骤和断言必须能关联前端/后端证据；无法关联的内容进入待确认，不写成确定性结论。断言说明测试者如何判断业务结果，表达参考[断言质量](references/assertion-quality.md)，不强制模板、特定词语、节点锚点或记录条数。设计阶段只明确自动化意图，automationRef 可省略；真实文件与入口在脚本阶段绑定。
