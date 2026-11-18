@@ -31,7 +31,7 @@ setup 不产生项目 Git 改动。
 
 1. 确定项目：优先复用用户指定或已有测试上下文中的 projectId；无上下文时按存储规则用项目真实路径匹配。用户提到已有项目但当前聊天目录不同，先只读查找已有项目的非敏感身份；唯一匹配后传 `--project-id`，多个候选只询问项目选择，不能因 cwd 变化另建项目或混用凭据。
 2. 读取当前宿主的持久配置和本阶段需要的项目私有文件，检查格式、权限、必需字段及授权目标。明确保存的选择（包括 false）直接复用，脚本填充的默认值不当作已确认答案。仅首次缺配置、当前阶段新增必需项或用户要求修改时，进入下方按需配置，只处理相关项；保留其余设置。更换宿主只补该宿主的角色映射和能力，不重配已有项目账号。
-3. 配置齐全时，由 Agent 生成 UUID，调用现有 `host_config.py --host <当前宿主> --project-id <已有项目ID> --run-id <UUID>`（沿用实际 runtime/state 根，不加 `--init`）。若本次补齐配置已通过 `--init` 创建本任务快照，直接使用其返回值，不再创建第二个 run。按脚本返回路径创建 manifest，记录新 run 身份、快照哈希和本轮输入；保存调用回执。已有快照保持不可变，旧 run 的审批、执行结果和 READY 状态不复制为本轮通过证据。
+3. 配置齐全时，由 Agent 生成 UUID，调用现有 `host_config.py --host <当前宿主> --project-id <已有项目ID> --run-id <UUID>`（沿用实际 runtime/state 根，不加 `--init`）。若本次补齐配置已通过 `--init` 创建本任务快照，直接使用其返回值，不再创建第二个 run。同项目同会话重复调用返回原 run（`sessionRunReused: true`），以脚本返回的 runId 为准；已有 run 的配置变更走变更路由。确认为独立新任务时才传 `--new-task`。Codex 自动读取会话 ID，其他宿主传可验证的 `--session-id`；无法取得时依赖已有任务上下文及恢复入口，不猜测身份。按脚本返回路径创建或恢复 manifest，记录 run 身份、快照哈希和本轮输入；保存调用回执。已有快照保持不可变，旧 run 的审批、执行结果和 READY 状态不复制为本轮通过证据。
 4. 直接进入调用方的下一阶段，不进入下方 1–9 步：不重复设置问卷、完整宿主扫描、Jev 试调用、数据库连接测试、浏览器 smoke 或表格读写探测，不重建已有私有模板。复用兼容的已安装组件；本 run 所需依赖确实缺失时只补该依赖，安装授权沿用同目标同范围的已有授权。
 5. 实际使用能力时仍按对应阶段核验当前目标可达性、宿主角色能力、设备/账号及只读权限；保留新 run 的 harness、认证状态、资源租约和证据隔离，以及本轮人工用例评审。首次实际调用也可提供当前能力证据，失败只诊断受影响项，不回到完整 setup。普通准备不连接 MySQL；需要查库的用例按数据库核验规则执行。
 
@@ -101,7 +101,7 @@ setup 不产生项目 Git 改动。
 - 按 [配置规范的开关规则](references/config.md#人工用例评审开关) 保存已确认的人工评审选择，并展示新 run 的最终生效值。
 - --model-catalog 传宿主发现值，--session-effort 传本轮真实强度。--format markdown 可生成完整映射表。
 - --overrides 传 roles/defaultEffort/decision/execution。--project-overrides 传目标等个人设置；二者接受私有 JSON 文件路径或不含敏感信息的内联 JSON。使用实际 schema（本地记录使用 `delivery.mode=local` 和 `bugPublisher.localFormat=csv`），不得使用 `delivery.channel` 或 `delivery.format`。
-- --init 在当前 Agent 命名空间锁内保存，不改其原有 config.toml/settings.json。仅本次用临时覆盖和 --run-id。
+- --init 在当前 Agent 命名空间锁内保存，不改其原有 config.toml/settings.json。仅本次用临时覆盖和 --run-id；纯配置/重配且暂不启动测试时可加 `--config-only`，避免预建空壳 run 与 `.sessions/` 绑定。
 - 选择待定就停在第 4 步，不提前保存。收到本轮回答后继续收集缺项；所有必需选择已确认时立即保存并继续独立检查。缺失检查或保存未完成本身不是结束理由。遇到覆盖文件缺失、参数或 schema 错误，依据实际错误修正并重试；无需用户提供的信息不得交由用户操作。仅当需要实际用户输入、授权、不可自行恢复的外部条件或明确取消时暂停，并给出具体阻塞和下一步。
 
 ## 6. 冻结本次运行快照
@@ -167,3 +167,4 @@ setup 不产生项目 Git 改动。
 - reset/switch-model 仅更新当前运行时所选覆盖（使用相同锁与原子写入），已运行快照保持不变。
 - 需重验后使用新 runId。
 - API Key 仅保存环境变量名或安全引用。
+- 清理无实际产出的历史空壳 setup run 与孤立 `.sessions/` 映射：创建新 run 时会自动清理同项目下超过 7 天（可通过 `ARGUS_AUTO_PRUNE_HOURS` 调整，或 `ARGUS_AUTO_PRUNE=0` 关闭）的零收益空壳与孤立会话；手动按需清理可先运行 `python3 <本目录>/scripts/prune_runs.py --format markdown` 只读预览，确认后再加 `--apply`（不触碰含用例/报告/待评审状态的 run 及项目私有配置）。

@@ -6,12 +6,17 @@ import json
 import os
 import re
 import shutil
-import tomllib
+import sys
 import tempfile
+import time
+import tomllib
 import uuid
 import fcntl
 from datetime import datetime, timezone
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from prune_runs import prune_state_root
 
 PATHS = {
     "cursor": (),
@@ -242,7 +247,9 @@ def write_json(path, data, immutable=False):
 
 
 def configure(project, host, runtime_dir=None, overrides=None, initialize=False, run_id=None, session=None,
-              state_dir=None, project_overrides=None, model_catalog=None, project_id=None):
+              state_dir=None, project_overrides=None, model_catalog=None, project_id=None, config_only=False):
+    if config_only and run_id is not None:
+        raise ValueError("cannot combine --config-only with --run-id")
     if run_id is not None and not re.fullmatch(r"[\w][\w.-]{0,127}", run_id):
         raise ValueError("invalid runId")
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, initialize or run_id is not None)
@@ -284,7 +291,7 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
                "projectId": paths["projectId"],
                "projectDir": str(paths["projectDir"]), "stateRoot": str(paths["stateRoot"])}
     snapshot = None
-    if initialize or run_id is not None:
+    if not config_only and (initialize or run_id is not None):
         if run_id is None:
             runs = paths["projectDir"] / "runs"
             runs.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -299,6 +306,47 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
         write_json(snapshot, {"schemaVersion": 1, "runId": run_id, "host": host,
                               "config": effective, "sources": sources, "sessionEffective": session or {}}, immutable=True)
     return effective, sources, runtime_path, snapshot, run_id
+
+
+def configure_session(project, host, runtime_dir, overrides, initialize, run_id, session,
+                      state_dir, project_overrides, model_catalog, project_id, session_id, new_task, config_only=False):
+    if config_only or not session_id or not (initialize or run_id is not None):
+        return (*configure(project, host, runtime_dir, overrides, initialize, run_id, session,
+                           state_dir, project_overrides, model_catalog, project_id, config_only=config_only), False)
+    paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, True)
+    sessions = paths["projectDir"] / ".sessions"
+    sessions.mkdir(mode=0o700, exist_ok=True)
+    key = hashlib.sha256((host + "\0" + session_id).encode()).hexdigest()
+    marker = sessions / (key + ".json")
+    with (sessions / (key + ".lock")).open("a") as lock:
+        os.chmod(lock.name, 0o600)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        previous = load_json(marker) if marker.exists() else None
+        if previous and not new_task:
+            bound_id = previous["runId"]
+            snapshot = paths["projectDir"] / "runs" / bound_id / "argus-model.json"
+            if snapshot.is_file():
+                if overrides or project_overrides:
+                    raise ValueError("existing session run: use the config change route")
+                data = load_json(snapshot)
+                return data["config"], data["sources"], paths["configPath"], snapshot, bound_id, True
+            if snapshot.parent.exists():
+                raise ValueError("existing session run snapshot is missing")
+            run_id = bound_id
+        else:
+            run_id = run_id or str(uuid.uuid4())
+            if not re.fullmatch(r"[\w][\w.-]{0,127}", run_id) or run_id in {".", ".."}:
+                raise ValueError("invalid runId")
+            write_json(marker, {"schemaVersion": 1, "runId": run_id})
+        try:
+            return (*configure(project, host, runtime_dir, overrides, initialize, run_id, session,
+                               state_dir, project_overrides, model_catalog, paths["projectId"]), False)
+        except Exception:
+            if previous:
+                write_json(marker, previous)
+            else:
+                marker.unlink(missing_ok=True)
+            raise
 
 
 def public(value):
@@ -507,7 +555,10 @@ def main():
     p.add_argument("--project-overrides", help="JSON file path or nonsecret inline JSON for project settings")
     p.add_argument("--overrides", help="JSON file path or nonsecret inline JSON for runtime settings")
     p.add_argument("--run-id", help="Freeze this execution's immutable config; omitted with --init creates a random UUID")
+    p.add_argument("--session-id", help="Stable host session identity for reusing the current task")
+    p.add_argument("--new-task", action="store_true", help="Start an independent task in this session")
     p.add_argument("--init", action="store_true", help="Initialize this agent's argus-model.json; repository stays untouched")
+    p.add_argument("--config-only", action="store_true", help="Save setup configuration without creating a run snapshot or session binding")
     args = p.parse_args()
     stage = "host-config-discovery"
     try:
@@ -538,10 +589,24 @@ def main():
         project_overrides = load_override(args.project_overrides)
         catalog = load_json(args.model_catalog) if args.model_catalog else None
         stage = "workspace-and-argus-config"
-        config, sources, runtime_path, snapshot, run_id = configure(
+        session_id = args.session_id or ((os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")) if args.host == "codex" else None)
+        config, sources, runtime_path, snapshot, run_id, reused = configure_session(
             args.project, args.host, args.runtime_dir,
             overrides, args.init, args.run_id, session,
-            args.state_dir, project_overrides, catalog, args.project_id)
+            args.state_dir, project_overrides, catalog, args.project_id, session_id, args.new_task,
+            config_only=args.config_only)
+        auto_pruned = None
+        if not args.config_only and not reused and snapshot is not None and os.environ.get("ARGUS_AUTO_PRUNE", "1") != "0":
+            retention_hours = float(os.environ.get("ARGUS_AUTO_PRUNE_HOURS", "168"))
+            if retention_hours > 0:
+                pruned = prune_state_root(state_dir=sources["stateRoot"], older_than_hours=retention_hours, apply=True)
+                if pruned["totalPrunedProjects"] or pruned["totalPrunedRuns"] or pruned["totalPrunedSessions"]:
+                    auto_pruned = {
+                        "projects": pruned["totalPrunedProjects"],
+                        "runs": pruned["totalPrunedRuns"],
+                        "sessions": pruned["totalPrunedSessions"],
+                        "bytesFreed": pruned["totalBytesFreed"],
+                    }
         stage = "report-generation"
         delivery_status = publication_status(config)
         report = {"schemaVersion": 1, "host": args.host, "testedAt": datetime.now(timezone.utc).isoformat(),
@@ -557,7 +622,10 @@ def main():
                   "roles": {k: {"mode": v.get("mode"), "inherit": v.get("inherit"), "model": public(v.get("model")),
                                 "provider": public(v.get("provider")), "status": "requires-host-verification"} for k, v in config["roles"].items()},
                   "executables": {k: {"path": shutil.which(k), "status": "found-not-verified" if shutil.which(k) else "not-found"} for k in ["node", "npx", "k6", "sysbench", "docker"]},
-                  "integrationStatus": "NOT_VERIFIED", "configWritten": str(runtime_path) if args.init else None}
+                  "integrationStatus": "NOT_VERIFIED", "configWritten": str(runtime_path) if args.init and not reused else None,
+                  "sessionRunReused": reused}
+        if auto_pruned is not None:
+            report["autoPruned"] = auto_pruned
         explicit_roles = merge({k: v for k, v in agent_settings(load_json(runtime_path)).items() if k != "projects"} if runtime_path else {},
                                overrides or {}).get("roles", {})
         report.update({"defaultEffort": config["defaultEffort"], "modelMapping": model_mapping(config, session, catalog, explicit_roles),
@@ -570,7 +638,10 @@ def main():
             "personal state must be outside project and Git repositories",
             "agent setup configuration must be outside Git repositories",
             "invalid project ID", "existing project directory not found",
+            "existing session run: use the config change route",
+            "existing session run snapshot is missing",
             "invalid runId", "override file missing", "unsupported Argus config version",
+            "cannot combine --config-only with --run-id",
         }
         reason = str(exc) if str(exc) in safe_reasons else "inspect the indicated stage and local configuration"
         print(json.dumps({"schemaVersion": 1, "status": "BLOCKED", "stage": stage,
