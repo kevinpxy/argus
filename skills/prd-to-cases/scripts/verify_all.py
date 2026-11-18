@@ -177,6 +177,8 @@ def workbook_gaps(run, round_id):
 
 
 def mapping_gaps(run, round_id):
+    from notes_check import formal_blocked, formal_note_visible
+
     base = run / "cases/presentation" / round_id
     mapping = read_json(base / "mapping.json")
     content = read_json(base / "content.json")
@@ -186,6 +188,8 @@ def mapping_gaps(run, round_id):
     cases = raw.get("cases") if isinstance(raw, dict) else raw
     by_id = {row.get("caseId"): row for row in cases if isinstance(row, dict)}
     gaps = []
+    if formal_blocked(read_json(run / "manifest.json")) and not formal_note_visible(mapping):
+        gaps.append('形式化路由 BLOCKED 必须在待确认事项工作表中可见')
     report_path = run / 'cases/dedup-report.json'
     if report_path.is_file() and mapping.get('dedupReportHash') != hashlib.sha256(report_path.read_bytes()).hexdigest():
         gaps.append('去重报告与渲染时不一致，重新生成评审表')

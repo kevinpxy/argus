@@ -2,7 +2,16 @@
   "schemaVersion": 1,
   "questionSetVersion": "1.10.1",
   "thresholds": {"choiceTop": 0.8, "choiceMargin": 0.2, "noulYes": 0.8, "noulNo": 0.2, "sumTolerance": 1e-06, "scoreBoundaryMass": 0.2},
-  "textStateContract": {"version": 2, "maxBytes": 262144, "required": ["evidence", "evidenceHash"], "mappingRequired": ["acceptance", "fixtures", "steps", "assertions"], "reviewRequired": {"source_inventory": {"sourceContent": "text", "sourceUnits": "array", "obligations": "array"}, "scenario_realization": {"acceptance": "evidence", "fixtures": "array", "steps": "array"}, "impact_evidence": {"change": "evidence", "check": "evidence", "dependencyEvidence": "evidence"}}},
+  "textStateContract": {"version": 2, "maxBytes": 262144, "required": ["evidence", "evidenceHash"], "mappingRequired": ["acceptance", "fixtures", "steps", "assertions"], "reviewRequired": {
+    "source_inventory": {"sourceContent": "text", "sourceUnits": "array", "obligations": "array"},
+    "scenario_realization": {"acceptance": "evidence", "fixtures": "array", "steps": "array"},
+    "impact_evidence": {"change": "evidence", "check": "evidence", "dependencyEvidence": "evidence"},
+    "formal_verification": {
+      "scenarioId": "text", "acceptance": "evidence", "stateAndOperations": "text",
+      "concurrentActors": "text", "retriesAndDuplicates": "text", "outOfOrderOrLateEvents": "text",
+      "failureRecovery": "text", "sourceRef": "text"
+    }
+  }},
   "dedupThresholds": {"equivalent": 0.95, "distinct": 0.8},
   "questions": {
     "case_equivalence": {"type": "choice", "instructions": "Do the two specified test cases verify equivalent business behavior under the same conditions?", "criteria": {"equivalent": "Actors, boundary data, preconditions, ordered actions, decision branches, observable results and side effects are equivalent. Different wording and source references alone do not create independent coverage. Both cases supply executable steps and expected results.", "distinct": "An actor, boundary value, branch, state transition, observable result or side effect has independent test value. A shared title or scenario alone does not establish equivalence.", "uncertain": "Missing or conflicting evidence prevents establishing equivalence or an independent business difference."}},

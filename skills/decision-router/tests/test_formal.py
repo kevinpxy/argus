@@ -13,6 +13,24 @@ import jev
 
 
 class FormalRoutingTest(unittest.TestCase):
+    @staticmethod
+    def request(evidence, instance="formal_verification"):
+        return {
+            "state": {"subjects": {instance: {
+                "evidence": evidence, "evidenceHash": jev.evidence_hash(evidence)}}},
+            "questions": {instance: {"questionId": "formal_verification", "subject": "S1"}},
+        }
+
+    evidence = {
+        "scenarioId": "S1", "acceptance": "One entry per submitted request",
+        "stateAndOperations": "A pending request can be returned or resubmitted.",
+        "concurrentActors": "The contract does not specify whether reviewers can act simultaneously.",
+        "retriesAndDuplicates": "The contract does not specify any retry trigger or count.",
+        "outOfOrderOrLateEvents": "The protocol rejects updates for closed tasks.",
+        "failureRecovery": "A failed save keeps the task pending.",
+        "sourceRef": "PRD 4.2 and workflow contract 3.1",
+    }
+
     def test_probability_boundaries(self):
         question = decisions.DEFINITIONS["questions"]["formal_verification"]
         for value, expected in [(0, "no"), (.2, "no"), (.2001, "host-analysis"),
@@ -29,14 +47,20 @@ class FormalRoutingTest(unittest.TestCase):
 
     def test_payload_uses_registered_criteria(self):
         question = decisions.DEFINITIONS["questions"]["formal_verification"]
-        payload, _ = jev.build_request({
-            "state": {"subjects": {"formal_verification": {"evidence": {"scenarioId": "S1", "acceptance": "one debit per request"}, "evidenceHash": jev.evidence_hash({"scenarioId": "S1", "acceptance": "one debit per request"})}}},
-            "questions": {"formal_verification": question["instructions"] + " Subject: S1."},
-        }, None)
+        payload, _ = jev.build_request(self.request(self.evidence))
         sent = payload["questions"]["formal_verification"]
         self.assertEqual(sent["type"], "noul")
         self.assertEqual(sent["criteria"], question["criteria"])
         self.assertIn("S1", sent["instructions"])
+
+    def test_missing_interleaving_evidence_is_rejected_before_send(self):
+        for field in ("concurrentActors", "retriesAndDuplicates",
+                      "outOfOrderOrLateEvents", "failureRecovery"):
+            with self.subTest(field=field):
+                evidence = dict(self.evidence)
+                del evidence[field]
+                with self.assertRaisesRegex(ValueError, field):
+                    jev.build_request(self.request(evidence, "formal-S1"))
 
     def test_cli_rejects_stale_or_missing_evidence(self):
         with tempfile.TemporaryDirectory() as tmp:

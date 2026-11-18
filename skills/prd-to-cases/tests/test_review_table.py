@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 
 SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/render_review_table.py'
 SKILLS = SCRIPT.parents[2]
+sys.path.insert(0, str(SCRIPT.parent))
 
 
 class ReviewTableTest(unittest.TestCase):
@@ -60,6 +61,12 @@ class ReviewTableTest(unittest.TestCase):
             path.write_text(json.dumps(report))
             with self.assertRaises(ValueError):
                 module.load_dedup_report(root, final)
+
+    def test_fully_mapped_source_cannot_also_be_exempt(self):
+        spec = importlib.util.spec_from_file_location("render", SCRIPT)
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        errors, _ = module.check_destination("C1 步骤", ["s1"], [["s1"]], {"s1": "已放到前置"})
+        self.assertTrue(any("同时有去向和豁免" in error for error in errors))
 
     def test_bad_mapping_returns_field_error(self):
         spec = importlib.util.spec_from_file_location("render", SCRIPT)

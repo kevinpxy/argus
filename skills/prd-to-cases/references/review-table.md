@@ -18,7 +18,7 @@
 
 主 Agent 核对真实派发和回执。合并渲染后先跑一次全量 `--check-only`，再跑一次 `verify_all.py <runDir> --feature <功能名称>`，再跑一次 `phase_gate.py <runDir> --phase presentation`。`verify_all` 核对表头、合并、行高、下拉、默认值、mapping 和产物哈希。记录核查结果；发现源用例错误回用例阶段，展示问题只修展示。通过后发布，不要反复试发布命令。无需逐条 Jev 可读性打分或再次全量业务语义审查。
 
-- 待确认事项的三分法以生成阶段的 `cases/notes.json` 为准：渲染器按 `category` 把 `disposition` 回填到本轮 notes，notes 片原样保留 `category` 与文案即可。`resolved_by_code` 与 `assumption` 不进 Excel，写内部 cases.md 附录；`decision` 进「待确认事项」。没有 `cases/notes.json` 的旧 run 全部按 `decision` 渲染，行为不变。
+- 待确认事项以生成阶段的 `cases/notes.json` 为准。notes 片保留 `category` 与 `sourceRefs`，渲染器按类别回填缺省的 `disposition`。`decision`、`needs_confirmation`、`unknown` 进入「待确认事项」。`resolved_by_code` 与 `assumption` 写入内部 cases.md 附录。无结构化来源的旧 run 缺省为 `decision`。
 
 ## 固定提示词（原样派发）
 

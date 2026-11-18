@@ -12,6 +12,8 @@ import sys
 from pathlib import Path
 
 
+UNRESOLVED_DISPOSITIONS = ('needs_confirmation', 'unknown')
+
 
 def read_json(path: Path):
     if not path.is_file():
@@ -39,12 +41,36 @@ def has_text(value):
     return isinstance(value, list) and any(isinstance(item, str) and item.strip() for item in value)
 
 
+def formal_blocked(manifest):
+    formal = ((manifest or {}).get('gates') or {}).get('formalVerification') or {}
+    return formal.get('status') == 'BLOCKED'
+
+
+def is_formal_pending(note):
+    if not isinstance(note, dict) or note.get('disposition') not in UNRESOLVED_DISPOSITIONS:
+        return False
+    refs = note.get('sourceRefs') or []
+    if isinstance(refs, str):
+        refs = [refs]
+    return '形式化' in str(note.get('category', '')) or (
+        isinstance(refs, list) and any(isinstance(ref, str) and 'formal-routing' in ref for ref in refs))
+
+
+def formal_note_visible(mapping):
+    return any(is_formal_pending(row) and row.get('sheet') == '待确认事项'
+               and type(row.get('row')) is int and row['row'] >= 2
+               for row in mapping.get('notes') or [])
+
+
 def check(run_dir: Path, baseline=None, strict=None) -> dict:
     run_dir = Path(run_dir)
     notes, label, structured = locate(run_dir)
     strict = structured if strict is None else strict
     result = {'source': label, 'structured': structured, 'strict': strict,
               'notes': len(notes), 'counts': {}, 'gaps': [], 'warnings': []}
+    if formal_blocked(read_json(run_dir / 'manifest.json')) and (
+            not structured or not any(is_formal_pending(note) for note in notes)):
+        result['gaps'].append('形式化路由 BLOCKED 未进入待确认事项')
     if not notes:
         # 缺材料不算收口失败：新 run 仍应在生成阶段写 cases/notes.json（哪怕 notes: []），
         # 这里只提示，避免把尚未装配的 run 判成 BLOCKED。

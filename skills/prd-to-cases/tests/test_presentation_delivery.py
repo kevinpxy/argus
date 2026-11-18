@@ -1,5 +1,6 @@
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -53,6 +54,48 @@ class PresentationDeliveryTest(unittest.TestCase):
         gate = phase_gate.Gate(root)
         gate.presentation_delivery()
         return gate.gaps
+
+    def test_blocked_formal_route_must_be_rendered_in_review_workbook(self):
+        import verify_all
+        from openpyxl import load_workbook
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            round_dir, deliverables = build_run(root)
+            deliverables.mkdir()
+            delivery = deliverables / '审批用例.xlsx'
+            delivery.write_bytes((root / 'cases/cases.xlsx').read_bytes())
+            manifest = root / 'manifest.json'
+            manifest.write_text(json.dumps({'gates': {'formalVerification': {'status': 'BLOCKED'}}}))
+            self.assertTrue(any('未进入待确认事项' in gap for gap in self.gaps(root)))
+
+            note = {'category': '驳回后重新提交', 'question': '两人同时处理时如何保留记录？',
+                    'action': '确认后补查记录是否重复', 'sourceRefs': ['evidence/formal-routing.md']}
+            notes_path = root / 'cases/notes.json'
+            notes_path.write_text(json.dumps({'notes': [dict(note, disposition='unknown')]}))
+            self.assertIn('形式化路由 BLOCKED 必须在待确认事项工作表中可见', self.gaps(root))
+            self.assertTrue(verify_all.mapping_gaps(root, '1'))
+
+            case = {'caseId': 'C1', 'scenarioIds': ['S'], 'suite': 'ui', 'priority': 'P1',
+                    'fixtures': ['申请待审批'], 'steps': [{'id': 'S1', 'action': '审批通过'}],
+                    'assertions': [{'stepId': 'S1', 'expected': '显示审批已完成'}]}
+            (root / 'cases/cases.json').write_text(json.dumps([case]))
+            (root / 'cases/scenarios.json').write_text(json.dumps([{'scenarioId': 'S', 'acIds': []}]))
+            row = {'caseId': 'C1', 'group': '审批', 'title': '完成审批', 'fixtures': ['申请待审批'],
+                   'steps': ['审批通过'], 'expected': ['显示审批已完成']}
+            (round_dir / 'content.json').write_text(json.dumps({
+                'title': '审批用例', 'cases': [row], 'notes': [note],
+            }))
+            rendered = subprocess.run([sys.executable, str(SCRIPTS / 'render_review_table.py'),
+                                       str(root)], capture_output=True, text=True)
+            self.assertEqual(rendered.returncode, 0, rendered.stderr)
+            module.fill_receipt(root, '1')
+            delivery.write_bytes((root / 'cases/cases.xlsx').read_bytes())
+            book = load_workbook(delivery)
+            self.assertEqual(book['待确认事项']['B2'].value, note['question'])
+            book.close()
+            self.assertEqual(self.gaps(root), [])
+            self.assertEqual(verify_all.mapping_gaps(root, '1'), [])
 
     def test_dedup_report_is_bound_to_presentation_receipt(self):
         import verify_all

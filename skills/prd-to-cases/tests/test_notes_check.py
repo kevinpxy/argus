@@ -69,6 +69,21 @@ class NotesCheckTest(unittest.TestCase):
         self.write([dict(self.base, disposition='assumption', basis='短')])
         self.assertEqual(run(self.root).returncode, 0)
 
+    def test_blocked_formal_route_requires_structured_unresolved_note(self):
+        (self.root / 'manifest.json').write_text(
+            json.dumps({'gates': {'formalVerification': {'status': 'BLOCKED'}}}))
+        flagged = dict(self.base, sourceRefs=['evidence/formal-routing.md'])
+        for notes in (None, [], [dict(flagged, disposition='resolved_by_code')],
+                      [dict(self.base, disposition='needs_confirmation')]):
+            with self.subTest(notes=notes):
+                if notes is not None:
+                    self.write(notes)
+                result = run(self.root)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn('形式化路由 BLOCKED 未进入待确认事项', result.stdout)
+        self.write([dict(flagged, disposition='needs_confirmation')])
+        self.assertEqual(run(self.root).returncode, 0)
+
     def test_legacy_run_only_warns(self):
         (self.root / 'manifest.json').write_text(
             json.dumps({'presentation': {'round': '2'}}), encoding='utf-8')

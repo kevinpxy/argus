@@ -13,3 +13,5 @@
 现有 `sourceRefs`、`searchedRefs`、`evidenceRef` 可继续作为证据；`action`、`conclusion`、`basis`、`impactCaseIds` 可继续说明影响。`disposition` 是可选整理信息：已解决事项可记为 `resolved_by_code`，假设可记为 `assumption`，其余按待裁决呈现。分类不决定材料是否合格。
 
 `notes_check.py` 核对内容非空与可选用例引用存在，不用措辞、字数或字段重复度代替业务判断。明确结论应同步更新相关用例；语义正确性由来源复核及人工评审确认。
+
+形式化验证为 `BLOCKED` 时，在 `cases/notes.json` 登记未决事项。填写 `disposition: needs_confirmation` 或 `unknown`，引用 `evidence/formal-routing.md`（或在 `category` 标注「形式化」），写清实际阻塞原因和受影响的用例范围。评审表的 notes 片保留该事项的类别与证据引用，渲染后在「待确认事项」工作表核对。

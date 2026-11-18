@@ -50,14 +50,15 @@ from openpyxl import Workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
+from notes_check import UNRESOLVED_DISPOSITIONS
 
 RESULTS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
 HEAD_MAIN = ['场景名称', '用例标题', '前置条件', '操作步骤', '预期结果', '测试结果']
 WIDTH_MAIN = [18, 44, 34, 42, 44, 14]
 HEAD_NOTES = ['类别', '待确认内容', '建议处理']
 WIDTH_NOTES = [22, 64, 50]
-# 待确认事项三分法：只有 decision 进 Excel，其余写 cases.md 附录。
-NOTE_DISPOSITIONS = ('decision', 'resolved_by_code', 'assumption')
+PENDING_DISPOSITIONS = ('decision', *UNRESOLVED_DISPOSITIONS)
+NOTE_DISPOSITIONS = (*PENDING_DISPOSITIONS, 'resolved_by_code', 'assumption')
 THIN = Side(style='thin', color='BFBFBF')
 BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
 HEAD_FILL = PatternFill('solid', fgColor='1F3864')
@@ -363,13 +364,13 @@ def check_destination(label, source_ids, groups, exemptions):
     if sorted(set(flat)) != sorted(source_ids):
         missing = sorted(set(source_ids) - set(flat) - set(exemptions))
         extra = sorted(set(flat) - set(source_ids))
-        both = sorted(set(flat) & set(exemptions))
         if missing:
             errors.append(f'{label}: 缺去向且无豁免理由 {missing}')
         if extra:
             errors.append(f'{label}: 出现未知来源 {extra}')
-        if both:
-            errors.append(f'{label}: 同时有去向和豁免 {both}')
+    both = sorted(set(flat) & set(exemptions))
+    if both:
+        errors.append(f'{label}: 同时有去向和豁免 {both}')
     stray = sorted(set(exemptions) - set(source_ids))
     if stray:
         errors.append(f'{label}: 豁免引用了不存在的来源 {stray}')
@@ -579,8 +580,8 @@ def render_md(path, content, units, source, notes):
                                        for i, g in enumerate(unit['expectedSources'], 1)), '',
                '**源用例数据**', '', '```json',
                json.dumps(case, ensure_ascii=False, indent=2), '```', '']
-    pending = [n for n in notes if disposition(n) == 'decision']
-    settled = [n for n in notes if disposition(n) != 'decision']
+    pending = [n for n in notes if disposition(n) in PENDING_DISPOSITIONS]
+    settled = [n for n in notes if disposition(n) not in PENDING_DISPOSITIONS]
     md += ['## 待确认事项与已知限制', ''] + [
         f"- **{n['category']}**：{n['question']}；{n['action']}（来源：{', '.join(n['sourceRefs'])}）"
         for n in pending]
@@ -775,7 +776,7 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
     wb = Workbook()
     sheet_rows = render_main(wb, units, source)
-    pending = [note for note in notes if disposition(note) == 'decision']
+    pending = [note for note in notes if disposition(note) in PENDING_DISPOSITIONS]
     render_notes(wb, pending)
     dedup_mapping = render_dedup(wb, source.get('dedup'), units, sheet_rows)
     xlsx = out_dir / 'cases.xlsx'
@@ -797,7 +798,7 @@ def main():
     for note in notes:
         entry = {'disposition': disposition(note), 'category': note['category'],
                  'sourceRefs': note['sourceRefs']}
-        if disposition(note) == 'decision':
+        if disposition(note) in PENDING_DISPOSITIONS:
             entry.update({'sheet': '待确认事项', 'row': row})
             row += 1
         else:
