@@ -100,13 +100,21 @@ def business_markdown(title, check, cases, scenarios, acs, obligations, units):
     for heading, rows in sections:
         parts += [f"## {heading}", "", "```json", dump(rows), "```", ""]
     if check and cases:
-        skeleton = {"title": title, "notes": [], "cases": [{"caseId": case["caseId"], "group": "填写业务分组", "title": "填写业务标题",
-            "fixtures": ["填写当前状态"], "steps": ["填写操作" for _ in case.get("steps", [])],
-            "expected": ["填写预期" for _ in case.get("assertions", [])],
-            "stepSources": [[step["id"]] for step in case.get("steps", [])],
-            "expectedSources": [[i] for i, _ in enumerate(case.get("assertions", []))],
-            "stepExemptions": {}, "assertionExemptions": {}} for case in cases]}
-        parts += ["## 输出映射骨架", "合并展示行时同步合并 Sources；步骤用字符串ID，断言用从0开始的整数序号。直接写文件，回复只给路径和检查结果。",
+        def review_draft(case):
+            review = case.get("review")
+            if isinstance(review, dict):
+                draft = dict(review)
+                if not isinstance(draft.get("group"), str) or not draft["group"].strip():
+                    draft["group"] = "填写业务分组"
+                return draft
+            return {"caseId": case["caseId"], "group": "填写业务分组", "title": "填写业务标题",
+                    "fixtures": ["填写当前状态"], "steps": ["填写操作" for _ in case.get("steps", [])],
+                    "expected": ["填写预期" for _ in case.get("assertions", [])],
+                    "stepSources": [[step["id"]] for step in case.get("steps", [])],
+                    "expectedSources": [[i] for i, _ in enumerate(case.get("assertions", []))],
+                    "stepExemptions": {}, "assertionExemptions": {}}
+        skeleton = {"title": title, "notes": [], "cases": [review_draft(case) for case in cases]}
+        parts += ["## 输出映射骨架", "已有 case.review 可作为初稿参考；必须补全非空「group（场景名称）」，并核对前置条件、步骤和预期是否足以让测试人员独立执行与判定（若初稿为标签式缩写或遗漏关键前置/验证点，须结合本片用例与场景原文补全为完整业务短句，在预算内精炼表达而非删减业务内容）。合并展示行时同步合并 Sources；步骤用字符串ID，断言用从0开始的整数序号。直接写文件，回复只给路径和检查结果。",
                   "```json", dump(skeleton), "```", ""]
     return "\n".join(parts)
 
@@ -128,7 +136,7 @@ def notes_markdown(run, check):
     return "\n".join(parts)
 
 
-def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
+def generation_markdown(run, task, cases, scenarios, acs, obligations, units, evidence=None):
     root = Path(__file__).resolve().parents[1] / "references"
     contract = (root / "shared-contract.md").read_text(encoding="utf-8").strip()
     quality = (root / "assertion-quality.md").read_text(encoding="utf-8").strip()
@@ -154,6 +162,19 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
         quality,
         "",
     ])
+    from render_review_table import REVIEW_LINE_BUDGET
+    review = {field: {"width": width, "maxLines": limit}
+              for field, (width, limit) in REVIEW_LINE_BUDGET.items()}
+    assigned += "## 生成即校验的评审文案\n\n"
+    assigned += "title≤2 行，fixtures≤4 行，steps≤5 行，expected≤10 行；按实际列宽换行计算，不接受密度例外。\n"
+    assigned += "不得为迎合评审表行数预算而删减 rows.tsv 中的前置条件、验证步骤或断言，也不得把前置条件缩写成短标签。\n"
+    assigned += "完整正文自然满足预算且不含禁用词时可沿用 1:1 映射；否则保留完整 rows.tsv，并通过 emit_cases --review 提供合并后的业务评审文案（含非空 group 场景名称）和 stepSources/expectedSources。\n"
+    assigned += "seal 将重用渲染器检查来源映射、禁用词、行数和密度，并把实际检查结果写入 result.json.reviewChecks。\n\n"
+    assigned += "```json\n" + dump({"reviewBudgets": review, "requiredChecks": ["sourceMappings", "forbiddenText", "density"]}) + "\n```\n\n"
+    if evidence is not None:
+        assigned += "## 冻结证据\n\n每个步骤和业务断言必须引用下面登记的证据；"
+        assigned += "确实不适用时写 status=not_applicable 和具体 reason，不得同时带 evidenceRefs。\n\n"
+        assigned += "```json\n" + dump(evidence) + "\n```\n"
     return body + assigned
 
 
@@ -190,7 +211,27 @@ def generation_plan(run, plan, plan_path):
         raise ValueError(f"生成任务超过 {MAX_CASES} 条，先拆开再冻结计划：{oversized}")
     if not (run / "cases/impact-analysis.json").is_file():
         raise ValueError("生成输入包需要 cases/impact-analysis.json")
-    written = []
+    from generation import digest, file_hash, publish_bytes, require, safe_path, validate_plan
+    from scheduler import locked, save
+    from merge_source_evidence import require_frozen
+    from evidence_check import ARTIFACTS
+
+    original_hash = digest(plan)
+    inputs = dict(plan.get("inputArtifacts") or {})
+    frozen = {}
+    evidence = None
+    if plan.get("phase") == "cases" or (run / "cases/evidence-scope.json").is_file():
+        evidence = require_frozen(run, baseline_sha=plan["baselineHash"], input_hash=plan["inputHash"])
+        for name in ("evidence-bundle.json", "evidence-freeze.json", "evidence-scope.json", *ARTIFACTS, "code-variants.json"):
+            path = run / "cases" / name
+            if path.is_file():
+                frozen["frozen/" + name] = path.read_bytes()
+    for name in ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json"):
+        path = run / "cases" / name
+        if path.is_file():
+            frozen["frozen/" + name] = path.read_bytes()
+    frozen["frozen/shared-contract.md"] = (Path(__file__).resolve().parents[1] / "references/shared-contract.md").read_bytes()
+    packets = {}
     for task in tasks:
         case_ids = task.get("caseIds") or []
         scenario_ids = task.get("scenarioIds") or []
@@ -212,11 +253,43 @@ def generation_plan(run, plan, plan_path):
         case_file = load_json(run / "cases/cases.json")
         if case_file is not None and case_ids:
             cases = pick(cases_of(case_file), "caseId", case_ids)
-        text = generation_markdown(run, task, cases, scenarios, acs, obligations, units)
-        written.append(write(plan_path.parent / "inputs" / f"{task['taskId']}.md", text))
-    if not written:
-        raise ValueError("生成计划没有任务")
-    return {"kind": "generation", "plan": str(plan_path), "files": written}
+        packets[f"inputs/{task['taskId']}.md"] = generation_markdown(
+            run, task, cases, scenarios, acs, obligations, units, evidence).encode("utf-8")
+    require(packets, "生成计划没有任务")
+    import hashlib
+    for name, content in {**frozen, **packets}.items():
+        expected = hashlib.sha256(content).hexdigest()
+        require(name not in inputs or inputs[name] == expected, "changed frozen generation input: " + name)
+        inputs[name] = expected
+    prepared = {**plan, "inputArtifacts": inputs}
+    tasks_by_id, _ = validate_plan(prepared)
+    state_path = plan_path.parent / "state.json"
+    with locked(plan_path.parent / ".prepare.lock"):
+        require(digest(load_json(plan_path)) == original_hash, "generation plan changed during preparation")
+        state = load_json(state_path)
+        if state is not None:
+            require(state.get("planHash") == original_hash, "stale generation state")
+        if state is None or digest(prepared) != original_hash:
+            require(state is None or (not state.get("running") and not state.get("failed") and
+                    all(attempt == 1 for attempt in state.get("attempts", {}).values())),
+                    "cannot refreeze a started generation plan")
+            require(not any((plan_path.parent / tid).exists() and
+                    any((plan_path.parent / tid).rglob("*")) for tid in tasks_by_id),
+                    "cannot refreeze a started generation plan")
+        for name, expected in inputs.items():
+            path = safe_path(plan_path.parent, name)
+            if name in frozen or name in packets:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                publish_bytes(path, (frozen | packets)[name])
+            require(file_hash(path) == expected, "changed frozen generation input: " + name)
+        save(plan_path, prepared)
+        state = state or {"schemaVersion": 1, "attempts": {tid: 1 for tid in tasks_by_id}, "running": [], "failed": []}
+        state["planHash"] = digest(prepared)
+        save(state_path, state)
+    return {"kind": "generation", "plan": str(plan_path), "state": str(state_path),
+            "planHash": digest(prepared), "evidenceCheck": "PASSED" if evidence is not None else "not_provided",
+            "files": [{"path": str(plan_path.parent / name), "bytes": len(content)}
+                      for name, content in packets.items()]}
 
 
 def build(run, plan_path):

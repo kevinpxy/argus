@@ -92,6 +92,87 @@ def contract_traps(case, task):
             raise ValueError(case["caseId"] + ": AC outside this slice: " + ",".join(sorted(extra)))
 
 
+def review_row(case):
+    return case["review"] if "review" in case else {
+        "caseId": case["caseId"], "group": case.get("group", ""),
+        "title": case.get("title", ""), "fixtures": case["fixtures"],
+        "steps": [step["action"] for step in case["steps"]],
+        "expected": [assertion["expected"] for assertion in case["assertions"]],
+        "stepSources": [[step["id"]] for step in case["steps"]],
+        "expectedSources": [[index] for index in range(len(case["assertions"]))],
+    }
+
+
+def review_check(case, require_group=False):
+    from render_review_table import normalize, presentation_issues, REVIEW_LINE_BUDGET, numbered, wrapped_lines
+
+    row = review_row(case)
+    require(isinstance(row, dict) and row.get("caseId") == case["caseId"], "invalid review caseId")
+    require(isinstance(row.get("title"), str) and row["title"].strip(), "missing review title: " + case["caseId"])
+    for field in ("fixtures", "steps", "expected"):
+        require(isinstance(row.get(field), list) and
+                all(isinstance(value, str) and value.strip() for value in row[field]),
+                "invalid review " + field)
+    require("stepSources" in row and "expectedSources" in row, "missing review source mappings")
+    for mapping, field in (("stepSources", "steps"), ("expectedSources", "expected")):
+        require(isinstance(row[mapping], list) and len(row[mapping]) == len(row[field]) and
+                all(isinstance(group, list) and group for group in row[mapping]),
+                "invalid review source mappings: " + mapping)
+    for field in ("stepExemptions", "assertionExemptions"):
+        exemptions = row.get(field, {})
+        require(isinstance(exemptions, dict) and all(isinstance(reason, str) and reason.strip()
+                for reason in exemptions.values()), "review exemption requires a reason")
+    source, errors = {"cases": [case]}, []
+    normalize({"cases": [row]}, source, errors)
+    # Generation budgets are hard limits; presentation exceptions cannot defer this work.
+    errors += presentation_issues({"cases": [{**row, "densityExceptions": {}}]}, source,
+                                   require_group=require_group)
+    require(not errors, "review text blocked: " + "; ".join(errors))
+    return {"status": "PASSED", "reviewHash": digest(row), "sourceMappings": "PASSED",
+            "forbiddenText": "PASSED", "density": "PASSED",
+            "lines": {field: {"actual": wrapped_lines(numbered(row[field]) if isinstance(row[field], list)
+                                                       else row[field], width), "limit": limit}
+                      for field, (width, limit) in REVIEW_LINE_BUDGET.items()}}
+
+
+def frozen_inputs(plan, root):
+    for name, expected in plan["inputArtifacts"].items():
+        require(file_hash(safe_path(root, name)) == expected, "changed frozen input: " + name)
+    run = root.resolve().parent.parent
+    for name, expected in plan["inputArtifacts"].items():
+        if name.startswith("frozen/") and Path(name).name in {
+                "acs.json", "scenarios.json", "decision-table.json", "impact-analysis.json"}:
+            current = run / "cases" / Path(name).name
+            require(current.is_file() and file_hash(current) == expected,
+                    "changed live baseline; freeze a new plan: " + current.name)
+    frozen_contract(plan, root)
+    if plan.get("phase") == "cases" and ((run / "cases/evidence-scope.json").is_file()
+                                         or (run / "cases/evidence-bundle.json").is_file()
+                                         or any(Path(name).name == "evidence-bundle.json"
+                                                for name in plan["inputArtifacts"])):
+        from merge_source_evidence import require_frozen
+        from evidence_check import ARTIFACTS
+        require_frozen(run, baseline_sha=plan["baselineHash"], input_hash=plan["inputHash"])
+        names = {Path(name).name for name in plan["inputArtifacts"] if name.startswith("frozen/")}
+        required = {"evidence-bundle.json", "evidence-freeze.json", "evidence-scope.json"}
+        required |= {name for name in (*ARTIFACTS, "code-variants.json") if (run / "cases" / name).is_file()}
+        require(required <= names, "generation plan missing frozen evidence inputs")
+        for name, expected in plan["inputArtifacts"].items():
+            if name.startswith("frozen/") and Path(name).name in required:
+                require(file_hash(run / "cases" / Path(name).name) == expected,
+                        "changed frozen evidence: " + name)
+    return run
+
+
+def evidence_checks(run, cases):
+    if not (run / "cases/evidence-scope.json").is_file():
+        return None
+    from evidence_check import validate_cases
+    result = validate_cases(run, cases)
+    require(result["status"] == "PASSED", "generation evidence blocked: " + "; ".join(result["gaps"]))
+    return result
+
+
 def validate_case(case, task, review_status):
     require(case["schemaVersion"] == 1 and case["reviewStatus"] == review_status,
             "case review status must be " + review_status)
@@ -191,16 +272,7 @@ def evaluate(plan, state, root):
                 set(case_ids) <= set(tasks[tid]["caseIds"]), "invalid retry case IDs")
     require(running <= tasks.keys() and failed <= tasks.keys() and not running & failed,
             "invalid active tasks")
-    for name, expected in plan["inputArtifacts"].items():
-        require(file_hash(safe_path(root, name)) == expected, "changed frozen input: " + name)
-    run = root.resolve().parent.parent
-    for name, expected in plan["inputArtifacts"].items():
-        if name.startswith("frozen/") and Path(name).name in {
-                "acs.json", "scenarios.json", "decision-table.json", "impact-analysis.json"}:
-            current = run / "cases" / Path(name).name
-            require(current.is_file() and file_hash(current) == expected,
-                    "changed live baseline; freeze a new plan: " + current.name)
-    frozen_contract(plan, root)
+    run = frozen_inputs(plan, root)
     completed, cases, artifacts = {}, [], {}
     for tid in ordered:
         task = tasks[tid]
@@ -241,15 +313,16 @@ def evaluate(plan, state, root):
         require(unique([c["caseId"] for c in shard_cases], "caseIds") == set(task["caseIds"]),
                 "case assignment mismatch: " + tid)
         covered = set()
-        enforce_evidence = (run / "cases/evidence-scope.json").is_file()
+        checks = {}
         for case in shard_cases:
             covered |= validate_case(case, task, "draft")
-            if enforce_evidence:
-                for step in case.get("steps") or []:
-                    require(step.get("evidenceRefs"), "missing evidenceRefs: " + case["caseId"] + "/" + step.get("id", "<step>"))
-                for assertion in case.get("assertions") or []:
-                    require(assertion.get("evidenceRefs"), "missing assertion evidenceRefs: " + case["caseId"])
+            if plan.get("phase") == "cases":
+                checks[case["caseId"]] = review_check(case)
             validate_automation_ref(case, task, attempts[tid], receipt["files"], plan.get("phase", "legacy"))
+        if plan.get("phase") == "cases":
+            require(receipt.get("reviewChecks") == checks, "missing or stale review checks: " + tid)
+            evidence = evidence_checks(run, shard_cases)
+            require(receipt.get("evidenceCheck") == evidence, "missing or stale evidence check: " + tid)
         require(covered == set(task["scenarioIds"]), "unrepresented assigned scenarios: " + tid)
         completed[tid] = receipt["resultHash"]
         cases.extend(shard_cases)
@@ -263,9 +336,9 @@ def evaluate(plan, state, root):
 
 
 def seal(plan, state, root, task_id, gaps):
-    """Write result.json from files the worker already put in its attempt directory."""
+    """Write a validated receipt once; identical retries validate the original."""
     tasks, _ = validate_plan(plan)
-    frozen_contract(plan, root)
+    run = frozen_inputs(plan, root)
     require(plan.get("phase") == "cases", "seal supports the cases phase")
     require(task_id in tasks, "unknown task")
     task = tasks[task_id]
@@ -275,20 +348,36 @@ def seal(plan, state, root, task_id, gaps):
     attempt = state["attempts"][task_id]
     require(type(attempt) is int and attempt > 0, "invalid attempt")
     require(isinstance(gaps, list), "unresolvedObligations must be a list")
+    directory = safe_path(root, f"{task_id}/{attempt}")
+    inspection_state = {**state, "running": [tid for tid in state["running"] if tid != task_id],
+                        "failed": [tid for tid in state["failed"] if tid != task_id]}
+    accepted = evaluate(plan, inspection_state, root)
+    if (directory / "result.json").is_file():
+        require(task_id in accepted["completed"], "existing receipt was not validated")
+        return {"taskId": task_id, "attempt": attempt, "resultHash": accepted["completed"][task_id]}
+    require(set(task["dependsOn"]) <= accepted["completed"].keys(), "dependency not completed: " + task_id)
     retry_ids = set((state.get("retryCaseIds") or {}).get(task_id, task["caseIds"]))
     prior_cases = []
     if attempt > 1 and retry_ids != set(task["caseIds"]):
         prior_path = safe_path(root, f"{task_id}/{attempt - 1}/result.json")
         require(prior_path.is_file(), "partial retry requires previous receipt: " + task_id)
         prior = json.loads(prior_path.read_text(encoding="utf-8"))
-        require(prior.get("state") == "completed" and prior.get("taskId") == task_id,
+        require(prior.get("state") == "completed" and prior.get("taskId") == task_id
+                and prior.get("runId") == plan["runId"] and prior.get("planHash") == plan_hash
+                and prior.get("attempt") == attempt - 1
+                and prior.get("resultHash") == digest({k: v for k, v in prior.items() if k != "resultHash"}),
                 "invalid previous receipt: " + task_id)
+        require(set(prior.get("files", {})) == set(task["outputFiles"]), "invalid previous output ownership")
+        for name, expected in prior["files"].items():
+            require(file_hash(safe_path(prior_path.parent, name)) == expected, "changed previous output: " + name)
+        require(json.loads(safe_path(prior_path.parent, "cases.json").read_text()) == prior["cases"],
+                "previous cases.json differs from receipt")
+        require(not prior.get("unresolvedObligations"), "previous receipt has unresolved obligations")
         prior_cases = [case for case in prior["cases"] if case["caseId"] not in retry_ids]
     for item in gaps:
         require(isinstance(item, dict) and isinstance(item.get("obligationId"), str) and item["obligationId"]
                 and isinstance(item.get("reason"), str) and item["reason"].strip(),
                 "invalid unresolved obligation")
-    directory = safe_path(root, f"{task_id}/{attempt}")
     files = {}
     for name in task["outputFiles"]:
         path = safe_path(directory, name)
@@ -297,37 +386,47 @@ def seal(plan, state, root, task_id, gaps):
     worker_cases = json.loads(safe_path(directory, "cases.json").read_text(encoding="utf-8"))
     require(unique([case["caseId"] for case in worker_cases], "caseIds") == retry_ids,
             "retry worker must emit only requested case IDs")
-    for case in worker_cases:
-        validate_case(case, task, "draft")
-        validate_automation_ref(case, task, attempt, files, "cases")
     shard_cases = prior_cases + worker_cases
     require(unique([case["caseId"] for case in shard_cases], "caseIds") == set(task["caseIds"]),
             "case assignment mismatch")
-    covered = set()
+    covered, checks = set(), {}
     for case in shard_cases:
         covered |= validate_case(case, task, "draft")
+        validate_automation_ref(case, task, attempt, files, "cases")
+        checks[case["caseId"]] = review_check(case)
     require(covered == set(task["scenarioIds"]), "unrepresented assigned scenarios")
-    dependency_hashes = {}
-    for dep in task["dependsOn"]:
-        dep_attempt = state["attempts"][dep]
-        dep_receipt = json.loads(safe_path(root, f"{dep}/{dep_attempt}/result.json").read_text(encoding="utf-8"))
-        dependency_hashes[dep] = dep_receipt["resultHash"]
+    evidence = evidence_checks(run, shard_cases)
+    actual_files = set()
+    for path in directory.rglob("*"):
+        require(not path.is_symlink(), "symlink in worker output")
+        if path.is_file():
+            actual_files.add(path.relative_to(directory).as_posix())
+    require(actual_files == set(task["outputFiles"]), "unexpected worker files: " + task_id)
+    if prior_cases:
+        from scheduler import save
+        save(directory / "cases.json", shard_cases)
+        files["cases.json"] = file_hash(directory / "cases.json")
+    dependency_hashes = {dep: accepted["completed"][dep] for dep in task["dependsOn"]}
     receipt = {"schemaVersion": 1, "runId": plan["runId"], "planHash": plan_hash, "taskId": task_id,
                "attempt": attempt, "state": "completed", "dependencyHashes": dependency_hashes,
-               "files": files, "cases": shard_cases, "unresolvedObligations": gaps}
-    receipt["resultHash"] = digest({key: value for key, value in receipt.items() if key != "resultHash"})
+               "files": files, "cases": shard_cases, "unresolvedObligations": gaps,
+               "reviewChecks": checks, "evidenceCheck": evidence}
+    receipt["resultHash"] = digest(receipt)
     publish_bytes(directory / "result.json", (json.dumps(receipt, ensure_ascii=False, indent=2) + "\n").encode())
     return {"taskId": task_id, "attempt": attempt, "resultHash": receipt["resultHash"]}
 
 
-def seal_ready(plan, state, root, gaps_by_task):
-    """Seal every finished cases-phase task that does not yet have a receipt."""
+def seal_ready(plan, state, root, gaps_by_task, skip_running=False):
+    """Seal finished tasks; validate existing receipts before accepting a retry."""
     tasks, ordered = validate_plan(plan)
     require(isinstance(gaps_by_task, dict), "gaps file must be an object")
     require(set(gaps_by_task) <= set(tasks), "unknown task in gaps file")
+    evaluate(plan, {**state, "running": []}, root)
     sealed = []
     for task_id in ordered:
         task = tasks[task_id]
+        if task_id in state["failed"] or (skip_running and task_id in state["running"]):
+            continue
         attempt = state["attempts"][task_id]
         directory = safe_path(root, f"{task_id}/{attempt}")
         if (directory / "result.json").is_file():
@@ -365,7 +464,9 @@ def packet_main(argv):
 def draft_fingerprint(run):
     paths = []
     paths += [run / "cases" / name for name in
-              ("acs.json", "impact-analysis.json", "decision-table.json")]
+              ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json",
+               "evidence-scope.json", "evidence-bundle.json", "evidence-freeze.json",
+               "frontend-evidence.json", "backend-evidence.json", "path-matrix.json", "code-variants.json")]
     paths += sorted((run / "cases/sources").rglob("*"))
     paths += sorted(Path(__file__).parent.glob("*.py"))
     return digest({str(path): file_hash(path) if path.is_file() else None for path in paths})
@@ -387,7 +488,7 @@ def check_draft(run, root, receipt_only=False):
         evidence_dir = run / "cases"
         evidence_files = ("frontend-evidence.json", "backend-evidence.json", "path-matrix.json")
         if (evidence_dir / "evidence-scope.json").is_file() or any((evidence_dir / name).is_file() for name in evidence_files):
-            evidence = evidence_check(run, required=True)
+            evidence = evidence_check(run, required=True, include_cases=False)
             gaps.extend(evidence.get("gaps") or [])
         require(not gaps, "draft baseline blocked: " + "; ".join(gaps))
         save(receipt, {"schemaVersion": 1, "inputHash": fingerprint, "status": "PASSED"})
@@ -443,6 +544,8 @@ def main():
             status = "PASSED"
             print(json.dumps(result, ensure_ascii=False))
             return 0
+        if plan.get("phase") == "cases":
+            seal_ready(plan, state, args.root, {}, skip_running=True)
         result = evaluate(plan, state, args.root)
         if args.merge:
             require(result["status"] == "PASSED", "cannot merge incomplete generation")

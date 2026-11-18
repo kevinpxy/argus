@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from case_contract import validate_steps
-from generation import contract_traps
+from generation import contract_traps, review_check, review_row
 
 HEADERS = ("caseId", "scenarioId", "title", "priority", "suite", "spec",
            "fixtures", "stepId", "kind", "action", "expected", "exemption",
@@ -29,7 +29,7 @@ def parts(value):
     return [part.strip() for part in value.split("|") if part.strip()]
 
 
-def convert(text, ac_ids=None):
+def convert(text, ac_ids=None, review=None):
     reader = csv.DictReader(io.StringIO(text), delimiter="\t")
     if reader.fieldnames != list(HEADERS):
         raise ValueError("TSV header must be " + "\t".join(HEADERS))
@@ -44,7 +44,17 @@ def convert(text, ac_ids=None):
         groups[case_id].append(raw)
     if not order:
         raise ValueError("用例表为空")
-    return [build(groups[case_id], ac_ids) for case_id in order]
+    cases = [build(groups[case_id], ac_ids) for case_id in order]
+    if isinstance(review, dict):
+        review = review["cases"]
+    if review is not None:
+        if (not isinstance(review, list) or any(not isinstance(row, dict) for row in review)
+                or [row.get("caseId") for row in review] != order):
+            raise ValueError("review caseIds must match TSV order")
+    for index, case in enumerate(cases):
+        case["review"] = review[index] if review is not None else review_row(case)
+        review_check(case, require_group=review is not None)
+    return cases
 
 
 def build(rows, ac_ids):
@@ -105,13 +115,15 @@ def main():
     parser.add_argument("--tsv", type=Path, required=True)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--ac-ids", help="Comma-separated AC ids owned by this task")
+    parser.add_argument("--review", type=Path, help="Review rows with grouped source mappings; defaults to 1:1 TSV text")
     parser.add_argument("--check", action="store_true", help="Validate only; write nothing")
     args = parser.parse_args()
     if not args.check and args.out is None:
         parser.error("--out is required unless --check")
     ac_ids = [part.strip() for part in args.ac_ids.split(",") if part.strip()] if args.ac_ids else None
     try:
-        cases = convert(args.tsv.read_text(encoding="utf-8"), ac_ids)
+        review = json.loads(args.review.read_text(encoding="utf-8")) if args.review else None
+        cases = convert(args.tsv.read_text(encoding="utf-8"), ac_ids, review)
     except (OSError, ValueError, csv.Error, KeyError, TypeError) as exc:
         print(json.dumps({"schemaVersion": 1, "status": "BLOCKED", "reason": str(exc)}, ensure_ascii=False))
         return 2
@@ -119,7 +131,8 @@ def main():
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(cases, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     steps = sum(len(case["steps"]) for case in cases)
-    print(json.dumps({"schemaVersion": 1, "status": "PASSED", "cases": len(cases), "steps": steps},
+    print(json.dumps({"schemaVersion": 1, "status": "PASSED", "cases": len(cases), "steps": steps,
+                      "reviewChecks": {case["caseId"]: review_check(case) for case in cases}},
                      ensure_ascii=False))
     return 0
 

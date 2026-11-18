@@ -60,9 +60,26 @@ class EmitCasesTest(unittest.TestCase):
                 spec="reject.spec.ts", fixtures="status=REJECTED", stepId="s1",
                 action="查看 AC-2", expected="仍是已驳回"),
         ]) + "\n"
-        self.assertEqual(emit_cases.convert(text)[0]["fixtures"], ["status=REJECTED"])
+        with self.assertRaisesRegex(ValueError, "review text blocked"):
+            emit_cases.convert(text)
+        review = [{"caseId": "C1", "group": "驳回", "title": "甲驳回", "fixtures": ["当前为已驳回"],
+                   "steps": ["查看审批单"], "expected": ["仍是已驳回"],
+                   "stepSources": [["s1"]], "expectedSources": [[0]]}]
+        self.assertEqual(emit_cases.convert(text, review=review)[0]["fixtures"], ["status=REJECTED"])
+        with self.assertRaisesRegex(ValueError, "场景名称不能为空"):
+            emit_cases.convert(text, review=[{**review[0], "group": ""}])
         with self.assertRaisesRegex(ValueError, "AC outside this slice"):
             emit_cases.convert(text.replace("status=REJECTED", "甲已登录"), ["AC-1"])
+
+    def test_review_budget_failure_writes_no_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); source = root / "rows.tsv"; target = root / "cases.json"
+            source.write_text(self.sample().replace("甲驳回", "长" * 43))
+            result = subprocess.run([sys.executable, str(SCRIPT), "--tsv", str(source), "--out", str(target)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn("title", json.loads(result.stdout)["reason"])
+            self.assertFalse(target.exists())
 
     def test_cli_check_writes_nothing_and_out_writes_json(self):
         with tempfile.TemporaryDirectory() as tmp:
