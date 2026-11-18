@@ -10,7 +10,7 @@ from pathlib import Path
 STAGES = ("analysis", "generation", "environment", "validation", "playwright", "appium", "report", "publish", "cleanup", "jev")
 # 设计交付的闸钟按 phase_gate.STAGES 排序，另加 presentation；两组都要能记录
 REPORT_STAGES = ("input", "targetProbe", "exploration", "generation", "planGate", "caseReview",
-                 "execution", "diagnosis", "publish", "presentation")
+                 "execution", "diagnosis", "publish", "dedup", "evidence", "presentation")
 
 
 def record(path, stage, started, status, **fields):

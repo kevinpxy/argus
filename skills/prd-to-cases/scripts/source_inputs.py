@@ -76,6 +76,60 @@ def store(path, value):
     write_once(path, encoded(value))
 
 
+def select_sources(config, run):
+    sources = config.get('sources')
+    if not isinstance(sources, list) or not sources or any(not isinstance(row, dict) for row in sources):
+        raise ValueError('sources 须为非空来源数组')
+    ids = [row.get('sourceId') for row in sources]
+    if any(not isinstance(ident, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', ident) for ident in ids) or len(set(ids)) != len(ids):
+        raise ValueError('sourceId 缺失、重复或不是安全标识')
+    primary = config.get('authoritativeSourceId')
+    if primary is not None:
+        if primary not in ids:
+            raise ValueError('权威来源不在 sources 中')
+        evidence = config.get('authorityEvidenceRef')
+        if not isinstance(evidence, str) or not evidence.strip():
+            raise ValueError('权威来源须有实际确认的 authorityEvidenceRef')
+        ref = (run / evidence).resolve()
+        if not ref.is_relative_to(run.resolve()) or not ref.is_file() or not ref.read_bytes().strip():
+            raise ValueError('权威来源确认依据须为 run 内非空文件')
+        selected = next(row for row in sources if row['sourceId'] == primary)
+        if Path(selected['path']).suffix.lower() != '.pdf':
+            raise ValueError('权威直通仅适用于已确认的 PDF 来源')
+    supplements = config.get('supplementSourceIds', [])
+    if not isinstance(supplements, list) or any(ident not in ids or ident == primary for ident in supplements) or len(set(supplements)) != len(supplements):
+        raise ValueError('补充来源须为其他已登记来源')
+    if supplements and (primary is None or not str(config.get('gapReason', '')).strip()):
+        raise ValueError('按需补充须指定权威来源及其缺口 gapReason')
+    rows = []
+    for row in sources:
+        needed = primary is None or row['sourceId'] == primary or row['sourceId'] in supplements
+        item = {'sourceId': row['sourceId'], 'path': row['path'],
+                'status': 'required' if needed else 'not_required',
+                'reason': '当前主来源或明确缺口所需来源' if needed else '已确认权威 PDF；仅在存在缺口时补充'}
+        if needed:
+            path = (run / row['path']).resolve()
+            item.update(path=str(path), sourceHash=digest(path.read_bytes()))
+        rows.append(item)
+    selection = {'schemaVersion': 1, 'configHash': digest(encoded(config)),
+                 'authoritativeSourceId': primary, 'sources': rows}
+    selection['selectionHash'] = digest(encoded(selection))
+    store(run / 'cases/source-selection.json', selection)
+    return selection
+
+
+def check_selection(run, source_id, source_hash):
+    path = run / 'cases/source-selection.json'
+    if not path.is_file():
+        return
+    selection = json.loads(path.read_text(encoding='utf-8'))
+    if selection.get('selectionHash') != digest(encoded({key: value for key, value in selection.items() if key != 'selectionHash'})):
+        raise ValueError('来源选择指纹不匹配')
+    row = next((row for row in selection['sources'] if row['sourceId'] == source_id), None)
+    if not row or row.get('status') != 'required' or row.get('sourceHash') != source_hash:
+        raise ValueError('来源未选中或已变化，不得创建或消费提取队列')
+
+
 def context_for(blocks, group):
     first = blocks.index(group[0])
     last = first + len(group)
@@ -101,6 +155,9 @@ def prepare(source, source_id, out, max_chars):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', source_id) or max_chars < 1:
         raise ValueError('source-id 须为安全标识，max-chars 须为正整数')
     source = source.resolve()
+    run = next((parent for parent in out.resolve().parents if (parent / 'cases/source-selection.json').is_file()), None)
+    if run is not None:
+        check_selection(run, source_id, digest(source.read_bytes()))
     blocks, heading, line = [], '', 1
     for original, locator in normalized(source):
         if not original.strip():
@@ -153,6 +210,7 @@ def prepare(source, source_id, out, max_chars):
 
 def merge(root, run, task_id=None):
     plan = json.loads((root / 'plan.json').read_text(encoding='utf-8'))
+    check_selection(run, plan['sourceId'], plan['sourceHash'])
     if plan.get('planHash') != digest(encoded({key: value for key, value in plan.items() if key != 'planHash'})):
         raise ValueError('分片计划指纹不匹配')
     normalized_lines = (root / 'normalized.txt').read_text(encoding='utf-8').split('\n')[:-1]
@@ -213,6 +271,9 @@ def merge(root, run, task_id=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    command = commands.add_parser('select')
+    command.add_argument('--config', type=Path, required=True)
+    command.add_argument('--run', type=Path, required=True)
     command = commands.add_parser('prepare')
     command.add_argument('--input', type=Path, required=True)
     command.add_argument('--source-id', required=True)
@@ -227,7 +288,10 @@ def main():
     command.add_argument('--task', required=True)
     args = parser.parse_args()
     try:
-        result = prepare(args.input, args.source_id, args.out_dir.resolve(), args.max_chars) if args.command == 'prepare' else merge(args.out_dir.resolve(), args.run.resolve(), getattr(args, 'task', None))
+        if args.command == 'select':
+            result = select_sources(json.loads(args.config.read_text(encoding='utf-8')), args.run.resolve())
+        else:
+            result = prepare(args.input, args.source_id, args.out_dir.resolve(), args.max_chars) if args.command == 'prepare' else merge(args.out_dir.resolve(), args.run.resolve(), getattr(args, 'task', None))
     except (OSError, ValueError, KeyError, TypeError, ImportError, subprocess.CalledProcessError, zipfile.BadZipFile, ET.ParseError) as exc:
         parser.exit(2, f'BLOCKED: {exc}\n')
     print(json.dumps(result, ensure_ascii=False))

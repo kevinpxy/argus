@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from phase_gate import STAGES  # noqa: E402
 
-ALLOWED = STAGES + ("presentation",)
+ALLOWED = STAGES + ("dedup", "evidence", "presentation")
 SOURCE = "timing.py"
 
 
@@ -131,18 +131,26 @@ def gaps(run, manifest):
 def summary(run, manifest):
     from metrics import summarize
 
-    events = summarize(run / "timing.metrics.jsonl")["stages"]
+    log = run / "timing.metrics.jsonl"
+    events = summarize(log)["stages"]
+    records = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     rows = []
     for stage in ALLOWED:
         slot = (manifest.get("timing") or {}).get(stage) or {}
         measured = slot.get("wallMs")
         observed = (events.get(stage) or {}).get("durationMs")
         observed = observed if isinstance(observed, (int, float)) else None
+        tasks = [row for row in records if row.get('stage') == stage and row.get('task')]
+        if tasks:
+            observed = round(sum(row['durationMs'] for row in tasks if type(row.get('durationMs')) in (int, float)), 3)
         rows.append({"stage": stage,
                      "status": "measured" if slot.get("source") == SOURCE and slot.get("endedAt") else "unknown",
                      "wallMs": measured if isinstance(measured, (int, float)) else "unknown",
                      "observedMs": observed if observed is not None else "unknown",
-                     "tasks": (events.get(stage) or {}).get("count", "unknown")})
+                     "tasks": len({row['task'] for row in tasks}) if tasks else (events.get(stage) or {}).get("count", "unknown"),
+                     "attempts": len(tasks) if tasks else (events.get(stage) or {}).get("count", "unknown"),
+                     "retries": sum(row.get('attempt', 1) > 1 for row in tasks) if tasks else "unknown",
+                     "failures": sum(row.get('status') != 'PASSED' for row in tasks) if tasks else "unknown"})
     measured_rows = [row for row in rows if row["status"] == "measured" and isinstance(row["wallMs"], (int, float))]
     slowest = max(measured_rows, key=lambda row: row["wallMs"], default=None)
     return {"stages": rows,

@@ -136,6 +136,41 @@ class SourceInputTests(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             mod.merge(self.root, self.run)
 
+    def test_authoritative_pdf_never_reads_or_queues_secondary(self):
+        pdf = self.run / 'prd.pdf'
+        pdf.write_bytes(b'frozen PDF')
+        (self.run / 'authority.md').write_text('用户已确认 PDF 为权威来源')
+        config = {'authoritativeSourceId': 'PDF', 'authorityEvidenceRef': 'authority.md',
+                  'sources': [{'sourceId': 'PDF', 'path': 'prd.pdf'},
+                              {'sourceId': 'MD', 'path': 'missing-secondary.md'}]}
+        selection = mod.select_sources(config, self.run)
+        self.assertEqual([row['status'] for row in selection['sources']], ['required', 'not_required'])
+        self.assertEqual(mod.select_sources(config, self.run), selection)
+        root = self.run / 'cases/source-collection/PDF'
+        with patch.object(mod, 'normalized', return_value=iter([('正文', {'page': 1, 'line': 1})])):
+            mod.prepare(pdf, 'PDF', root, 12000)
+        mod.check_selection(self.run, 'PDF', mod.digest(pdf.read_bytes()))
+        with self.assertRaisesRegex(ValueError, '未选中'):
+            mod.check_selection(self.run, 'MD', 'irrelevant')
+        self.assertFalse((self.run / 'cases/source-collection/MD').exists())
+        pdf.write_bytes(b'changed')
+        with self.assertRaisesRegex(ValueError, '已变化'):
+            mod.check_selection(self.run, 'PDF', mod.digest(pdf.read_bytes()))
+
+    def test_authority_requires_confirmation_and_explicit_gap_supplement(self):
+        (self.run / 'authority.md').write_text('确认')
+        (self.run / 'prd.pdf').write_bytes(b'PDF')
+        config = {'authoritativeSourceId': 'PDF', 'sources': [
+            {'sourceId': 'PDF', 'path': 'prd.pdf'}, {'sourceId': 'MD', 'path': 'prd.md'}]}
+        with self.assertRaisesRegex(ValueError, 'authorityEvidenceRef'):
+            mod.select_sources(config, self.run)
+        config.update(authorityEvidenceRef='authority.md', supplementSourceIds=['MD'])
+        with self.assertRaisesRegex(ValueError, 'gapReason'):
+            mod.select_sources(config, self.run)
+        config['gapReason'] = 'PDF 的异常条件引用 MD 附件'
+        selection = mod.select_sources(config, self.run)
+        self.assertEqual([row['status'] for row in selection['sources']], ['required', 'required'])
+
 
 if __name__ == '__main__':
     unittest.main()

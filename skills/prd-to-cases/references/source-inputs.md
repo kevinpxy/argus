@@ -4,7 +4,24 @@
 
 ## 1. 规范化和分片
 
-每个来源执行一次：
+先用 `source_inputs.py select --config <来源选择.json> --run <runDir>` 冻结来源选择。配置中的路径相对 runDir，绝对路径也可用：
+
+```json
+{
+  "authoritativeSourceId": "PRD-PDF",
+  "authorityEvidenceRef": "evidence/input-authority.md",
+  "sources": [
+    {"sourceId": "PRD-PDF", "path": "cases/sources/prd.pdf"},
+    {"sourceId": "SUPPLEMENT-MD", "path": "cases/sources/supplement.md"}
+  ]
+}
+```
+
+只有用户或已有冻结配置明确确认 PDF 为权威来源时才填 `authoritativeSourceId`，确认依据保存在 `authorityEvidenceRef` 指向的本 run 非空文件中。不凭扩展名推定权威。未确认时省略这两个字段，全部登记来源仍为必需。工具冻结 `cases/source-selection.json`，绑定选中来源的实际字节指纹。
+
+只为 `status=required` 的来源运行 prepare 和创建提取队列。确认权威 PDF 后，其他来源登记 `not_required`，不转换、不派发、不等待；主来源全文核验通过后立即进入影响分析。PDF 有实际缺口时，在选择配置中加 `supplementSourceIds` 和具体 `gapReason`，只补缺口所需来源。输入选择一旦冻结不能覆盖；后续发现需扩大来源范围时按输入变化创建新 run 并复用已核验的主来源快照。
+
+每个选中来源执行一次：
 
 ```text
 python3 <本技能>/scripts/source_inputs.py prepare --input <冻结来源> --source-id <ID> --out-dir <runDir>/cases/source-collection/<ID>
@@ -34,6 +51,6 @@ worker 只读取本片 packet，按 `resultContract` 为每个 blockId 填写 di
 python3 <本技能>/scripts/source_inputs.py merge --out-dir <runDir>/cases/source-collection/<ID> --run <runDir>
 ```
 
-工具拒绝缺片、重复/越界块、空处置理由及过期输入指纹，精确核对全部非空内容块都有处置。输出 `units.json` 和 `extraction.json` 是待核对候选；READY_FOR_REVIEW 只表示结构、全文块覆盖及引用可定位，不代表业务义务已批准。协调者按原文检查边界、合并等价义务并保留全部引用，给 units 的 obligationIds 补上最终义务映射；冲突、未知和无法读取的适用内容保持可见。
+工具拒绝未选中来源、缺片、重复/越界块、空处置理由及过期输入指纹，精确核对全部非空内容块都有处置。输出 `units.json` 和 `extraction.json` 是待核对候选；READY_FOR_REVIEW 只表示结构、全文块覆盖及引用可定位，不代表业务义务已批准。协调者按原文检查边界、合并等价义务并保留全部引用，给 units 的 obligationIds 补上最终义务映射；冲突、未知和无法读取的适用内容保持可见。
 
 来源中已有 AC 时关联原 AC；没有 AC 时来源条款直接形成测试义务，输入阶段不强制生成 AC 编号。现有基线需要的 RequirementAC 在义务核对后统一派生并绑定原文，供后续 AC→场景→用例校验；不把无 AC 文档退回手写 AC 表行绑定。`assemble_baseline.py rows/ac` 仅用于已有表行绑定的快捷路径，通用文档沿用上述候选和现有基线 schema 装配。最终仍通过原有来源覆盖、影响分析和人工用例评审门禁。

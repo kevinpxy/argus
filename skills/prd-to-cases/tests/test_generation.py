@@ -42,7 +42,7 @@ class GenerationTests(unittest.TestCase):
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "test.py").write_text(f"def test_case_{i}():\n    assert True\n")
         case = {"schemaVersion": 1, "caseId": f"C{i}", "scenarioIds": [f"S{i}"],
-                "suite": "api", "priority": "P0", "fixtures": [],
+                "title": "Submit request", "suite": "api", "priority": "P0", "fixtures": [],
                 "steps": [{"id": "step1", "action": "Submit request"}],
                 "assertions": [{"stepId": "step1", "expected": "Accepted"}],
                 "reviewStatus": "draft", "semanticReview": "draft",
@@ -60,6 +60,8 @@ class GenerationTests(unittest.TestCase):
             (directory / "test.py").unlink(missing_ok=True)
             (directory / "cases.json").write_text(json.dumps(receipt["cases"]))
             receipt["files"] = {"cases.json": generation.file_hash(directory / "cases.json")}
+            receipt["reviewChecks"] = {case["caseId"]: generation.review_check(case) for case in receipt["cases"]}
+            receipt["evidenceCheck"] = None
         receipt["resultHash"] = generation.digest({k: v for k, v in receipt.items() if k != "resultHash"})
         path = self.root / f"G{i}" / str(self.state["attempts"][f"G{i}"]) / "result.json"
         path.write_text(json.dumps(receipt))
@@ -305,7 +307,7 @@ class GenerationTests(unittest.TestCase):
             directory = self.root / f"G{index}" / "1"
             directory.mkdir(parents=True)
             case = {"schemaVersion": 1, "caseId": f"C{index}", "scenarioIds": [f"S{index}"],
-                    "suite": "api", "priority": "P0", "fixtures": [],
+                    "title": "Submit request", "suite": "api", "priority": "P0", "fixtures": [],
                     "steps": [{"id": "step1", "action": "Submit request"}],
                     "assertions": [{"stepId": "step1", "expected": "Accepted"}],
                     "reviewStatus": "draft", "semanticReview": "draft",
@@ -334,7 +336,7 @@ class GenerationTests(unittest.TestCase):
             directory = self.root / f"G{index}" / "1"
             directory.mkdir(parents=True)
             case = {"schemaVersion": 1, "caseId": f"C{index}", "scenarioIds": [f"S{index}"],
-                    "suite": "api", "priority": "P0", "fixtures": [],
+                    "title": "Submit request", "suite": "api", "priority": "P0", "fixtures": [],
                     "steps": [{"id": "step1", "action": "Submit request"}],
                     "assertions": [{"stepId": "step1", "expected": "Accepted"}],
                     "reviewStatus": "draft", "semanticReview": "draft",
@@ -365,6 +367,101 @@ class GenerationTests(unittest.TestCase):
         self.plan = json.loads(plan.read_text())
         self.state = json.loads(state.read_text())
         self.assertEqual(self.evaluate()["status"], "PASSED")
+
+    def pending_cases(self):
+        self.plan["phase"] = "cases"
+        for task in self.plan["tasks"]:
+            task["outputFiles"] = ["cases.json"]
+        self.reset_state()
+        case = self.complete(1)["cases"][0]
+        (self.root / "G1/1/result.json").unlink()
+        return case
+
+    def put_case(self, case):
+        (self.root / "G1/1/cases.json").write_text(json.dumps([case]))
+
+    def test_seal_enforces_review_budgets_before_writing_receipt(self):
+        original = self.pending_cases()
+        for field in ("title", "fixtures", "steps", "expected"):
+            case = copy.deepcopy(original)
+            if field == "title": case["title"] = "长" * 43
+            elif field == "fixtures": case["fixtures"] = ["已登录"] * 5
+            else:
+                count = 6 if field == "steps" else 11
+                case["steps"] = [{"id": f"s{i}", "action": "提交申请"} for i in range(count)]
+                case["assertions"] = [{"stepId": f"s{i}", "expected": "申请提交成功"} for i in range(count)]
+                if field == "expected":
+                    case["review"] = generation.review_row(case)
+                    case["review"]["steps"] = ["提交申请"]
+                    case["review"]["stepSources"] = [[f"s{i}" for i in range(count)]]
+            self.put_case(case)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "review text blocked.*" + field):
+                generation.seal(self.plan, self.state, self.root, "G1", [])
+            self.assertFalse((self.root / "G1/1/result.json").exists())
+
+    def test_grouped_review_sources_pass_and_tampered_checks_fail(self):
+        case = self.pending_cases()
+        case["steps"] = [{"id": f"s{i}", "action": "提交申请"} for i in range(6)]
+        case["assertions"] = [{"stepId": f"s{i}", "expected": "申请提交成功"} for i in range(6)]
+        case["review"] = {"caseId": "C1", "group": "申请", "title": "提交申请", "fixtures": [],
+                          "steps": ["提交申请"], "expected": ["申请提交成功"],
+                          "stepSources": [[f"s{i}" for i in range(6)]], "expectedSources": [list(range(6))]}
+        original = copy.deepcopy(case["review"])
+        for key, value in (("stepSources", [["missing"]]), ("expectedSources", [[0, 0]]),
+                           ("steps", ["GET /orders"]), ("stepSources", [])):
+            case["review"] = {**original, key: value}
+            self.put_case(case)
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "review"):
+                generation.seal(self.plan, self.state, self.root, "G1", [])
+        case["review"] = original
+        self.put_case(case)
+        generation.seal(self.plan, self.state, self.root, "G1", [])
+        receipt_path = self.root / "G1/1/result.json"
+        receipt = json.loads(receipt_path.read_text())
+        self.assertEqual(receipt["reviewChecks"]["C1"]["lines"]["steps"], {"actual": 1, "limit": 5})
+        self.assertIn("G1", self.evaluate()["completed"])
+        receipt["reviewChecks"]["C1"]["forbiddenText"] = "SKIPPED"
+        receipt["resultHash"] = generation.digest({k: v for k, v in receipt.items() if k != "resultHash"})
+        receipt_path.write_text(json.dumps(receipt))
+        with self.assertRaisesRegex(ValueError, "stale review checks"):
+            self.evaluate()
+
+    def test_seal_retry_never_resigns_changed_outputs_or_inputs(self):
+        case = self.pending_cases()
+        first = generation.seal(self.plan, self.state, self.root, "G1", [])
+        before = (self.root / "G1/1/result.json").read_bytes()
+        self.assertEqual(generation.seal(self.plan, self.state, self.root, "G1", []), first)
+        case["title"] = "Changed"
+        self.put_case(case)
+        with self.assertRaisesRegex(ValueError, "artifact hash mismatch"):
+            generation.seal_ready(self.plan, self.state, self.root, {})
+        self.assertEqual((self.root / "G1/1/result.json").read_bytes(), before)
+        self.state["planHash"] = "f" * 64
+        with self.assertRaisesRegex(ValueError, "stale generation state"):
+            generation.seal_ready(self.plan, self.state, self.root, {})
+        self.reset_state()
+        (self.root / "baseline.json").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "changed frozen input"):
+            generation.seal(self.plan, self.state, self.root, "G1", [])
+
+    def test_partial_retry_preserves_verified_cases_in_output_and_receipt(self):
+        case = self.pending_cases()
+        second = {**copy.deepcopy(case), "caseId": "C3", "title": "Second case"}
+        self.plan["tasks"][0]["caseIds"].append("C3")
+        self.reset_state()
+        (self.root / "G1/1/cases.json").write_text(json.dumps([case, second]))
+        generation.seal(self.plan, self.state, self.root, "G1", [])
+        self.state["attempts"]["G1"] = 2
+        self.state["retryCaseIds"] = {"G1": ["C3"]}
+        directory = self.root / "G1/2"; directory.mkdir()
+        second["title"] = "Corrected case"
+        (directory / "cases.json").write_text(json.dumps([second]))
+        generation.seal(self.plan, self.state, self.root, "G1", [])
+        receipt = json.loads((directory / "result.json").read_text())
+        self.assertEqual(json.loads((directory / "cases.json").read_text()), receipt["cases"])
+        self.assertEqual([item["title"] for item in receipt["cases"]], ["Submit request", "Corrected case"])
+        self.assertIn("G1", self.evaluate()["completed"])
+        self.assertEqual(generation.seal_ready(self.plan, self.state, self.root, {}), [])
 
     def test_cli_merge_refuses_partial_and_overwrite(self):
         plan = self.root / "plan.json"

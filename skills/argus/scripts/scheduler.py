@@ -166,9 +166,10 @@ class Queue:
                     # Ready time is observable from the queue: dependencies are
                     # the lower bound; the host can therefore separate queue
                     # delay from actual worker occupancy without guessing.
-                    ready_at = max(dependency_finished, default=now)
+                    ready_at = max([rows[tid].get('enqueuedAt', now)] + dependency_finished)
                     row = {'status': 'running', 'attempt': rows[tid]['attempt'] + 1,
                            'worker': worker, 'token': uuid.uuid4().hex, 'startedAt': now,
+                           'enqueuedAt': rows[tid].get('enqueuedAt', now),
                            'readyAt': ready_at, 'deadline': now + task.get('timeoutSeconds', 600), 'binding': binding}
                     rows[tid] = row
                     owner = {'runId': self.plan['runId'], 'taskId': tid, 'token': row['token']}
@@ -198,6 +199,7 @@ class Queue:
                     require(row['status'] == 'failed' and task.get('retrySafe', False), 'retry is not safe')
                     require(row['attempt'] < task.get('maxAttempts', 1), 'attempt budget exhausted')
                     row['status'] = 'pending'
+                    row['enqueuedAt'] = now
                 result = dict(row)
             elif operation == 'status':
                 result = {'tasks': rows, 'overdue': [tid for tid, r in rows.items()
@@ -217,13 +219,13 @@ class Queue:
                 from datetime import datetime, timezone
                 stage = self.plan['timingStage']
                 manifest_path = Path(run) / 'manifest.json'
-                with locked(Path(run) / '.manifest.lock'):
-                    manifest = read(manifest_path, {})
+                from timing import SOURCE, update
+                def measure(timing):
                     attempts = list(rows.values()) + state['history']
                     started = [r['startedAt'] for r in attempts if 'startedAt' in r]
                     if started:
                         slot = {'startedAt': datetime.fromtimestamp(min(started), timezone.utc).isoformat(),
-                                'source': 'scheduler.py',
+                                'source': SOURCE, 'probe': 'scheduler.py',
                                 'queueStateRef': str(self.state_path.resolve()),
                                 'queuePlanRef': str(self.plan_path.resolve())}
                         if all(r['status'] in ('completed', 'failed', 'cancelled') for r in rows.values()):
@@ -235,12 +237,19 @@ class Queue:
                             # 进度起止：阶段仍在进行，open 标记实际完成了多少任务
                             slot['progress'] = {'done': sum(r['status'] == 'completed' for r in rows.values()),
                                                 'total': len(rows)}
-                        timing = manifest.setdefault('timing', {})
-                        if stage == 'input':
+                        if stage == 'input' or (stage == 'dedup' and 'startMono' in timing.get(stage, {})):
                             timing.setdefault(stage, {}).setdefault('queues', {})[str(self.plan_path.resolve())] = slot
                         else:
                             timing[stage] = slot
-                        save(manifest_path, manifest)
+                        return slot
+                update(manifest_path, measure)
+                if operation == 'finish':
+                    from metrics import record
+                    record(Path(run) / 'timing.metrics.jsonl', stage, None,
+                           'PASSED' if outcome == 'completed' else 'FAILED',
+                           durationMs=round((now - row['startedAt']) * 1000, 3),
+                           task=task_id, attempt=row['attempt'], source='scheduler.py',
+                           usage=observed)
             return result
 
 
@@ -330,10 +339,14 @@ def main():
             plan = design_plan(source, a.run_id, a.concurrency, a.host_slots, a.budget_concurrency)
             run = next((parent for parent in a.source.resolve().parents if (parent / 'manifest.json').is_file()), None)
             require(run is not None, 'source must belong to a run with manifest.json')
+            if plan['tasks'][0]['taskType'] == 'source-extraction' and 'sourceId' in source:
+                from source_inputs import check_selection
+                check_selection(run, source['sourceId'], source.get('sourceHash'))
             plan['timingRun'] = str(run)
             plan['timingStage'] = ('presentation' if 'slices' in source else
                                    'input' if plan['tasks'][0]['taskType'] == 'source-extraction' else
-                                   'exploration' if plan['tasks'][0]['taskType'] == 'impact-exploration' else 'generation')
+                                   'exploration' if plan['tasks'][0]['taskType'] == 'impact-exploration' else
+                                   'dedup' if plan['tasks'][0]['taskType'] == 'case-dedup' else 'generation')
 
             with locked(a.plan.with_suffix('.lock')):
                 require(not a.plan.exists() or read(a.plan, {}) == plan, 'changed queue plan; use a new path')

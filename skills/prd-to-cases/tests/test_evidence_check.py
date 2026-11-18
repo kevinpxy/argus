@@ -1,10 +1,12 @@
 import importlib.util
 import json
 import tempfile
+import sys
 import unittest
 from pathlib import Path
 
 MODULE = Path(__file__).resolve().parents[1] / "scripts/evidence_check.py"
+sys.path.insert(0, str(MODULE.parent))
 spec = importlib.util.spec_from_file_location("evidence_check", MODULE)
 evidence_check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(evidence_check)
@@ -61,6 +63,22 @@ class EvidenceCheckTest(unittest.TestCase):
             result = evidence_check.check(Path(tmp))
         self.assertEqual(result["status"], "BLOCKED")
         self.assertTrue(any("未关联证据" in gap for gap in result["gaps"]))
+
+    def test_each_step_and_assertion_needs_registered_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); cases = root / "cases"; cases.mkdir()
+            (cases / "evidence-scope.json").write_text(json.dumps({"scenarios": [{"scenarioId": "S", "requiredEvidence": ["backend"], "notApplicable": [{"type": "frontend", "reason": "API only"}, {"type": "path", "reason": "API only"}]}]}))
+            (cases / "backend-evidence.json").write_text(json.dumps([{"status": "confirmed", "controllerRef": "c:1"}]))
+            case = {"caseId": "C", "scenarioIds": ["S"], "steps": [{"evidenceRefs": ["c:1"]}, {}], "assertions": [{"evidenceRefs": ["unknown:1"]}]}
+            result = evidence_check.validate_cases(root, [case])
+            self.assertEqual(result["status"], "BLOCKED")
+            self.assertTrue(any("steps[1]" in gap for gap in result["gaps"]))
+            self.assertTrue(any("unknown:1" in gap for gap in result["gaps"]))
+            case["steps"][1] = {"status": "not_applicable", "reason": "Close local test client"}
+            case["assertions"][0]["evidenceRefs"] = ["c:1"]
+            self.assertEqual(evidence_check.validate_cases(root, [case])["status"], "PASSED")
+            case["steps"][1].pop("reason")
+            self.assertEqual(evidence_check.validate_cases(root, [case])["status"], "BLOCKED")
 
 
 if __name__ == "__main__":

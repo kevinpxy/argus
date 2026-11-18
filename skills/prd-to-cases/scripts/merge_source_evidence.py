@@ -72,7 +72,7 @@ def normalize(kind, rows, baseline_sha, input_hash, source_path):
         result.append(item)
     return result
 
-def merge(directory: Path, out: Path, *, baseline_sha="", input_hash=""):
+def build_bundle(directory: Path, *, baseline_sha="", input_hash=""):
     raw = {kind: load(directory / name) for kind, name in ARTIFACTS.items()}
     calculated_input = input_hash or digest({key: raw[key] for key in ARTIFACTS})
     all_items = {}
@@ -101,8 +101,67 @@ def merge(directory: Path, out: Path, *, baseline_sha="", input_hash=""):
         "conflicts": sorted(set(conflicts)),
         "sourceFiles": {kind: ARTIFACTS[kind] for kind in ARTIFACTS},
     }
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps(bundle, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return bundle
+
+
+def write_json(path, value):
+    content = json.dumps(value, ensure_ascii=False, indent=2) + "\n"
+    if not path.is_file() or path.read_text(encoding="utf-8") != content:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+
+def merge(directory: Path, out: Path, *, baseline_sha="", input_hash=""):
+    bundle = build_bundle(directory, baseline_sha=baseline_sha, input_hash=input_hash)
+    write_json(out, bundle)
+    return bundle
+
+
+def policy_hash():
+    directory = Path(__file__).resolve().parent
+    return digest({name: digest_bytes((directory / name).read_bytes())
+                   for name in ("merge_source_evidence.py", "evidence_check.py")})
+
+
+def source_hashes(directory):
+    return {name: digest_bytes((directory / name).read_bytes()) if (directory / name).is_file() else None
+            for name in (*ARTIFACTS.values(), "evidence-scope.json")}
+
+
+def validate_sources(run):
+    from evidence_check import check
+    result = check(run, required=True, include_cases=False)
+    if result["status"] != "PASSED":
+        raise ValueError("evidence freeze blocked: " + "; ".join(result["gaps"]))
+
+
+def freeze(run: Path, *, baseline_sha="", input_hash=""):
+    """Validate raw evidence before generation; unchanged inputs keep bundle bytes."""
+    run = Path(run); directory = run / "cases"
+    validate_sources(run)
+    bundle = merge(directory, directory / "evidence-bundle.json",
+                   baseline_sha=baseline_sha, input_hash=input_hash)
+    receipt = {"schemaVersion": 1, "status": "PASSED", "sourceHashes": source_hashes(directory),
+               "policyHash": policy_hash(), "baselineSha": baseline_sha,
+               "inputHash": bundle["inputHash"], "bundleHash": digest(bundle)}
+    write_json(directory / "evidence-freeze.json", receipt)
+    return bundle
+
+
+def require_frozen(run: Path, *, baseline_sha=None, input_hash=None):
+    """Verify the index against raw facts, never a saved PASSED flag alone."""
+    run = Path(run); directory = run / "cases"
+    receipt = json.loads((directory / "evidence-freeze.json").read_text(encoding="utf-8"))
+    bundle = json.loads((directory / "evidence-bundle.json").read_text(encoding="utf-8"))
+    baseline = receipt.get("baselineSha") if baseline_sha is None else baseline_sha
+    identity = receipt.get("inputHash") if input_hash is None else input_hash
+    expected = build_bundle(directory, baseline_sha=baseline, input_hash=identity)
+    wanted = {"schemaVersion": 1, "status": "PASSED", "sourceHashes": source_hashes(directory),
+              "policyHash": policy_hash(), "baselineSha": baseline,
+              "inputHash": expected["inputHash"], "bundleHash": digest(expected)}
+    if receipt != wanted or bundle != expected:
+        raise ValueError("stale or tampered evidence freeze; freeze evidence before generation")
+    validate_sources(run)
     return bundle
 
 def main():
@@ -111,8 +170,14 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--baseline-sha", default="")
     parser.add_argument("--input-hash", default="")
+    parser.add_argument("--freeze", action="store_true", help="validate and freeze the run cases directory before generation")
     args = parser.parse_args()
-    result = merge(args.directory, args.out, baseline_sha=args.baseline_sha, input_hash=args.input_hash)
+    if args.freeze:
+        if args.directory.name != "cases" or args.out.resolve() != (args.directory / "evidence-bundle.json").resolve():
+            parser.error("--freeze requires RUN/cases and --out RUN/cases/evidence-bundle.json")
+        result = freeze(args.directory.parent, baseline_sha=args.baseline_sha, input_hash=args.input_hash)
+    else:
+        result = merge(args.directory, args.out, baseline_sha=args.baseline_sha, input_hash=args.input_hash)
     print(json.dumps({"status": "PASSED", "evidence": sum(len(result[k]) for k in ("frontend", "backend", "pathMatrix", "variants")), "conflicts": len(result["conflicts"])}, ensure_ascii=False))
 
 if __name__ == "__main__":

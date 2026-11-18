@@ -9,6 +9,24 @@ SCRIPT = Path(__file__).resolve().parents[1] / "scripts/timing.py"
 
 
 class TimingTest(unittest.TestCase):
+    def test_dedup_and_evidence_commands_are_measured(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run / 'manifest.json').write_text('{}')
+            for stage in ('dedup', 'evidence'):
+                result = subprocess.run([sys.executable, str(SCRIPT), str(run), 'run',
+                                         '--stage', stage, '--exec', sys.executable, '-c',
+                                         'from pathlib import Path; Path(' + repr(str(run / stage)) + ').write_text("executed")'],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual((run / stage).read_text(), 'executed')
+            result = subprocess.run([sys.executable, str(SCRIPT), str(run), 'summary', '--json'],
+                                    capture_output=True, text=True, check=True)
+            rows = {row['stage']: row for row in json.loads(result.stdout)['stages']}
+            for stage in ('dedup', 'evidence'):
+                self.assertEqual(rows[stage]['status'], 'measured')
+                self.assertGreater(rows[stage]['observedMs'], 0)
+
     def test_run_records_real_command_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)
