@@ -67,7 +67,7 @@ Web 与移动端目标配置按 [私有工作区](../setup-argus/references/stor
 
 设计计时分开记录 `input`、`exploration`、`generation`、`evidence` 和 `presentation`。异步工作用真实 scheduler claim/finish。证据冻结及最终核验用 `timing.py <runDir> run --stage evidence --exec <实际命令>`。输入选择按 prd-to-cases 的 source-inputs 契约，只为当前必需来源创建队列。每阶段失败也记录结束和实际结果，保留 unknown，不后补或套用固定分钟预算。
 
-仅设计交付前运行 `python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete`。该入口统一核对基线、调度、断言、展示、形式化路由证据及计时，通过后原子写入 design_completed；不需要人工批准、页面地图或 runner discovery。
+仅设计交付前运行 `python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete`。该入口统一核对基线、调度、断言、展示、形式化路由证据及计时，通过后原子写入 design_completed；不需要人工批准、页面地图或 runner discovery。严禁在 `runDir` 自建批量生成脚本（如 `scripts/build_cases.py`）绕过分片与门禁，也不得手工改写 `manifest.json` 伪造 `design_completed`；最终向用户交付时必须附上 `phase_gate.py <runDir> --phase design --complete` 的实际 `PASSED` 输出。
 
 ## 4. 交给人工评审
 

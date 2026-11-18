@@ -112,6 +112,21 @@ class NotesCheckTest(unittest.TestCase):
         strict = run(self.root, '--strict')
         self.assertEqual(strict.returncode, 0)
 
+    def test_missing_notes_json_with_cases_blocks(self):
+        (self.root / 'cases/presentation').mkdir()
+        result = run(self.root)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('缺少 cases/notes.json', result.stdout)
+
+    def test_missing_inputs_with_empty_notes_blocks(self):
+        (self.root / 'manifest.json').write_text(
+            json.dumps({'inputs': {'missing': [{'ref': 'proto.html', 'reason': '未提供'}]}}),
+            encoding='utf-8')
+        self.write([])
+        result = run(self.root)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('manifest.inputs.missing', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

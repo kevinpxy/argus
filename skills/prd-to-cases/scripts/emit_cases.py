@@ -44,16 +44,30 @@ def convert(text, ac_ids=None, review=None):
         groups[case_id].append(raw)
     if not order:
         raise ValueError("用例表为空")
-    cases = [build(groups[case_id], ac_ids) for case_id in order]
+    cases, build_errors = [], []
+    for case_id in order:
+        try:
+            cases.append(build(groups[case_id], ac_ids))
+        except ValueError as exc:
+            msg = str(exc)
+            build_errors.append(msg if case_id in msg else f"{case_id}: {msg}")
+    if build_errors:
+        raise ValueError("; ".join(build_errors))
     if isinstance(review, dict):
         review = review["cases"]
     if review is not None:
         if (not isinstance(review, list) or any(not isinstance(row, dict) for row in review)
                 or [row.get("caseId") for row in review] != order):
             raise ValueError("review caseIds must match TSV order")
+    review_errors = []
     for index, case in enumerate(cases):
         case["review"] = review[index] if review is not None else review_row(case)
-        review_check(case, require_group=review is not None)
+        try:
+            review_check(case, require_group=review is not None)
+        except ValueError as exc:
+            review_errors.append(str(exc))
+    if review_errors:
+        raise ValueError("; ".join(review_errors))
     return cases
 
 

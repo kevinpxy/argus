@@ -90,6 +90,29 @@ def contract_traps(case, task):
         extra = cited - set(allowed)
         if extra:
             raise ValueError(case["caseId"] + ": AC outside this slice: " + ",".join(sorted(extra)))
+    title = str(case.get("title") or "").strip()
+    fixtures = case.get("fixtures") or []
+    if title and isinstance(fixtures, list) and [str(x).strip() for x in fixtures] == [title]:
+        raise ValueError(case["caseId"] + ": fixtures duplicates title")
+    for step in case.get("steps") or []:
+        action = str(step.get("action") or "").strip()
+        if (action == "准备：流程实例与审批账号已就绪"
+                or action.startswith("执行场景：")
+                or action.startswith("准备测试数据：")):
+            raise ValueError(case["caseId"] + ": placeholder step action: " + action)
+        for ref in step.get("evidenceRefs") or []:
+            _check_evidence_span(case["caseId"], ref)
+    for assertion in case.get("assertions") or []:
+        for ref in assertion.get("evidenceRefs") or []:
+            _check_evidence_span(case["caseId"], ref)
+
+
+def _check_evidence_span(case_id, ref):
+    matched = re.search(r":(\d+)-(\d+)$", str(ref).strip())
+    if matched:
+        start, end = int(matched.group(1)), int(matched.group(2))
+        if end >= start and (end - start + 1) > 80:
+            raise ValueError(f"{case_id}: coarse evidence span > 80 lines: {ref}")
 
 
 def review_row(case):

@@ -411,8 +411,11 @@ class Gate:
             if self.need(valid,
                          '评审表应按计划逐片派发，单次产出超过一片容量'):
                 for row in shards:
-                    self.need(row.get('status') == 'completed' and isinstance(row.get('agentId'), str) and bool(row['agentId'].strip()),
+                    agent_id = row.get('agentId') if isinstance(row.get('agentId'), str) else ''
+                    self.need(row.get('status') == 'completed' and bool(agent_id.strip()),
                               '评审表分片缺少完成回执')
+                    self.need(agent_id.strip().lower() != 'coordinator',
+                              '评审表分片不能由 coordinator 冒充子 Agent 回执')
         prompt_hash = hashlib.sha256(prompt_text().encode('utf-8')).hexdigest()
         self.need(receipt.get('promptHash') == prompt_hash, '固定提示词哈希不一致')
         required = artifact_refs(round_id)

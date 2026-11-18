@@ -121,7 +121,7 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 
 ## 完成条件
 
-交付前必须运行 `python3 <本技能>/../argus/scripts/phase_gate.py <runDir> --phase design --complete`；它通过后才写 design_completed。用例及评审表派发使用 scheduler.prepare/claim/finish，领取和回收自动记录计时。输入与影响探索仍在真实开始/结束边界 stamp；缺失就记 unknown 并保持未完成，不在结束后补打。仅设计终点不要求人工批准、页面地图或 runner discovery。
+交付前必须运行 `python3 <本技能>/../argus/scripts/phase_gate.py <runDir> --phase design --complete`；它通过后才写 design_completed。严禁在 `runDir` 自建批量生成脚本（如 `scripts/build_cases.py`）绕过分片、去重或门禁，也不得手工改写 `manifest.json` 冒充完成；最终交付时须附上该命令的实际 `PASSED` 输出。用例及评审表派发使用 scheduler.prepare/claim/finish，领取和回收自动记录计时。输入与影响探索仍在真实开始/结束边界 stamp；缺失就记 unknown 并保持未完成，不在结束后补打。仅设计终点不要求人工批准、页面地图或 runner discovery。
 
 - 完成：每个场景可追到已确认的 PRD、业务规则或影响义务，全部必需用例有有效断言，范围内义务预期明确且影响门禁通过，`coverage_check.py`、`assertion_check.py`、`notes_check.py` 和 `evidence_check.py` 无未处置缺口且规则-义务、组合矩阵、基线差集三项覆盖率均达标，JSON 与人工评审表一致；`deliverables/` 中恰有一个命名的「功能名称用例(V版本).xlsx」且与 `cases/cases.xlsx` 同字节。
 - 已有缺口（包括历史评审表对比出的缺失）只允许两种处置：本轮补齐，或由调用方决定不补并在 `coverage-matrix.json`、`history-diff.md` 写明结论与下一轮去向；不追写即视为未完成。

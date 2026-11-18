@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-MAX_CASES = 7
+MAX_CASES = 4
 CASE_FILES = ("cases.json", "scenarios.json", "acs.json", "impact-analysis.json")
 
 
@@ -169,6 +169,7 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units, ev
     assigned += "title≤2 行，fixtures≤4 行，steps≤5 行，expected≤10 行；按实际列宽换行计算，不接受密度例外。\n"
     assigned += "不得为迎合评审表行数预算而删减 rows.tsv 中的前置条件、验证步骤或断言，也不得把前置条件缩写成短标签。\n"
     assigned += "完整正文自然满足预算且不含禁用词时可沿用 1:1 映射；否则保留完整 rows.tsv，并通过 emit_cases --review 提供合并后的业务评审文案（含非空 group 场景名称）和 stepSources/expectedSources。\n"
+    assigned += "TSV 填写提示：scenarioId/title/priority/suite/spec/fixtures 仅在每个 caseId 的首行填写，后续步骤行留空即可，避免重复填写不一致或列数错位。\n"
     assigned += "seal 将重用渲染器检查来源映射、禁用词、行数和密度，并把实际检查结果写入 result.json.reviewChecks。\n\n"
     assigned += "```json\n" + dump({"reviewBudgets": review, "requiredChecks": ["sourceMappings", "forbiddenText", "density"]}) + "\n```\n\n"
     if evidence is not None:

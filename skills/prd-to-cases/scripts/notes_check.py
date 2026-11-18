@@ -89,13 +89,22 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
               'notes': len(notes), 'counts': {}, 'gaps': [], 'warnings': []}
     result['gaps'].extend(f'组合未知项必须写进待确认事项：{ref}'
                           for ref in missing_combination_refs(run_dir, notes if structured else []))
-    if formal_blocked(read_json(run_dir / 'manifest.json')) and (
+    manifest = read_json(run_dir / 'manifest.json')
+    if formal_blocked(manifest) and (
             not structured or not any(is_formal_pending(note) for note in notes)):
         result['gaps'].append('形式化路由 BLOCKED 未进入待确认事项')
     if not notes:
-        # 缺材料不算收口失败：新 run 仍应在生成阶段写 cases/notes.json（哪怕 notes: []），
-        # 这里只提示，避免把尚未装配的 run 判成 BLOCKED。
-        result['warnings'].append('没有找到待确认材料：新 run 需写 cases/notes.json（没有事项也写 notes: []）')
+        missing_inputs = ((manifest or {}).get('inputs') or {}).get('missing') or []
+        if isinstance(missing_inputs, list) and missing_inputs:
+            result['gaps'].append('manifest.inputs.missing 存在缺失来源但待确认事项为空')
+        has_design_flow = ((run_dir / 'cases' / 'generation' / 'plan.json').is_file()
+                           or (run_dir / 'cases' / 'presentation').is_dir())
+        if not structured and has_design_flow:
+            result['gaps'].append('缺少 cases/notes.json（即使无待确认事项也必须显式写入 {"notes": []}）')
+        else:
+            # 缺材料不算收口失败：新 run 仍应在生成阶段写 cases/notes.json（哪怕 notes: []），
+            # 这里只提示，避免把尚未装配的 run 判成 BLOCKED。
+            result['warnings'].append('没有找到待确认材料：新 run 需写 cases/notes.json（没有事项也写 notes: []）')
         return result
     cases = read_json(run_dir / 'cases' / 'cases.json') or []
     if isinstance(cases, dict):

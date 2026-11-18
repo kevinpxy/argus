@@ -210,7 +210,12 @@ def command_cover(run, prd, acs_name):
     cited = set()
     for item in acs if isinstance(acs, list) else []:
         for part in str(item.get("sourceRef", "")).split(";"):
-            cited.add(part.strip().removeprefix("run://"))
+            ref = part.strip().removeprefix("run://")
+            if ref:
+                cited.add(ref)
+                matched = re.fullmatch(r"(.+):(\d+)-(\d+)", ref)
+                if matched and matched.group(2) == matched.group(3):
+                    cited.add(f"{matched.group(1)}:{matched.group(2)}")
     missing = [ref for ref in must if ref not in cited]
     if missing:
         raise ValueError("Must/校验行没有 AC: " + ", ".join(missing))

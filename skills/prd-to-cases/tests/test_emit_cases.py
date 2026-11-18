@@ -45,6 +45,72 @@ class EmitCasesTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "s2: missing assertion"):
             emit_cases.convert(text)
 
+    def test_convert_aggregates_errors_across_all_cases(self):
+        text = "\n".join([
+            HEADER,
+            row(caseId="C1", scenarioId="S1", title="甲驳回", priority="P0", suite="ui",
+                spec="reject.spec.ts", stepId="s1", action="甲打开待办", expected="看到待办"),
+            row(caseId="C1", stepId="s2", action="甲驳回"),
+            row(caseId="C2", scenarioId="S2", title="乙通过", priority="P0", suite="ui",
+                spec="approve.spec.ts", stepId="s1", action="乙审批"),
+        ]) + "\n"
+        with self.assertRaises(ValueError) as ctx:
+            emit_cases.convert(text)
+        msg = str(ctx.exception)
+        self.assertIn("C1", msg)
+        self.assertIn("C2", msg)
+
+        budget_text = "\n".join([
+            HEADER,
+            row(caseId="C1", scenarioId="S1", title="长" * 43, priority="P0", suite="ui",
+                spec="reject.spec.ts", stepId="s1", action="甲驳回", expected="待办消失"),
+            row(caseId="C2", scenarioId="S2", title="宽" * 43, priority="P0", suite="ui",
+                spec="approve.spec.ts", stepId="s1", action="乙通过", expected="流转完成"),
+        ]) + "\n"
+        with self.assertRaises(ValueError) as ctx2:
+            emit_cases.convert(budget_text)
+        msg2 = str(ctx2.exception)
+        self.assertIn("C1", msg2)
+        self.assertIn("C2", msg2)
+
+    def test_placeholder_template_cases_are_blocked(self):
+        tpl_step = "\n".join([
+            HEADER,
+            row(caseId="C1", scenarioId="S1", title="开关默认关闭", priority="P0", suite="ui",
+                fixtures="流程模型开关处于默认状态", stepId="s1", kind="setup",
+                action="准备：流程实例与审批账号已就绪", exemption="准备数据"),
+            row(caseId="C1", stepId="s2", action="执行场景：开关默认关闭", expected="开关默认关闭"),
+        ]) + "\n"
+        with self.assertRaisesRegex(ValueError, "placeholder step action"):
+            emit_cases.convert(tpl_step)
+
+        dup_fix = "\n".join([
+            HEADER,
+            row(caseId="C1", scenarioId="S1", title="开关默认关闭", priority="P0", suite="ui",
+                fixtures="开关默认关闭", stepId="s1", action="进入流程模型设置", expected="开关默认关闭"),
+        ]) + "\n"
+        with self.assertRaisesRegex(ValueError, "fixtures duplicates title"):
+            emit_cases.convert(dup_fix)
+
+        prep_tpl = "\n".join([
+            HEADER,
+            row(caseId="C1", scenarioId="S1", title="开关默认关闭", priority="P0", suite="ui",
+                fixtures="配置人已登录", stepId="s1", kind="setup",
+                action="准备测试数据：配置人已登录", exemption="准备环境"),
+            row(caseId="C1", stepId="s2", action="进入流程模型设置", expected="开关默认关闭"),
+        ]) + "\n"
+        with self.assertRaisesRegex(ValueError, "placeholder step action"):
+            emit_cases.convert(prep_tpl)
+
+        coarse_ev = "\n".join([
+            HEADER,
+            row(caseId="C1", scenarioId="S1", title="开关默认关闭", priority="P0", suite="ui",
+                fixtures="配置人已登录", stepId="s1", action="进入流程模型设置",
+                expected="开关默认关闭", evidence="run://cases/sources/prd.md:149-400"),
+        ]) + "\n"
+        with self.assertRaisesRegex(ValueError, "coarse evidence span"):
+            emit_cases.convert(coarse_ev)
+
     def test_rows_become_a_sealed_case(self):
         cases = emit_cases.convert(self.sample().replace("reject.spec.ts", ""), ["AC-1"])
         self.assertNotIn("automationRef", cases[0])
