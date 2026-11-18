@@ -81,7 +81,7 @@ def classify(row, thresholds):
         raise ValueError("判断概率无效")
     if probabilities["equivalent"] >= thresholds["equivalent"]:
         return "merge"
-    if probabilities["distinct"] >= thresholds["distinct"]:
+    if probabilities["distinct"] > thresholds["distinct"]:
         return "keep"
     return "uncertain"
 

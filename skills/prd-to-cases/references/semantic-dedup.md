@@ -12,7 +12,7 @@
 
 每个 worker 只读冻结计划、本任务涉及的完整用例及其可定位 AC、场景、instance 和来源证据。任务包提供这些证据的精确路径、实际工具和 120 秒单命令硬超时。按计划中的 question 和 thresholds 构造结构化 state；每对完整给出前置、角色、顺序操作、决策条件、状态变化、断言、副作用及来源，证据未知明确标 unknown。关联 ID 不同本身不证明业务不同。
 
-对本片全部独立用例对批量调用 `jev_ask`，每对独立判断 `equivalent`、`distinct`、`uncertain`。每道题的 instructions 必须明确指向 state 中该对的路径或双方 ID，不能只靠 questionId 绑定主体；其完整 state 带双方按位置对应的步骤与断言及来源证据。只有每个对应步骤业务含义等价才选择 equivalent。题目、选项和阈值只在 decision-router 的 `references/questions.json` 维护，以本轮计划快照为准。读取完整概率分布；当前自动合并阈值为 0.95、明确独立阈值为 0.80；合并门槛尚未用本项目标注样本校准，模型概率不等于实测准确率。只有达到等价阈值且证据充分的判断允许进入自动合并，独立业务结果保留，低置信或证据冲突保留为不确定。
+对本片全部独立用例对批量调用 `jev_ask`，每对独立判断 `equivalent`、`distinct`、`uncertain`。每道题的 instructions 必须明确指向 state 中该对的路径或双方 ID，不能只靠 questionId 绑定主体；其完整 state 带双方按位置对应的步骤与断言及来源证据。只有每个对应步骤业务含义等价才选择 equivalent。题目、选项和阈值只在 decision-router 的 `references/questions.json` 维护，以本轮计划快照为准。读取完整概率分布；等价概率至少为 0.95 才可自动合并，不同概率严格大于 0.5 时保留为独立用例；合并门槛尚未用本项目标注样本校准，模型概率不等于实测准确率。只有达到等价阈值且证据充分的判断允许进入自动合并，独立业务结果保留，低置信或证据冲突保留为不确定。
 
 worker 仅写 `cases/dedup/results/<taskId>.json` 和任务独占的真实模型响应。回执格式：
 
