@@ -90,8 +90,11 @@ class Gate:
     def design(self) -> None:
         """Design completion excludes approval and execution-only artifacts."""
         from verify_all import case_gates, draft_gaps
+        from notes_check import pending_combinations
 
         self.gaps.extend(draft_gaps(self.run_dir, None))
+        self.gaps.extend(f"验收预期待确认：{item['sourceRef']}"
+                         for item in pending_combinations(self.run_dir))
         self.dispatch()
         self._assertion_quality()
         self._pending_items()
@@ -231,7 +234,7 @@ class Gate:
         self._assertion_quality()
         self._pending_items()
 
-    def _coverage_closed(self) -> None:
+    def _coverage_closed(self, *, for_review=False) -> None:
         """覆盖闭合：形态轴、组合定论、越界签署、覆盖率阈值统一交给 coverage_check。"""
         from coverage_check import check
 
@@ -258,7 +261,7 @@ class Gate:
         entry = (self.manifest or {}).get("cases")
         if isinstance(entry, dict) and entry.get("historyBaseline"):
             baseline = safe_path(self.run_dir, str(entry["historyBaseline"]))
-        result = check(self.run_dir, baseline, True, False, False)
+        result = check(self.run_dir, baseline, for_review=for_review)
         for gap in result["gaps"]:
             self.gaps.append("用例覆盖未闭合：" + gap)
 
@@ -359,12 +362,13 @@ class Gate:
     def presentation(self) -> None:
         """评审表发布前验证固定提示词、输入输出哈希及业务文案检查。"""
         from render_review_table import load_run, presentation_issues
-        from notes_check import formal_blocked, formal_note_visible
+        from notes_check import formal_blocked, formal_note_visible, missing_combination_refs
+        from decision_table import TABLE
 
         if not self.need(isinstance(self.manifest, dict), '缺少 manifest.json'):
             return
         self._impact_completeness()
-        self._coverage_closed()
+        self._coverage_closed(for_review=True)
         self._assertion_quality()
         self._pending_items()
         round_id = str((self.manifest.get('presentation') or {}).get('round', '1'))
@@ -426,14 +430,20 @@ class Gate:
         report_path = self.run_dir / 'cases/dedup-report.json'
         has_dedup = report_path.is_file()
         blocked = formal_blocked(self.manifest)
-        if has_dedup or blocked:
+        mapping = {}
+        if has_dedup or blocked or (self.run_dir / TABLE).is_file():
             mapping = read_json(safe_path(self.run_dir, f'{base}/mapping.json')) or {}
-            if has_dedup:
-                self.need(mapping.get('dedupReportHash') == file_hash(report_path),
-                          '去重报告与渲染时不一致，重新生成评审表')
-            if blocked:
-                self.need(formal_note_visible(mapping),
-                          '形式化路由 BLOCKED 必须在待确认事项工作表中可见')
+        if has_dedup:
+            self.need(mapping.get('dedupReportHash') == file_hash(report_path),
+                      '去重报告与渲染时不一致，重新生成评审表')
+        if blocked:
+            self.need(formal_note_visible(mapping),
+                      '形式化路由 BLOCKED 必须在待确认事项工作表中可见')
+        visible_notes = [row for row in mapping.get('notes') or [] if isinstance(row, dict)
+                         and row.get('sheet') == '待确认事项'
+                         and type(row.get('row')) is int and row['row'] >= 2]
+        self.gaps.extend(f'组合未知项必须在待确认事项工作表中可见：{ref}'
+                         for ref in missing_combination_refs(self.run_dir, visible_notes))
         content = read_json(safe_path(self.run_dir, f'{base}/content.json'))
         if content is not None:
             for issue in presentation_issues(content, load_run(self.run_dir)):

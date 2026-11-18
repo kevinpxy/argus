@@ -50,14 +50,13 @@ from openpyxl import Workbook
 from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
-from notes_check import UNRESOLVED_DISPOSITIONS
+from notes_check import PENDING_DISPOSITIONS
 
 RESULTS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
 HEAD_MAIN = ['场景名称', '用例标题', '前置条件', '操作步骤', '预期结果', '测试结果']
 WIDTH_MAIN = [18, 44, 34, 42, 44, 14]
 HEAD_NOTES = ['类别', '待确认内容', '建议处理']
 WIDTH_NOTES = [22, 64, 50]
-PENDING_DISPOSITIONS = ('decision', *UNRESOLVED_DISPOSITIONS)
 NOTE_DISPOSITIONS = (*PENDING_DISPOSITIONS, 'resolved_by_code', 'assumption')
 THIN = Side(style='thin', color='BFBFBF')
 BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
@@ -97,7 +96,7 @@ TECHNICAL = re.compile(
 )
 
 
-def presentation_issues(content, source):
+def presentation_issues(content, source, require_group=True):
     """检查评审密度和疑似技术泄漏；业务必要性由主 Agent 对照来源复核。
 
     source 保留给调用方传入的冻结用例；主表不因 suite 放行接口细节。
@@ -105,6 +104,10 @@ def presentation_issues(content, source):
     del source
     issues = []
     for row in content['cases']:
+        if require_group:
+            group = row.get('group')
+            if not isinstance(group, str) or not group.strip() or group.strip() == '填写业务分组':
+                issues.append(f"{row['caseId']} group: 场景名称不能为空")
         density = row.get('densityExceptions') or {}
         if not isinstance(density, dict):
             issues.append(f"{row['caseId']}: densityExceptions 必须按字段记录")
@@ -515,22 +518,29 @@ def render_notes(wb, notes):
 def render_dedup(wb, report, units, sheet_rows):
     if report is None:
         return []
-    original = {case['caseId']: case for case in report['sourceCases']}
     positions = {unit['case']['caseId']: row for unit, row in zip(units, sheet_rows)}
     merged = report['mergedInto']
     entries = []
+    annotations = {}
     for decision in report['decisions']:
-        if decision['disposition'] != 'uncertain':
+        if decision['disposition'] != 'uncertain' or 'screeningRule' in decision:
             continue
         left, right = decision['caseIds']
         rows = sorted({positions[merged.get(case_id, case_id)] for case_id in (left, right)
                        if merged.get(case_id, case_id) in positions})
         if len(rows) == 2:
-            cell = wb['用例主表'].cell(rows[0], 2)
-            cell.comment = Comment(f'疑似重复项：第 {rows[1]} 行', 'Argus')
-            cell.fill = PatternFill('solid', fgColor='FFF2CC')
+            label = '疑似重复项' if decision.get('probabilities') is not None else '语义判重未完成'
+            annotations.setdefault(rows[0], {}).setdefault(label, set()).add(rows[1])
         entries.append({'caseIds': [left, right], 'disposition': 'uncertain',
                         'sheet': '用例主表', 'rows': rows})
+    for row, related in annotations.items():
+        lines = []
+        for label, targets in sorted(related.items()):
+            row_numbers = '、'.join(map(str, sorted(targets)))
+            lines.append(f'{label}：第 {row_numbers} 行')
+        cell = wb['用例主表'].cell(row, 2)
+        cell.comment = Comment('\n'.join(lines), 'Argus')
+        cell.fill = PatternFill('solid', fgColor='FFF2CC')
     return entries
 
 

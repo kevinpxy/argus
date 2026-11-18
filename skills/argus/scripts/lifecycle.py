@@ -12,6 +12,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "prd-to-cases/scripts"))
 from generation import digest, file_hash, path_names, publish_bytes, require, safe_path, unique, validate_case
+from notes_check import pending_combinations
 
 
 @contextmanager
@@ -45,6 +46,8 @@ def human_evidence(run, reference, expected_hash, decision, scope):
 def approved_cases(run, manifest):
     require(manifest.get("state") not in ("awaiting_case_review", "awaiting_user"),
             "pending human response conflicts with approval")
+    pending = pending_combinations(run)
+    require(not pending, "当前基线仍有验收预期待确认：" + ", ".join(item["sourceRef"] for item in pending))
     cases = read(run, "cases/cases.json")
     require(isinstance(cases, list) and cases, "missing approved cases")
     require(all(c.get("reviewStatus") == "approved"

@@ -246,8 +246,8 @@ class CheckTest(unittest.TestCase):
         errors = json.loads(run(self.root).stdout)["errors"]
         self.assertTrue(any("必须写 risk" in item for item in errors), errors)
 
-    def test_low_risk_unknown_folds_into_an_assumption(self):
-        build(self.root, [row("原审批人", "重新发起", "unknown", risk="low",
+    def test_explicitly_non_impacting_unknown_requires_an_assumption(self):
+        build(self.root, [row("原审批人", "重新发起", "unknown", risk="low", affectsAcceptance=False,
                               reason="PRD 没有写按钮文案，但文案不改变验收结论")])
         errors = json.loads(run(self.root).stdout)["errors"]
         self.assertTrue(any("必须写 assumption" in item for item in errors), errors)
@@ -399,6 +399,7 @@ class ExpandTest(unittest.TestCase):
             "rows": [{"values": {"方式": "重新发起"}, "status": "covered",
                       "scenarios": ["SCN-01"], "expected": "弹窗出现两种方式"},
                      {"values": {"方式": "继续审批"}, "status": "unknown", "risk": "low",
+                      "affectsAcceptance": False,
                       "reason": "PRD 没有写继续审批的入口位置，但入口位置不改变验收结论",
                       "assumption": "按基线行为放在同一驳回弹窗内"}],
             "defaults": [],
@@ -410,6 +411,27 @@ class ExpandTest(unittest.TestCase):
         self.assertIn("按基线行为放在同一驳回弹窗内", note)
         self.assertIn("继续审批 | 按基线行为放在同一驳回弹窗内", note)
         self.assertTrue(json.loads(result.stdout)["assumptions"].endswith("cases/assumptions.md"))
+
+    def test_pending_rows_and_defaults_are_independent_of_risk(self):
+        build(self.root, [row("原审批人", "重新发起", "unknown", risk="low",
+                              reason="需求没有规定重新提交后待办归属", assumption="沿用原审批人"),
+                          row("原审批人", "继续审批", "unknown", risk="high", affectsAcceptance=False,
+                              reason="契约确认入口位置不影响待办归属", assumption="沿用现有入口")],
+              defaults=[{"values": {"角色": "转办接手人"}, "status": "unknown", "risk": "medium",
+                         "affectsAcceptance": True, "reason": "需求没有规定接手后的待办归属"}], cases=[])
+        result = run(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        report = json.loads(result.stdout)
+        self.assertEqual({(item["risk"], item["sourceRef"]) for item in report["pendingReview"]},
+                         {("low", "cases/decision-table.json#/rows/0"),
+                          ("medium", "cases/decision-table.json#/defaults/0")})
+        self.assertEqual(report["counts"]["unknown"], 4)
+        self.assertEqual(len(report["folded"]), 1)
+        result = run(self.root, "expand")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        note = (Path(self.root) / "cases/assumptions.md").read_text(encoding="utf-8")
+        self.assertIn("沿用现有入口", note)
+        self.assertNotIn("沿用原审批人", note)
 
     def test_no_folded_unknown_still_writes_the_section(self):
         build(self.root, [row("原审批人", "重新发起", scenarios=["SCN-01"], expected="出现两种方式"),

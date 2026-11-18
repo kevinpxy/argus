@@ -20,7 +20,7 @@
 
 PRD sourceHash 是源文件原始字节的 SHA-256；RequirementAC 新增 sourceId，sourceHash 使用其实际来源原始字节哈希（单文件 PRD 与 PRD sourceHash 相同）。多来源与跨模块义务按 [影响分析契约](../../prd-to-cases/references/impact-analysis.md) 记录。多文件 PRD 先建立包含路径和各文件哈希的稳定来源清单，sourceHash 为该清单的规范化 JSON 哈希，每条 sourceRef 仍指向具体文件。场景 baselineHash 使用 generation.py 的 digest：JSON sort_keys=True、ensure_ascii=False、separators=(",", ":") 的 UTF-8 SHA-256。冻结 baselineVersion，并记录审查依据。
 
-来源清单与影响义务先核查，保存 cases/impact-analysis.json 和 impactHash，再冻结场景生成用例。旧输入缺少影响分析时新建 run 补齐，不改历史。有效设计用例需完成来源核对、有真实步骤断言及 planned 声明入口。断言按 [断言质量](../../prd-to-cases/references/assertion-quality.md) 写可观察结果，待确认事项按 [三分法](../../prd-to-cases/references/pending-items.md) 先自查：代码、配置、接口契约或既有测试里查得到答案的不得作为疑问上报，写成结论落进断言或前置条件。`--phase cases` 与 `--phase presentation` 都核断言质量和待确认分类。人工评审通过即接受执行。scripts 门禁核对已批准用例都有真实入口。执行结果以 results.json 为准。子集展示 partial。原分母不能被删失败项缩小；授权变更要另存原基线指标。
+来源清单与影响义务先核查，保存 cases/impact-analysis.json 和 impactHash，再冻结场景生成用例。旧输入缺少影响分析时新建 run 补齐，不改历史。有效设计用例需完成来源核对、有真实步骤断言及 planned 声明入口。断言按 [断言质量](../../prd-to-cases/references/assertion-quality.md) 写可观察结果，按 [待确认事项契约](../../prd-to-cases/references/pending-items.md) 自查证据并登记仍未决的验收预期。`--phase cases` 与 `--phase presentation` 都核对断言质量及待确认事项登记。人工评审通过即接受执行。scripts 门禁核对已批准用例都有真实入口。执行结果以 results.json 为准。子集展示 partial。原分母不能被删失败项缩小；授权变更要另存原基线指标。
 
 分片使用独立文件；expectedShards、inputHash 在执行前冻结。inputHash 绑定 impactHash、所有来源哈希、影响判断题集版本、PRD、基线、冻结的 main@SHA（有源码时）、配置/环境指纹、矩阵和选中用例。每个分片完成后 resultHash 绑定该分片的全部 attempts，聚合脚本验证哈希和唯一性。哈希只检查一致性，不证明来源真实性；宿主需保存 runner 原始输出和构造过程。
 

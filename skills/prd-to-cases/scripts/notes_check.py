@@ -11,8 +11,11 @@ import json
 import sys
 from pathlib import Path
 
+from decision_table import TABLE, load, pending_review
+
 
 UNRESOLVED_DISPOSITIONS = ('needs_confirmation', 'unknown')
+PENDING_DISPOSITIONS = ('decision', *UNRESOLVED_DISPOSITIONS)
 
 
 def read_json(path: Path):
@@ -62,12 +65,30 @@ def formal_note_visible(mapping):
                for row in mapping.get('notes') or [])
 
 
+def pending_combinations(run_dir):
+    table = load(run_dir, TABLE, required=False)
+    return pending_review(table) if table else []
+
+
+def missing_combination_refs(run_dir, notes):
+    refs = set()
+    for note in notes:
+        if not isinstance(note, dict) or (note.get('disposition') or 'decision') not in PENDING_DISPOSITIONS:
+            continue
+        source_refs = note.get('sourceRefs')
+        if isinstance(source_refs, list):
+            refs.update(ref for ref in source_refs if isinstance(ref, str))
+    return [item['sourceRef'] for item in pending_combinations(run_dir) if item['sourceRef'] not in refs]
+
+
 def check(run_dir: Path, baseline=None, strict=None) -> dict:
     run_dir = Path(run_dir)
     notes, label, structured = locate(run_dir)
     strict = structured if strict is None else strict
     result = {'source': label, 'structured': structured, 'strict': strict,
               'notes': len(notes), 'counts': {}, 'gaps': [], 'warnings': []}
+    result['gaps'].extend(f'组合未知项必须写进待确认事项：{ref}'
+                          for ref in missing_combination_refs(run_dir, notes if structured else []))
     if formal_blocked(read_json(run_dir / 'manifest.json')) and (
             not structured or not any(is_formal_pending(note) for note in notes)):
         result['gaps'].append('形式化路由 BLOCKED 未进入待确认事项')

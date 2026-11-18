@@ -358,6 +358,17 @@ class CoverageCheckTest(unittest.TestCase):
             self.assertEqual(done.returncode, 0, done.stdout)
             self.assertIn("组合矩阵 90%", done.stdout)
 
+            from coverage_check import check
+            root = Path(tmp)
+            (root / "argus-model.json").write_text(
+                json.dumps({"coverage": {"matrixCoverage": 0.95}}), encoding="utf-8")
+            strict = check(root)
+            review = check(root, for_review=True)
+            self.assertTrue(any("覆盖率未达阈值" in gap for gap in strict["gaps"]))
+            self.assertFalse(review["gaps"], review["gaps"])
+            self.assertTrue(any("组合预期确认后复核" in warning for warning in review["warnings"]))
+            self.assertEqual(review["coverage"], strict["coverage"])
+
     def test_unregistered_unknown_cell_still_blocks(self):
         with tempfile.TemporaryDirectory() as tmp:
             build(tmp, matrix_cells=[

@@ -52,7 +52,7 @@ def evidence_gate(run, required=False):
     return evidence_check(run, required=required)
 
 
-def case_gates(run, baseline, previous=None):
+def case_gates(run, baseline, previous=None, *, for_review=False):
     from assertion_check import check as assertion_check
     from coverage_check import check as coverage_check
     from dedup_cases import check_run as dedup_check
@@ -60,7 +60,7 @@ def case_gates(run, baseline, previous=None):
 
     sections = {}
     for name, call in (
-        ("coverage", lambda: coverage_check(run, previous)),
+        ("coverage", lambda: coverage_check(run, previous, for_review=for_review)),
         ("dedup", lambda: {"gaps": dedup_check(run)[0]}),
         ("assertion", lambda: assertion_check(run)),
         ("notes", lambda: notes_check(run, baseline)),
@@ -71,6 +71,9 @@ def case_gates(run, baseline, previous=None):
             with redirect_stdout(captured):
                 result = call()
             sections[name] = section(list(result.get("gaps") or []))
+            if name == "coverage" and for_review:
+                sections[name]["warnings"] = result.get("warnings") or []
+                sections[name]["coverage"] = result.get("coverage") or {}
         except SystemExit:
             text = captured.getvalue().strip() or f"{name} 未完成"
             sections[name] = section([text])
@@ -267,7 +270,7 @@ def main():
         evidence = evidence_gate(run, required=True)
         draft.extend(evidence.get("gaps") or [])
         return emit({"mode": "draft", "sections": {"draft": section(draft), "evidence": evidence}})
-    sections = case_gates(run, args.baseline, args.previous)
+    sections = case_gates(run, args.baseline, args.previous, for_review=True)
     if args.cases:
         return emit({"mode": "cases", "sections": sections})
     sections["xlsx"] = section(workbook_gaps(run, args.round))

@@ -58,12 +58,12 @@
 
 ## 门禁五：计时与报告（阶段 8）
 
-- `manifest.timing` 按阶段记录墙钟与等待时间：输入、目标探测、影响探索、用例生成、计划门禁、人工评审等待、执行、诊断与修复、发布。设计交付另记 `presentation`。阶段名用 `input`、`targetProbe`、`exploration`、`generation`、`planGate`、`caseReview`、`execution`、`diagnosis`、`publish`，外加 `presentation`。没跑过的阶段不要补时间，不从会话记录反推。
+- `manifest.timing` 按阶段记录墙钟与等待时间。设计交付必须完整记录 `input`、`exploration`、`generation`、`dedup`、`evidence`、`presentation`；其他阶段用 `targetProbe`、`planGate`、`caseReview`、`execution`、`diagnosis`、`publish`。没跑过的阶段不要补时间，不从会话记录反推。无固定分钟目标或超时降级，计时不能替代原门禁。
 - 计时只有两种合法写法，都会写入 `source` 标记；缺 `source` 的槽位在手写后补或事后回填，`timing.py gaps` 直接判 BLOCKED，`phase_gate --phase design` 不放行：
   - 宿主跑命令：`python3 <本目录>/../scripts/timing.py <runDir> run --stage <阶段> --exec <实际命令及参数>`。它在子进程前 `stamp start`、finally `stamp end`，并写 `wallMs`（单调时钟）到 `manifest.timing[阶段]` 与 `timing.metrics.jsonl`。
-  - 异步 Agent：`scheduler.py prepare` 后每次 `claim`/`finish`。首个 claim 打开阶段 `startedAt` 并记 `boundary: "claimed"` 与 `claim` 出处；全部任务回收后写入 `endedAt`、`wallMs`、`boundary: "reclaimed"` 与 `reclaim` 出处。仍在进行时写 `progress.done/total`，不写 `endedAt`。
+  - 异步 Agent：`scheduler.py prepare` 后每次 `claim`/`finish`。首个 claim 打开阶段 `startedAt`；全部任务回收后写入 `endedAt`、`wallMs`。`source=timing.py`、`probe=scheduler.py` 和队列 plan/state 引用供门禁核对真实领取区间。仍在进行时写 `progress.done/total`，不写 `endedAt`。每次回收另写任务实测耗时、attempt 和结果，重试保留首次开始时间。
 - 需要纯区间时用 `stamp --event start|end`（同样带 `source`）；`stamp` 不做跨进程耗时，`wallMs` 只在同一进程内的 `run` 或调度器回收时才有。
-- 看分阶段耗时与最慢环节：`python3 <本目录>/../scripts/timing.py <runDir> summary`（人读）或 `--json`（机器读）。墙钟是调度区间，`observedMs` 是各阶段任务实测累计，两者差距说明存在排队或空闲——排查慢因时先看这个差值，再看最慢阶段。
+- 看分阶段耗时与最慢环节：`python3 <本目录>/../scripts/timing.py <runDir> summary` 或 `--json`。`observedMs` 优先取真实任务累计，包含失败和重试且不重复累计外层命令。JSON 同时给出任务数、attempts、retries、failures。并行任务累计可能大于墙钟；排队时间取调度 usage，不能只用二者相减推断。
 - 未实测的阶段保持 `unknown`，报告如实标 `unknown`，不估算。
 - 报告必须给出计划/执行/通过分子分母、失败处置、门禁状态、阶段耗时与最慢环节；无法采集标 `unknown`，不估算。阶段耗时取自 `timing.py summary`，不要另算。
 - 出现"某阶段耗时显著高于同类阶段"时，报告写明原因归类：调度未并行、每用例重复冷启动、失败重试、真实业务等待、真实诊断。
@@ -83,6 +83,7 @@
 ## 发布、清理与输入完整性硬门禁
 
 - `dispatch` 运行 generation.evaluate 校验当前 attempt、哈希、draft、引用及依赖；仅存在 result.json 不算通过。`--phase cases` 与 `--phase presentation` 额外复核六维结论成立（理由充分、空格率不超过三分之一、空格已登记到 `impact-gaps.json`）且证据真实性回执 PASSED；`--phase presentation` 还要求每个空格在待确认事项里有 `impact-gaps.json:<gapId>` 引用。
+- 决策表 `pendingReview` 必须登记在 `cases/notes.json`，并在展示映射中落到「待确认事项」工作表。当前基线还有这类待确认项时，设计完成和执行放行门禁保持 BLOCKED。评审材料按[待确认事项契约](../../prd-to-cases/references/pending-items.md)交付。
 - 脚本生成前用 `--phase review` 检查冻结配置与人工审批。脚本产出后用 `--phase publish` 校验本地契约，由 lifecycle.py 在锁内再次执行相同门禁并原子发布；执行前 `--phase scripts` 检查已发布哈希与真实 discovery。
 - 具体路径、状态、清理所有权、复用及统计要求统一见 [产物生命周期](lifecycle.md)。已批准的 cases.json 保持不可变。
 - Jev 文本输入先经过 jev.py 的 subjects/evidenceHash 与所选题目的证据字段检查；直接 MCP 调用也先运行相同 build_request 检查，发送其输出的完整 state。不得以工具输出预览或截断 JSON 组装 state；不完整输入 fail fast，返回 retryable=false。

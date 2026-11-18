@@ -22,8 +22,10 @@ class ReviewTableTest(unittest.TestCase):
         spec.loader.exec_module(module)
         source = [{'caseId': 'C1', 'title': '提交成功'},
                   {'caseId': 'C2', 'title': '成功发起申请'},
-                  {'caseId': 'C3', 'title': '提交后通知'}]
-        final = [source[0], source[2]]
+                  {'caseId': 'C3', 'title': '提交后通知'},
+                  {'caseId': 'C4', 'title': '提交后写入历史'},
+                  {'caseId': 'C5', 'title': '提交失败'}]
+        final = [source[0], *source[2:]]
         units = [{'case': case, 'row': {'group': '申请', 'title': case['title'],
                   'fixtures': ['已登录'], 'steps': ['提交申请'], 'expected': ['申请成功']}}
                  for case in final]
@@ -32,8 +34,16 @@ class ReviewTableTest(unittest.TestCase):
                   'finalHash': hashlib.sha256(json.dumps(final, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
                   'decisions': [
                       {'caseIds': ['C1', 'C2'], 'disposition': 'merge', 'reason': '同一条件、操作及结果'},
-                      {'caseIds': ['C1', 'C3'], 'disposition': 'uncertain', 'reason': '通知是否为独立结果待确认'},
-                      {'caseIds': ['C2', 'C3'], 'disposition': 'keep', 'reason': '独立结果'}]}
+                      {'caseIds': ['C1', 'C3'], 'disposition': 'uncertain',
+                       'probabilities': {'equivalent': 0.6, 'distinct': 0.3, 'uncertain': 0.1}},
+                      {'caseIds': ['C2', 'C4'], 'disposition': 'uncertain',
+                       'probabilities': {'equivalent': 0.6, 'distinct': 0.3, 'uncertain': 0.1},
+                       'reusedFrom': {'taskId': 'previous-task'}},
+                      {'caseIds': ['C2', 'C5'], 'disposition': 'uncertain',
+                       'probabilities': None, 'error': 'Jev 调用失败'},
+                      {'caseIds': ['C3', 'C5'], 'disposition': 'uncertain',
+                       'probabilities': None, 'screeningRule': 'lossless-merge-prerequisites-only'},
+                      {'caseIds': ['C4', 'C5'], 'disposition': 'keep'}]}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'cases').mkdir()
@@ -49,12 +59,12 @@ class ReviewTableTest(unittest.TestCase):
             book.save(output)
             book = load_workbook(output)
             self.assertEqual(book.sheetnames, ['用例主表'])
-            self.assertEqual(mapping, [{'caseIds': ['C1', 'C3'], 'disposition': 'uncertain',
-                                        'sheet': '用例主表', 'rows': [2, 3]}])
+            self.assertEqual([entry['rows'] for entry in mapping], [[2, 3], [2, 4], [2, 5]])
             cell = book['用例主表']['B2']
-            self.assertEqual(cell.comment.text, '疑似重复项：第 3 行')
+            self.assertEqual(cell.comment.text, '疑似重复项：第 3、4 行\n语义判重未完成：第 5 行')
             self.assertEqual(cell.fill.fgColor.rgb, '00FFF2CC')
             self.assertIsNone(book['用例主表']['B3'].comment)
+            self.assertIsNone(book['用例主表']['B3'].fill.patternType)
             with self.assertRaisesRegex(ValueError, '当前用例不一致'):
                 module.load_dedup_report(root, [dict(final[0], title='已修改'), final[1]])
             report['schemaVersion'] = 1
@@ -433,6 +443,29 @@ class ReviewTableTest(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             self.assertIn('哈希不一致', result.stdout)
 
+            ref = 'cases/decision-table.json#/rows/0'
+            write('cases/decision-table.json', json.dumps({
+                'dimensions': [{'name': '配置', 'values': ['历史配置']}],
+                'rows': [{'values': {'配置': '历史配置'}, 'status': 'unknown', 'risk': 'low',
+                          'affectsAcceptance': True, 'reason': '历史配置的保存行为尚未定义'}],
+            }))
+            content['notes'][0]['sourceRefs'] = [ref]
+            write('cases/notes.json', json.dumps({'notes': content['notes']}))
+            write('cases/presentation/1/content.json', json.dumps(content))
+            mapping = {'sourceRefs': [ref], 'disposition': 'decision', 'file': 'cases.md'}
+            write('cases/presentation/1/mapping.json', json.dumps({'notes': [mapping]}))
+            subprocess.run([sys.executable, str(SCRIPT), str(root), '--fill-receipt'], check=True,
+                           capture_output=True)
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn(f'组合未知项必须在待确认事项工作表中可见：{ref}', result.stdout)
+            mapping.update({'sheet': '待确认事项', 'row': 2})
+            write('cases/presentation/1/mapping.json', json.dumps({'notes': [mapping]}))
+            subprocess.run([sys.executable, str(SCRIPT), str(root), '--fill-receipt'], check=True,
+                           capture_output=True)
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout)
+
     def test_more_than_one_slice_cannot_be_one_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -619,6 +652,16 @@ class ReviewTableTest(unittest.TestCase):
             result = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(load_workbook(cases / 'cases.xlsx')['待确认事项'].max_row, 2)
+
+    def test_empty_or_placeholder_group_is_blocked(self):
+        import render_review_table
+        for bad_group in ('', '   ', '填写业务分组'):
+            content = {'cases': [{
+                'caseId': 'C1', 'group': bad_group, 'title': '开关默认关闭',
+                'fixtures': ['新建模型'], 'steps': ['打开更多设置'], 'expected': ['开关处于关闭状态'],
+            }]}
+            issues = render_review_table.presentation_issues(content, {'cases': []})
+            self.assertTrue(any('场景名称不能为空' in item for item in issues), bad_group)
 
 
 if __name__ == '__main__':

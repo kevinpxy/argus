@@ -83,7 +83,7 @@ AC 绑定 TSV，制表符分隔：
 | `决策表组合有多个同级口径` | 两条限定的轴一样多、又同时命中这一格。把其中一条写得更具体，或合并成一条 |
 | `决策表行重复` | 两行的 `values` 完全一样，包括只写了部分轴的写法 |
 | `决策表标 covered 的场景没有用例` | `covered` 行的 `scenarios` 必须是用例真正引用的 `scenarioId`，不能直接写 caseId |
-| `决策表 … 必须写 risk` / `必须写 assumption` | `unknown` 判它是否改变本轮验收结论：会改变标 `risk: high` 进待确认；不会改变写 `assumption`，`expand` 会把它连同原因写进 `cases/assumptions.md` |
+| `unknown 必须写 risk` / `affectsAcceptance=false 必须写 assumption` | 按实际风险填写 `risk`。有证据表明不影响验收时填写 `affectsAcceptance: false` 和 `assumption`；其他未知项按 `check` 返回的 `pendingReview.sourceRef` 登记到待确认事项 |
 | `决策表与组合矩阵的维度或取值不一致` | 矩阵必须是决策表的展开。改决策表后重跑 `expand`，不要手改矩阵 |
 | `决策表没有登记该格` | 矩阵里这一格的结论表里没有。补一行，或删掉手写的格子 |
 | `组合矩阵单元未定论` | 该格 `unknown` 但决策表没登记。要么补这一行（`unknown` + `risk`），要么写清本轮真实处置 |

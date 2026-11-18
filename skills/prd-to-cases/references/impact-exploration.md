@@ -39,7 +39,7 @@
 - 每格裁定 `covered`、`not_applicable`、`out_of_scope` 或 `unknown`。规则已明确的拒绝、校验失败和非法转换也需要场景，可标 `covered`；只有来源约束证明组合不可达或规则不适用时才标 `not_applicable`。来源缺失用 `unknown`，范围外用 `out_of_scope`，两者不能互换。
 - 同一条件片有共同依据时可写进 `defaults`。`rows` 与 `defaults` 共同参与匹配，限定轴最多的规则优先；显式行不天然优先于默认规则。两条同样具体的规则命中同一格时阻断，不按书写顺序选择。
 - `not_applicable`、`out_of_scope`、`unknown` 可少写轴，未写的轴表示匹配该轴全部取值。`covered` 建议写全坐标，为不同有效组合分别绑定场景；同一场景实际落到同轴多个互斥取值时阻断。例如 CSV 的成功导入场景不能替代 JSON 的成功导入场景。
-- 继承不到、来源也没有规则时不要猜，写 `status: unknown` 并标 `risk`。`high` 表示会改变本轮验收结论，进待确认事项；`medium`/`low` 必须写 `assumption`，由 `expand` 连同未规定原因写入 `cases/assumptions.md`，保留可反驳的合并口径。
+- 适用证据仍无法确定规则时，在 `rows` 或 `defaults` 写 `status: unknown`、`risk` 和 `reason`。会改变验收判定填 `affectsAcceptance: true`，影响无法确定时可省略该字段。已有证据表明不影响判定时填 `affectsAcceptance: false`，在 `reason` 说明依据并写 `assumption`，由 `expand` 落进 `cases/assumptions.md`。其余未知项按 [待确认事项契约](pending-items.md) 处理，含历史未声明 `affectsAcceptance` 的未知项。
 - `covered` 必填 `scenarios`（一条以上）和 `expected`（可通过页面、接口响应、数据或事件核验的结果）；其他状态写清来源约束、范围依据或未规定原因。关键副作用、不应变化的对象和禁止转移分别写在 `sideEffects`、`notExpectedToChange`、`illegalTransitions`。
 - `expansions` 按 [展开四类](#展开四类) 记录实际发现，无关类别可省略；不是固定业务对象清单。
 - 检查完整组合，不用二维抽样替代多条件耦合分支。`not_applicable` 从覆盖率分母扣除，`out_of_scope` 与 `unknown` 保留为未覆盖；越界签署沿用覆盖检查的 `reviewer` 与 `approvalRef` 要求。当前决策表门禁最多 400 格；超出时先按有依据的等价类收敛，不能删掉影响结果的变量，也不能用覆盖检查的 `--allow-large-matrix` 绕过此门禁。

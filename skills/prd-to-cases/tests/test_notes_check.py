@@ -69,6 +69,21 @@ class NotesCheckTest(unittest.TestCase):
         self.write([dict(self.base, disposition='assumption', basis='短')])
         self.assertEqual(run(self.root).returncode, 0)
 
+    def test_acceptance_unknown_requires_a_visible_disposition_and_source_ref(self):
+        (self.root / 'cases/decision-table.json').write_text(json.dumps({
+            'dimensions': [{'name': '审批方式', 'values': ['转办']}],
+            'rows': [{'values': {'审批方式': '转办'}, 'status': 'unknown', 'risk': 'low',
+                      'affectsAcceptance': True, 'reason': '待办归属未明确'}],
+        }), encoding='utf-8')
+        ref = 'cases/decision-table.json#/rows/0'
+        for notes in ([], [dict(self.base, disposition='assumption', sourceRefs=[ref])]):
+            self.write(notes)
+            result = run(self.root)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn(f'组合未知项必须写进待确认事项：{ref}', result.stdout)
+        self.write([dict(self.base, disposition='needs_confirmation', sourceRefs=[ref])])
+        self.assertEqual(run(self.root).returncode, 0)
+
     def test_blocked_formal_route_requires_structured_unresolved_note(self):
         (self.root / 'manifest.json').write_text(
             json.dumps({'gates': {'formalVerification': {'status': 'BLOCKED'}}}))

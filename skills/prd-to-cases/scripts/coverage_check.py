@@ -116,7 +116,7 @@ def expand_cells(data, names):
     return cells, problems
 
 
-def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=False):
+def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=False, *, for_review=False):
     cases_dir = run / 'cases'
     acs = load(cases_dir / 'acs.json', 'acs.json')
     scenarios = load(cases_dir / 'scenarios.json', 'scenarios.json')
@@ -211,8 +211,17 @@ def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=Fals
     else:
         warnings.append('未提供 --previous 历史评审表：外部基线锤点缺失，覆盖率只由内部分母计算')
 
-    coverage = coverage_report(rule_ratio, stats, baseline_ratio, thresholds(run))
-    gaps.extend(coverage.pop('gaps'))
+    limits = thresholds(run)
+    coverage = coverage_report(rule_ratio, stats, baseline_ratio, limits)
+    rate_gaps = coverage.pop('gaps')
+    if rate_gaps and for_review and stats:
+        table = decision_table.load(run, decision_table.TABLE, required=False)
+        pending_cells = sum(map(decision_table.requires_review, decision_table.cells_of(table)[0])) if table else 0
+        if pending_cells and not coverage_report(rule_ratio, dict(stats, covered=stats['covered'] + pending_cells),
+                                                 baseline_ratio, limits)['gaps']:
+            warnings.extend(gap + '（组合预期确认后复核）' for gap in rate_gaps)
+            rate_gaps = []
+    gaps.extend(rate_gaps)
 
     return {
         'acs': len(acs), 'scenarios': len(scenarios), 'cases': len(cases),
@@ -333,7 +342,7 @@ def matrix_report(cases_dir, cases, gaps, warnings, allow_large):
     if not dimensions or any(not n or not d.get('values') for n, d in zip(names, dimensions)):
         gaps.append('组合矩阵缺少维度或维度取值')
         return None
-    # 决策表登记过的 unknown 有 risk 和合并口径，由表负责，不再算矩阵未定论。
+    # 决策表已登记的 unknown 仍计入覆盖率分母，其评审状态由待确认事项门禁核对。
     decided_unknown = decision_table.unknown_combos(table, names) if table else set()
     gaps.extend(axis_gaps(data, dimensions))
     expected = {tuple(combo) for combo in _product([d['values'] for d in dimensions])}

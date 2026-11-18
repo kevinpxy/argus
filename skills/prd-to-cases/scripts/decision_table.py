@@ -8,9 +8,9 @@
 rows 与 defaults 共同按具体程度匹配；未命中或同级歧义均阻断。
 来源未规定的组合保持 unknown，不能事后悄悄变成 out_of_scope。
 
-行里 status=unknown 表示来源确实没给规则。为了不把每个未规定项都推给评审，
-unknown 必须写 risk：只有 risk=high 进入待确认事项；medium/low 必须写
-assumption（本轮采用的合并口径），由用例按该口径执行，不占用评审名单。
+行里 status=unknown 表示适用来源未能确定规则。risk 用于排优先级。
+有依据确认不影响本轮验收时，写 affectsAcceptance=false 和 assumption；
+其余 unknown 进入待确认事项。
 
 行长什么样：
   {"values": {"文件格式": "CSV", "输入内容": "字段完整"},
@@ -19,7 +19,8 @@ assumption（本轮采用的合并口径），由用例按该口径执行，不�
    "expected": "可观察、可核验的业务结果",  # status=covered 必填
    "sideEffects": [], "notExpectedToChange": [], "illegalTransitions": [],
    "reason": "为什么 Not applicable / out_of_scope / unknown",
-   "risk": "high", "assumption": "medium/low 时的合并口径"}
+   "risk": "high|medium|low",
+   "affectsAcceptance": true, "assumption": "不影响验收时采用的口径"}
 
 expansions 按实际来源选填 surface、subtype、both-arms、identity。
 不适用的类别可以省略。
@@ -105,6 +106,20 @@ def axis_errors(table):
     return errors
 
 
+def unknown_errors(row, label):
+    if row.get("status") != "unknown":
+        return []
+    errors = []
+    if row.get("risk") not in RISKS:
+        errors.append(f"{label} unknown 必须写 risk ∈ {list(RISKS)}")
+    if "affectsAcceptance" in row and type(row["affectsAcceptance"]) is not bool:
+        errors.append(f"{label} affectsAcceptance 必须是布尔值")
+    assumption = row.get("assumption")
+    if row.get("affectsAcceptance") is False and (not isinstance(assumption, str) or not assumption.strip()):
+        errors.append(f"{label} affectsAcceptance=false 必须写 assumption")
+    return errors
+
+
 def row_errors(row, names, index):
     label = f"决策表第 {index + 1} 行"
     errors = []
@@ -127,14 +142,7 @@ def row_errors(row, names, index):
             errors.append(f"{label} 标 covered 但没有 expected：组合的判定结果必须可观察")
     elif not explained(row.get("reason")):
         errors.append(f"{label} {status} 理由不足（写清为什么该组合不受影响）")
-    if status == "unknown":
-        risk = row.get("risk")
-        if risk not in RISKS:
-            errors.append(f"{label} unknown 必须写 risk ∈ {list(RISKS)}："
-                          f"只有 high 才进待确认，其余用 assumption 合并口径")
-        elif risk != "high" and not (row.get("assumption") or "").strip():
-            errors.append(f"{label} unknown risk={risk} 必须写 assumption："
-                          f"影响业务结果不大的疑点按合并口径处理，不占用评审名单")
+    errors.extend(unknown_errors(row, label))
     for field in JUDGEMENT:
         value = row.get(field)
         if value in (None, "", []):
@@ -156,7 +164,7 @@ def default_errors(default, names, index):
         errors.append(f"默认口径第 {index + 1} 条 status 非法：{default.get('status')}")
     elif not explained(default.get("reason")):
         errors.append(f"默认口径第 {index + 1} 条理由不足")
-    return errors
+    return errors + unknown_errors(default, f"默认口径第 {index + 1} 条")
 
 
 def table_errors(table, cases=None):
@@ -246,6 +254,8 @@ def cells_of(table):
             cell["reason"] = source["reason"]
         if source.get("risk"):
             cell["risk"] = source["risk"]
+        if "affectsAcceptance" in source:
+            cell["affectsAcceptance"] = source["affectsAcceptance"]
         if source.get("assumption"):
             cell["assumption"] = source["assumption"]
         cells.append(cell)
@@ -253,10 +263,31 @@ def cells_of(table):
 
 
 def unknown_combos(table, names):
-    """决策表已登记的未定论组合：它们有 risk/assumption，由表负责，不算矩阵缺口。"""
+    """决策表已登记的未定论组合，保留在矩阵分母中。"""
     cells, _ = cells_of(table)
     return {tuple(cell["values"].get(name) for name in names)
             for cell in cells if cell["status"] == "unknown"}
+
+
+def requires_review(cell):
+    return cell["status"] == "unknown" and cell.get("affectsAcceptance") is not False
+
+
+def pending_review(table, cells=None):
+    if cells is None:
+        cells, _ = cells_of(table)
+    sources = [(f"{TABLE}#/{key}/{index}", item)
+               for key in ("rows", "defaults") for index, item in enumerate(table.get(key) or [])]
+    refs = {id(item): ref for ref, item in sources}
+    candidates = [item for _, item in sources]
+    pending = {}
+    for cell in cells:
+        if requires_review(cell):
+            source = pick(cell["values"], candidates)
+            ref = refs[id(source)]
+            pending[ref] = {"values": source["values"], "reason": source.get("reason"),
+                            "risk": source.get("risk"), "sourceRef": ref}
+    return list(pending.values())
 
 
 def value_homes(table):
@@ -493,11 +524,10 @@ def command_check(run):
         "cells": len(cells) + len(uncovered),
         "counts": counts,
         "unregistered": uncovered,
-        "pendingReview": [{"values": cell["values"], "reason": cell["reason"]}
-                          for cell in unknowns if cell.get("risk") == "high"],
+        "pendingReview": pending_review(table, cells),
         "folded": [{"values": cell["values"], "assumption": cell.get("assumption"),
                     "reason": cell.get("reason")}
-                   for cell in unknowns if cell.get("risk") != "high"],
+                   for cell in unknowns if cell.get("affectsAcceptance") is False],
         "errors": errors,
     }
     print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -505,11 +535,11 @@ def command_check(run):
 
 
 def assumptions_note(cells):
-    """medium/low 的未规定项不占评审预算，但口径要留成可反驳的文字。"""
-    folded = [cell for cell in cells if cell.get("assumption")]
+    """记录已确认不影响验收的组合及临时口径。"""
+    folded = [cell for cell in cells
+              if cell["status"] == "unknown" and cell.get("affectsAcceptance") is False]
     lines = ["# 合并口径", "",
-             f"由 `{TABLE}` 生成，不手改。这些组合的来源没有给出规则，按下列口径合并执行；"
-             "它们不改变本轮验收结论，因此不进待确认事项，评审时可以直接反驳。", ""]
+             f"由 `{TABLE}` 生成。这些临时口径仅用于不影响本轮验收判定的组合。", ""]
     if not folded:
         return lines + ["本轮没有需要合并口径的未规定组合。", ""]
     lines += ["| 组合 | 采用口径 | 来源未规定的原因 |", "| --- | --- | --- |"]
@@ -546,7 +576,7 @@ def command_expand(run):
     path = Path(run) / MATRIX
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(produced, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    note = write_assumptions(run, cells_of(table)[0])
+    note = write_assumptions(run, produced["cells"])
     print(json.dumps({"status": "PASSED", "matrix": str(path), "cells": len(produced["cells"]),
                       "assumptions": str(note)}, ensure_ascii=False))
     return 0

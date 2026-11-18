@@ -217,6 +217,15 @@ class LifecycleTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             lifecycle.approved_cases(self.run, self.manifest)
 
+    def test_current_baseline_with_pending_acceptance_cannot_be_released(self):
+        (self.run / "cases/decision-table.json").write_text(json.dumps({
+            "dimensions": [{"name": "审批方式", "values": ["转办"]}],
+            "rows": [{"values": {"审批方式": "转办"}, "status": "unknown", "risk": "low",
+                      "affectsAcceptance": True, "reason": "待办归属未明确"}],
+        }), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "当前基线仍有验收预期待确认"):
+            lifecycle.approved_cases(self.run, self.manifest)
+
     def test_changed_config_or_missing_disable_authorization_blocks(self):
         self.manifest["gates"]["humanCaseReview"].pop("authorizationRef")
         with self.assertRaises((ValueError, KeyError)):
