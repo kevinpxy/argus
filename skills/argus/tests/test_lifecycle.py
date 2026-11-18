@@ -433,7 +433,7 @@ class LifecycleTests(unittest.TestCase):
         gate.dispatch()
         self.assertTrue(any("生成契约错误" in gap for gap in gate.gaps))
 
-    def test_dispatch_accepts_only_verified_dedup_mapping(self):
+    def test_dispatch_requires_all_planned_case_ids(self):
         from unittest.mock import patch
         self.manifest["generation"] = {"planRef": "cases/generation/plan.json", "mergedFrom": ["G1"]}
         self.write("manifest.json", self.manifest)
@@ -445,19 +445,13 @@ class LifecycleTests(unittest.TestCase):
         self.write("cases/dedup/plan.json", {})
         with patch.object(Gate, "_exploration_windows"), patch.object(Gate, "_impact_completeness"), \
                 patch("phase_gate.evaluate", return_value={"status": "PASSED"}):
-            with patch("dedup_cases.check_run", return_value=([], {"C2": "C1"})):
-                gate = Gate(self.run)
-                gate.dispatch()
-                self.assertFalse(gate.gaps, gate.gaps)
-            with patch("dedup_cases.check_run", return_value=(["报告过期"], {"C2": "C1"})):
-                gate = Gate(self.run)
-                gate.dispatch()
-                self.assertTrue(any("报告过期" in gap for gap in gate.gaps))
-                self.assertTrue(any("缺少计划分配" in gap for gap in gate.gaps))
-            with patch("dedup_cases.check_run", return_value=([], {"C2": "missing"})):
-                gate = Gate(self.run)
-                gate.dispatch()
-                self.assertTrue(any("缺少计划分配" in gap for gap in gate.gaps))
+            gate = Gate(self.run)
+            gate.dispatch()
+            self.assertEqual(gate.gaps, ["合并用例缺少计划分配的 caseIds：C2"])
+            self.write("cases/cases.json", self.cases)
+            gate = Gate(self.run)
+            gate.dispatch()
+            self.assertEqual(gate.gaps, [])
 
     def test_dispatch_requires_index_windows_per_object(self):
         self.manifest["generation"] = {"planRef": "cases/generation/plan.json"}

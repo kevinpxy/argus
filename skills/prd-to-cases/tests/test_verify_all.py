@@ -45,8 +45,7 @@ class VerifyAllTest(unittest.TestCase):
             self.assertEqual(report["sections"]["xlsx"]["status"], "BLOCKED")
             self.assertTrue(any("表头" in gap for gap in report["sections"]["xlsx"]["gaps"]))
             self.assertIn("coverage", report["sections"])
-            self.assertEqual(report["sections"]["dedup"]["status"], "BLOCKED")
-            self.assertTrue(report["sections"]["dedup"]["gaps"])
+            self.assertNotIn("dedup", report["sections"])
 
             sheet.delete_rows(1, sheet.max_row)
             sheet.append(headers)
@@ -75,6 +74,13 @@ class VerifyAllTest(unittest.TestCase):
             self.assertEqual(body["sections"]["xlsx"]["status"], "PASSED", body["sections"]["xlsx"])
             self.assertEqual(body["sections"]["mapping"]["status"], "PASSED", body["sections"]["mapping"])
             self.assertTrue(body["sections"]["hashes"]["hashes"])
+
+            (cases / "dedup").mkdir()
+            (cases / "dedup/plan.json").write_text("{}")
+            legacy = subprocess.run([sys.executable, str(SCRIPT), str(root), "--cases"],
+                                    capture_output=True, text=True)
+            self.assertEqual(legacy.returncode, 2)
+            self.assertNotIn("dedup", json.loads(legacy.stdout)["sections"])
 
     def test_draft_rejects_a_long_evidence_span_and_a_missing_ac_id(self):
         with tempfile.TemporaryDirectory() as tmp:

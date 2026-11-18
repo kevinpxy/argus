@@ -112,7 +112,7 @@ class Gate:
         from timing import gaps as timing_gaps
         for gap in timing_gaps(self.run_dir, self.manifest or {})[0]:
             self.gaps.append(gap)
-        for stage in ("input", "exploration", "generation", "dedup", "evidence", "presentation"):
+        for stage in ("input", "exploration", "generation", "evidence", "presentation"):
             slot = (self.manifest or {}).get("timing", {}).get(stage, {})
             try:
                 start = datetime.fromisoformat(slot["startedAt"])
@@ -200,13 +200,6 @@ class Gate:
             planned = {cid for task in tasks for cid in (task.get("caseIds") or [])}
             if planned and case_ids:
                 lost = sorted(planned - case_ids)
-                if (self.run_dir / "cases/dedup/plan.json").exists() or (self.run_dir / "cases/dedup-report.json").exists():
-                    from dedup_cases import check_run as dedup_check
-                    gaps, merged = dedup_check(self.run_dir)
-                    self.gaps.extend(f"去重: {gap}" for gap in gaps)
-                    if not gaps:
-                        lost = sorted(set(lost) - {old for old, canonical in merged.items()
-                                                   if canonical in case_ids})
                 self.need(not lost, "合并用例缺少计划分配的 caseIds：" + ", ".join(lost[:8]))
 
     # --- 门禁三：页面地图与用例可执行性 ---
@@ -422,20 +415,15 @@ class Gate:
                               '评审表分片缺少完成回执')
         prompt_hash = hashlib.sha256(prompt_text().encode('utf-8')).hexdigest()
         self.need(receipt.get('promptHash') == prompt_hash, '固定提示词哈希不一致')
-        required = artifact_refs(round_id, self.run_dir)
+        required = artifact_refs(round_id)
         hashes = receipt.get('artifactHashes') or {}
         for ref in required:
             path = safe_path(self.run_dir, ref)
             self.need(path.is_file() and hashes.get(ref) == file_hash(path), f'展示材料缺失或哈希不一致：{ref}')
-        report_path = self.run_dir / 'cases/dedup-report.json'
-        has_dedup = report_path.is_file()
         blocked = formal_blocked(self.manifest)
         mapping = {}
-        if has_dedup or blocked or (self.run_dir / TABLE).is_file():
+        if blocked or (self.run_dir / TABLE).is_file():
             mapping = read_json(safe_path(self.run_dir, f'{base}/mapping.json')) or {}
-        if has_dedup:
-            self.need(mapping.get('dedupReportHash') == file_hash(report_path),
-                      '去重报告与渲染时不一致，重新生成评审表')
         if blocked:
             self.need(formal_note_visible(mapping),
                       '形式化路由 BLOCKED 必须在待确认事项工作表中可见')

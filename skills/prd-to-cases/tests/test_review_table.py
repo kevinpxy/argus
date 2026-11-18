@@ -16,62 +16,6 @@ sys.path.insert(0, str(SCRIPT.parent))
 
 
 class ReviewTableTest(unittest.TestCase):
-    def test_uncertain_annotations_without_extra_sheet_survive_workbook_save(self):
-        spec = importlib.util.spec_from_file_location('render', SCRIPT)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        source = [{'caseId': 'C1', 'title': '提交成功'},
-                  {'caseId': 'C2', 'title': '成功发起申请'},
-                  {'caseId': 'C3', 'title': '提交后通知'},
-                  {'caseId': 'C4', 'title': '提交后写入历史'},
-                  {'caseId': 'C5', 'title': '提交失败'}]
-        final = [source[0], *source[2:]]
-        units = [{'case': case, 'row': {'group': '申请', 'title': case['title'],
-                  'fixtures': ['已登录'], 'steps': ['提交申请'], 'expected': ['申请成功']}}
-                 for case in final]
-        report = {'schemaVersion': 3, 'status': 'APPLIED', 'sourceCases': source,
-                  'mergedInto': {'C2': 'C1'},
-                  'finalHash': hashlib.sha256(json.dumps(final, ensure_ascii=False, sort_keys=True).encode()).hexdigest(),
-                  'decisions': [
-                      {'caseIds': ['C1', 'C2'], 'disposition': 'merge', 'reason': '同一条件、操作及结果'},
-                      {'caseIds': ['C1', 'C3'], 'disposition': 'uncertain',
-                       'probabilities': {'equivalent': 0.6, 'distinct': 0.3, 'uncertain': 0.1}},
-                      {'caseIds': ['C2', 'C4'], 'disposition': 'uncertain',
-                       'probabilities': {'equivalent': 0.6, 'distinct': 0.3, 'uncertain': 0.1},
-                       'reusedFrom': {'taskId': 'previous-task'}},
-                      {'caseIds': ['C2', 'C5'], 'disposition': 'uncertain',
-                       'probabilities': None, 'error': 'Jev 调用失败'},
-                      {'caseIds': ['C3', 'C5'], 'disposition': 'uncertain',
-                       'probabilities': None, 'screeningRule': 'lossless-merge-prerequisites-only'},
-                      {'caseIds': ['C4', 'C5'], 'disposition': 'keep'}]}
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'cases').mkdir()
-            path = root / 'cases/dedup-report.json'
-            self.assertIsNone(module.load_dedup_report(root, final))
-            path.write_text(json.dumps(report, ensure_ascii=False))
-            loaded = module.load_dedup_report(root, final)
-            from openpyxl import Workbook
-            book = Workbook()
-            rows = module.render_main(book, units, {})
-            mapping = module.render_dedup(book, loaded, units, rows)
-            output = root / 'cases.xlsx'
-            book.save(output)
-            book = load_workbook(output)
-            self.assertEqual(book.sheetnames, ['用例主表'])
-            self.assertEqual([entry['rows'] for entry in mapping], [[2, 3], [2, 4], [2, 5]])
-            cell = book['用例主表']['B2']
-            self.assertEqual(cell.comment.text, '疑似重复项：第 3、4 行\n语义判重未完成：第 5 行')
-            self.assertEqual(cell.fill.fgColor.rgb, '00FFF2CC')
-            self.assertIsNone(book['用例主表']['B3'].comment)
-            self.assertIsNone(book['用例主表']['B3'].fill.patternType)
-            with self.assertRaisesRegex(ValueError, '当前用例不一致'):
-                module.load_dedup_report(root, [dict(final[0], title='已修改'), final[1]])
-            report['schemaVersion'] = 1
-            path.write_text(json.dumps(report))
-            with self.assertRaises(ValueError):
-                module.load_dedup_report(root, final)
-
     def test_fully_mapped_source_cannot_also_be_exempt(self):
         spec = importlib.util.spec_from_file_location("render", SCRIPT)
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
@@ -192,6 +136,15 @@ class ReviewTableTest(unittest.TestCase):
             result = subprocess.run([x for x in check if x != '--check-only'],
                                     capture_output=True, text=True)
             self.assertEqual(result.returncode, 2)
+            final_cases = json.dumps([case, dict(case, caseId='C2')], ensure_ascii=False, sort_keys=True)
+            (cases / 'cases.json').write_text(final_cases, encoding='utf-8')
+            content['cases'].append(dict(row, caseId='C2', title='再次提交'))
+            file.write_text(json.dumps(content, ensure_ascii=False), encoding='utf-8')
+            legacy_report = {'schemaVersion': 3, 'status': 'APPLIED', 'mergedInto': {},
+                             'finalHash': hashlib.sha256(final_cases.encode()).hexdigest(),
+                             'decisions': [{'caseIds': ['C1', 'C2'], 'disposition': 'uncertain',
+                                            'probabilities': {'equivalent': 0.6}}]}
+            (cases / 'dedup-report.json').write_text(json.dumps(legacy_report))
             subprocess.run([sys.executable, str(SCRIPT), str(root)], check=True, capture_output=True)
             # 展示门禁与发布脚本要求本轮目录与 cases/ 的同一份字节，避免二次渲染漂移
             self.assertEqual((presentation / 'cases.xlsx').read_bytes(), (cases / 'cases.xlsx').read_bytes())
@@ -206,6 +159,10 @@ class ReviewTableTest(unittest.TestCase):
             self.assertTrue(workbook['用例主表'].column_dimensions['G'].hidden)
             self.assertEqual(len(workbook['用例主表'].data_validations.dataValidation), 1)
             mapping = json.loads((presentation / 'mapping.json').read_text(encoding='utf-8'))
+            self.assertIsNone(workbook['用例主表']['B2'].comment)
+            self.assertIsNone(workbook['用例主表']['B2'].fill.patternType)
+            self.assertNotIn('dedup', mapping)
+            self.assertNotIn('dedupReportHash', mapping)
             self.assertEqual(mapping['cases'][0]['tracking']['file'], 'cases.md')
             self.assertEqual(mapping['notes'][0]['sourceRefs'], content['notes'][0]['sourceRefs'])
             md = (cases / 'cases.md').read_text(encoding='utf-8')
@@ -421,8 +378,9 @@ class ReviewTableTest(unittest.TestCase):
                        'notes': [{'category': '审批规则', 'question': '再次提交使用哪个版本？',
                                   'action': '请产品确认', 'sourceRefs': ['impact-analysis.json:obligations[0]']}]}
             write('cases/presentation/1/content.json', json.dumps(content, ensure_ascii=False))
-            for name in ('cases.xlsx', 'cases.md', 'mapping.json'):
+            for name in ('cases.xlsx', 'cases.md'):
                 write('cases/presentation/1/' + name, 'fixture')
+            write('cases/presentation/1/mapping.json', '{}')
             refs = ['cases/' + name for name in files] + ['cases/presentation/1/' + name for name in
                     ('content.json', 'cases.xlsx', 'cases.md', 'mapping.json')]
             contract = (SKILLS / 'prd-to-cases/references/review-table.md').read_text(encoding='utf-8')

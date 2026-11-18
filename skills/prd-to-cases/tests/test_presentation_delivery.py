@@ -97,37 +97,26 @@ class PresentationDeliveryTest(unittest.TestCase):
             self.assertEqual(self.gaps(root), [])
             self.assertEqual(verify_all.mapping_gaps(root, '1'), [])
 
-    def test_dedup_report_is_bound_to_presentation_receipt(self):
+    def test_old_dedup_report_is_not_required_for_presentation(self):
         import verify_all
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            round_dir, _ = build_run(root)
-            report_path = root / 'cases/dedup-report.json'
-            self.assertNotIn('cases/dedup-report.json', module.artifact_refs('1', root))
-            report = {'schemaVersion': 3, 'status': 'APPLIED', 'sourceCases': [],
-                      'mergedInto': {}, 'decisions': [],
-                      'finalHash': hashlib.sha256(b'[]').hexdigest()}
-            report_path.write_text(json.dumps(report))
-            (round_dir / 'mapping.json').write_text(json.dumps({'dedupReportHash': digest(report_path)}))
-            self.assertIn('cases/dedup-report.json', module.artifact_refs('1', root))
-            module.fill_receipt(root, '1')
-            receipt = json.loads((round_dir / 'receipt.json').read_text())
-            self.assertEqual(receipt['artifactHashes']['cases/dedup-report.json'], digest(report_path))
-            self.assertEqual(module.load_run(root)['sourceArtifacts']['cases/dedup-report.json'], digest(report_path))
+            round_dir, deliverables = build_run(root)
+            report_ref = 'cases/dedup-report.json'
+            (round_dir / 'mapping.json').write_text(json.dumps({'dedupReportHash': 'old-hash'}))
+            receipt_path = round_dir / 'receipt.json'
+            receipt = json.loads(receipt_path.read_text())
+            receipt['artifactHashes'][report_ref] = 'old-hash'
+            receipt['artifactHashes']['cases/presentation/1/mapping.json'] = digest(round_dir / 'mapping.json')
+            receipt_path.write_text(json.dumps(receipt))
+            deliverables.mkdir()
+            (deliverables / '审批用例.xlsx').write_bytes((root / 'cases/cases.xlsx').read_bytes())
+
+            self.assertEqual(self.gaps(root), [])
+            self.assertEqual(verify_all.mapping_gaps(root, '1'), [])
             self.assertEqual(verify_all.hash_section(root, '1')['status'], 'PASSED')
-            self.assertFalse(any('dedup-report' in gap for gap in self.gaps(root)))
-            report_path.write_text(json.dumps(report, indent=2))
-            self.assertIn('哈希不一致 cases/dedup-report.json', verify_all.hash_section(root, '1')['gaps'])
-            self.assertTrue(any('dedup-report' in gap for gap in self.gaps(root)))
             module.fill_receipt(root, '1')
-            self.assertEqual(verify_all.hash_section(root, '1')['status'], 'PASSED')
-            self.assertIn('去重报告与渲染时不一致，重新生成评审表', self.gaps(root))
-            self.assertIn('去重报告与渲染时不一致，重新生成评审表', verify_all.mapping_gaps(root, '1'))
-            (root / 'cases/dedup').mkdir()
-            (root / 'cases/dedup/plan.json').write_text('{}')
-            report_path.unlink()
-            self.assertIn('cases/dedup-report.json', module.artifact_refs('1', root))
-            self.assertIn('缺少 cases/dedup-report.json', verify_all.hash_section(root, '1')['gaps'])
+            self.assertNotIn(report_ref, json.loads(receipt_path.read_text())['artifactHashes'])
 
     def test_named_delivery_is_required(self):
         with tempfile.TemporaryDirectory() as tmp:

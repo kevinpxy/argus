@@ -237,7 +237,7 @@ class Queue:
                             # 进度起止：阶段仍在进行，open 标记实际完成了多少任务
                             slot['progress'] = {'done': sum(r['status'] == 'completed' for r in rows.values()),
                                                 'total': len(rows)}
-                        if stage == 'input' or (stage == 'dedup' and 'startMono' in timing.get(stage, {})):
+                        if stage == 'input':
                             timing.setdefault(stage, {}).setdefault('queues', {})[str(self.plan_path.resolve())] = slot
                         else:
                             timing[stage] = slot
@@ -346,7 +346,7 @@ def main():
             plan['timingStage'] = ('presentation' if 'slices' in source else
                                    'input' if plan['tasks'][0]['taskType'] == 'source-extraction' else
                                    'exploration' if plan['tasks'][0]['taskType'] == 'impact-exploration' else
-                                   'dedup' if plan['tasks'][0]['taskType'] == 'case-dedup' else 'generation')
+                                   'generation')
 
             with locked(a.plan.with_suffix('.lock')):
                 require(not a.plan.exists() or read(a.plan, {}) == plan, 'changed queue plan; use a new path')

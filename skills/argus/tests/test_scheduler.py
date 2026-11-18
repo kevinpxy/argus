@@ -130,26 +130,6 @@ class SchedulerTests(unittest.TestCase):
             self.assertEqual(timing['failures'], 1)
             self.assertGreater(timing['observedMs'], 0)
 
-    def test_dedup_queue_keeps_outer_stage_boundary(self):
-        import timing
-        (self.root / 'manifest.json').write_text('{}')
-        started = timing.stamp(self.root / 'manifest.json', 'dedup', 'start')['startedAt']
-        source = {'tasks': [{'taskId': 'pair', 'casePairs': [['A', 'B']],
-                             'taskType': 'case-dedup', 'output': 'results/pair.json'}]}
-        plan = scheduler.design_plan(source, 'r', 1)
-        plan.update(timingRun=str(self.root), timingStage='dedup')
-        path = self.root / 'queue.json'
-        path.write_text(json.dumps(plan))
-        queue = Queue(path, self.root / 'state.json', self.leases)
-        claim = queue.operate('claim', worker='a')
-        self.finish(queue, claim)
-        slot = json.loads((self.root / 'manifest.json').read_text())['timing']['dedup']
-        self.assertEqual(slot['startedAt'], started)
-        self.assertNotIn('endedAt', slot)
-        self.assertIn(str(path.resolve()), slot['queues'])
-        ended = timing.stamp(self.root / 'manifest.json', 'dedup', 'end')
-        self.assertGreater(ended['wallMs'], 0)
-
     def test_queue_wait_is_measured_from_enqueue(self):
         queue = self.queue([task('one'), task('two')], generation=1)
         first = queue.operate('claim', worker='a', now=100)

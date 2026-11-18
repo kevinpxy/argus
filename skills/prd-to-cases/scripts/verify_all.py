@@ -55,13 +55,11 @@ def evidence_gate(run, required=False):
 def case_gates(run, baseline, previous=None, *, for_review=False):
     from assertion_check import check as assertion_check
     from coverage_check import check as coverage_check
-    from dedup_cases import check_run as dedup_check
     from notes_check import check as notes_check
 
     sections = {}
     for name, call in (
         ("coverage", lambda: coverage_check(run, previous, for_review=for_review)),
-        ("dedup", lambda: {"gaps": dedup_check(run)[0]}),
         ("assertion", lambda: assertion_check(run)),
         ("notes", lambda: notes_check(run, baseline)),
         ("evidence", lambda: evidence_gate(run, required=True)),
@@ -193,9 +191,6 @@ def mapping_gaps(run, round_id):
     gaps = []
     if formal_blocked(read_json(run / "manifest.json")) and not formal_note_visible(mapping):
         gaps.append('形式化路由 BLOCKED 必须在待确认事项工作表中可见')
-    report_path = run / 'cases/dedup-report.json'
-    if report_path.is_file() and mapping.get('dedupReportHash') != hashlib.sha256(report_path.read_bytes()).hexdigest():
-        gaps.append('去重报告与渲染时不一致，重新生成评审表')
     mapped = [row.get("caseId") for row in mapping.get("cases") or []]
     content_ids = [row.get("caseId") for row in content.get("cases") or []]
     if mapped != content_ids:
@@ -228,7 +223,7 @@ def hash_section(run, round_id):
     from render_review_table import artifact_refs
 
     missing, mismatch, hashes = [], [], {}
-    for ref in artifact_refs(round_id, run):
+    for ref in artifact_refs(round_id):
         path = run / ref
         if not path.is_file():
             missing.append(ref)

@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from phase_gate import STAGES  # noqa: E402
 
-ALLOWED = STAGES + ("dedup", "evidence", "presentation")
+ALLOWED = STAGES + ("evidence", "presentation")
 SOURCE = "timing.py"
 
 

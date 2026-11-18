@@ -44,7 +44,7 @@ class DesignCompletionTest(unittest.TestCase):
                     "startedAt": datetime.fromtimestamp(100.1234567, timezone.utc).isoformat(),
                     "endedAt": datetime.fromtimestamp(104.1234567, timezone.utc).isoformat(),
                     "queueStateRef": str(state_path), "queuePlanRef": str(plan_path)}
-            for stage in ("input", "dedup", "evidence"):
+            for stage in ("input", "evidence"):
                 manifest["timing"][stage] = {"source": SOURCE,
                                               "startedAt": "2026-01-01T00:00:00+00:00",
                                               "endedAt": "2026-01-01T00:00:01+00:00"}
@@ -56,7 +56,7 @@ class DesignCompletionTest(unittest.TestCase):
             gate = phase_gate.Gate(run)
             gate.design()
             self.assertEqual(gate.gaps, [])
-            for stage in ("input", "exploration", "generation", "dedup", "evidence", "presentation"):
+            for stage in ("input", "exploration", "generation", "evidence", "presentation"):
                 with self.subTest(missing_probe=stage):
                     manifest["timing"][stage].pop("source")
                     (run / "manifest.json").write_text(json.dumps(manifest))

@@ -65,7 +65,7 @@ Web 与移动端目标配置按 [私有工作区](../setup-argus/references/stor
 - 合并后按 prd-to-cases 第 5 节对照原文补上已明确的遗漏用例及断言。然后按 [评审表生成契约](../prd-to-cases/references/review-table.md) 出评审表并运行 `phase_gate.py --phase presentation`。主表一句一个结论，句式用该契约的扫读例句：前置写当前状态，步骤写谁做什么，路径写「从哪开始、按照哪条链」，记录写成短列表。申请单号、造数标签、读回、第几条、版本号、接口和请求体留在 cases.json。展示检查拒绝这些字样。缺陷探测型用例按 PRD 写断言，不按实测行为写。
 - 按 [待确认事项契约](../prd-to-cases/references/pending-items.md) 登记范围内未决的验收预期、影响分析缺口和未授权关联范围。风险用于评审排序。评审表照常交付，原义务及覆盖分母照常保留。待确认事项影响本轮验收时，解决后才完成冻结并放行全量执行。
 
-设计计时分开记录 `exploration`、`generation`、`dedup` 和 `evidence`。异步工作用真实 scheduler claim/finish，去重任务类型为 `case-dedup`；去重阶段从候选规划前 start 到 apply/check 完成后 end，不能只测规划命令。没有候选时直接计时 apply/check，不派空队列。证据冻结及最终核验用 `timing.py <runDir> run --stage evidence --exec <实际命令>`。输入选择按 prd-to-cases 的 source-inputs 契约，只为当前必需来源创建队列。每阶段失败也记录结束和实际结果，保留 unknown，不后补或套用固定分钟预算。
+设计计时分开记录 `input`、`exploration`、`generation`、`evidence` 和 `presentation`。异步工作用真实 scheduler claim/finish。证据冻结及最终核验用 `timing.py <runDir> run --stage evidence --exec <实际命令>`。输入选择按 prd-to-cases 的 source-inputs 契约，只为当前必需来源创建队列。每阶段失败也记录结束和实际结果，保留 unknown，不后补或套用固定分钟预算。
 
 仅设计交付前运行 `python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete`。该入口统一核对基线、调度、断言、展示、形式化路由证据及计时，通过后原子写入 design_completed；不需要人工批准、页面地图或 runner discovery。
 

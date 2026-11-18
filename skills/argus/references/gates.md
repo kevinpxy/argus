@@ -58,7 +58,7 @@
 
 ## 门禁五：计时与报告（阶段 8）
 
-- `manifest.timing` 按阶段记录墙钟与等待时间。设计交付必须完整记录 `input`、`exploration`、`generation`、`dedup`、`evidence`、`presentation`；其他阶段用 `targetProbe`、`planGate`、`caseReview`、`execution`、`diagnosis`、`publish`。没跑过的阶段不要补时间，不从会话记录反推。无固定分钟目标或超时降级，计时不能替代原门禁。
+- `manifest.timing` 按阶段记录墙钟与等待时间。设计交付必须完整记录 `input`、`exploration`、`generation`、`evidence`、`presentation`；其他阶段用 `targetProbe`、`planGate`、`caseReview`、`execution`、`diagnosis`、`publish`。没跑过的阶段不要补时间，不从会话记录反推。无固定分钟目标或超时降级，计时不能替代原门禁。
 - 计时只有两种合法写法，都会写入 `source` 标记；缺 `source` 的槽位在手写后补或事后回填，`timing.py gaps` 直接判 BLOCKED，`phase_gate --phase design` 不放行：
   - 宿主跑命令：`python3 <本目录>/../scripts/timing.py <runDir> run --stage <阶段> --exec <实际命令及参数>`。它在子进程前 `stamp start`、finally `stamp end`，并写 `wallMs`（单调时钟）到 `manifest.timing[阶段]` 与 `timing.metrics.jsonl`。
   - 异步 Agent：`scheduler.py prepare` 后每次 `claim`/`finish`。首个 claim 打开阶段 `startedAt`；全部任务回收后写入 `endedAt`、`wallMs`。`source=timing.py`、`probe=scheduler.py` 和队列 plan/state 引用供门禁核对真实领取区间。仍在进行时写 `progress.done/total`，不写 `endedAt`。每次回收另写任务实测耗时、attempt 和结果，重试保留首次开始时间。
