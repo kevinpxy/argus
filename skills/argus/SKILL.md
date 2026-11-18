@@ -51,7 +51,7 @@ Web 与移动端目标配置按 [私有工作区](../setup-argus/references/stor
 
 - 消费第 1 阶段已冻结的 runConfigPath，不再次调用 setup 或冻结快照。模型、Jev 和交付选择沿用已有配置；缺项在新 run 复用入口定向补齐。
 - 提出选择即暂停整个主流程，收到实际回答才继续。沿用 setup 的结构化问答工具选择和等待规则。
-- 模型角色按冻结配置及[已验证的追加调整](../decision-router/references/config-changes.md)调用。派发前运行 `python3 <本目录>/scripts/dispatch.py <runConfigPath> <role>`，只传它打印的非 null 参数；`agentType` 为 null 时不传宿主的 agent 类型，`resolvedEffort` 和 `configRevision` 只用于回执、不当参数传；card 出现 `adjustmentRejection` 时该 revision 未生效，按原因补证据或改用已生效的 revision。宿主把强度编码在模型串里（pi 为 `Provider/模型ID:档位`）时，card 的 `modelParameter` 已是可直接传的字符串；该宿主会话模型未记录时角色 BLOCKED，按提示补 `--session-model` 后用同一张卡重派。宿主工具当场返回的错误就是该次派发的结束，记下错误后用同一张卡重派。
+- 模型角色按冻结配置及[已验证的追加调整](../decision-router/references/config-changes.md)调用。派发前运行 `python3 <本目录>/scripts/dispatch.py <runConfigPath> <role>`，只传它打印的非 null 参数。`agentType` 为 null 时不传 agent 类型，也不要补上任何具体 agent 名称；非 null 时原样传入，不得改成别的名字。技能和派发卡都不指定某一个宿主的子 Agent。宿主工具若强制要求 agent 名，只使用该宿主在本次会话里实际列出的可用项。`resolvedEffort` 和 `configRevision` 只用于回执、不当参数传；card 出现 `adjustmentRejection` 时该 revision 未生效，按原因补证据或改用已生效的 revision。宿主把强度编码在模型串里（pi 为 `Provider/模型ID:档位`）时，card 的 `modelParameter` 已是可直接传的字符串；该宿主会话模型未记录时角色 BLOCKED，按提示补 `--session-model` 后用同一张卡重派。宿主工具当场返回的错误就是该次派发的结束，记下错误后用同一张卡重派。
 - 能力缺失或策略不允许时 BLOCKED，不能由主会话冒充。映射与强度见 [模型规范](../setup-argus/references/models.md)。
 
 ## 3. 冻结场景并生成用例
