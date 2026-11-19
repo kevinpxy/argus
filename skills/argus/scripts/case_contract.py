@@ -1,4 +1,24 @@
 """Shared structural checks; semantic sufficiency still needs source review."""
+import re
+
+
+DEFENSIVE_EXPECTATION_RE = re.compile(
+    r'(?:^|[；;。\n])\s*(?:待确认|待澄清|待定|未决)\s*[：:]'
+    r'|(?:待确认|暂不确定|争议未决)[^「」"\n]{0,16}(?:前不|暂不|不作|只核对|不采用|不生成)'
+    r'|确认前(?:不|暂不|仅|只)(?:采用|生成|假定|作为|给出|确定|核对|观察)'
+    r'|不以.{1,40}(?:作|做)?为?(?:通过|验收|判定)条件'
+    r'|不采用(?:唯一|单一)\S{0,8}(?:预期|结论|口径|规则|策略|方案)'
+    r'|(?:暂不|尚未)(?:作为|采用)(?:唯一|最终)?(?:预期|结论|判定)'
+    r'|只(?:核对|观察|验证).{1,30}[，,;；]?\s*不(?:编造|假定|采用|指定)'
+    r'|(?:仅验证|只验证)能?(?:到达|进入)(?:该|此)?(?:冲突|待确认)'
+    r'|不编造(?:预期|结果|结论|规则)'
+)
+
+
+def defensive_expectation_match(text):
+    """Return matched defensive meta-disclaimer if an expected outcome refuses to assert."""
+    match = DEFENSIVE_EXPECTATION_RE.search(str(text or ''))
+    return match.group() if match else None
 
 
 def validate_steps(steps, assertions):

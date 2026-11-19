@@ -43,7 +43,7 @@ python3 <argus>/scripts/scheduler.py <队列plan> <队列state> prepare --leases
 
 宿主按统一调度的 claim/finish 启动和回收真实子 Agent。每片返回后运行 `source_inputs.py check --out-dir <来源目录> --run <runDir> --task <taskId>`，通过后 finish 并补位，全部完成后运行 merge。多个来源使用独立队列目录且合计不超宿主槽位。输入阶段外层 start/end 覆盖转换与最终合并；队列记录的领取区间另存，避免以 worker 区间替代完整输入耗时。
 
-worker 只读取本片 packet，按 `resultContract` 为每个 blockId 填写 disposition、reason，以及 rules、conditions、exceptions、questions 字符串数组。标题和背景也必须处置，可记 not_applicable 并说明依据；covered 必须有规则。关联章节或边界规则仅凭本片不能确定时写 questions，协调者从相关分片补证，不要求每个 worker 重读全文。回执带真实 taskId、sourceHash、normalizedHash、planHash，写入计划分配的 result 路径。
+worker 只读取本片 packet，按 `resultContract` 为每个 blockId 填写 disposition、reason，以及 rules、conditions、exceptions、questions 字符串数组。标题和背景也必须处置，可记 not_applicable 并说明依据；covered 必须有规则。`questions` 仅用于记录**阻断业务验收的规则歧义、正文内部矛盾、或缺失引用附件/原型**；不得将超时降级、字段长度、空白字符、历史数据兼容、默认焦点等常规工程实现细节编造进 `questions`。关联章节仅凭本片不能确定时写明疑问所在章节，由协调者在合并阶段对照全文消解并按业务主题去重汇总。回执带真实 taskId、sourceHash、normalizedHash、planHash，写入计划分配的 result 路径。
 
 ## 3. 合并与来源回溯
 
@@ -51,6 +51,6 @@ worker 只读取本片 packet，按 `resultContract` 为每个 blockId 填写 di
 python3 <本技能>/scripts/source_inputs.py merge --out-dir <runDir>/cases/source-collection/<ID> --run <runDir>
 ```
 
-工具拒绝未选中来源、缺片、重复/越界块、空处置理由及过期输入指纹，精确核对全部非空内容块都有处置。输出 `units.json`、`extraction.json` 和 `questions.json`（自动去重汇总各来源片提取的 `questions` 及来源行号，由下游 `notes_check.py` 强制核验均已在 `cases/notes.json` 留痕）；READY_FOR_REVIEW 只表示结构、全文块覆盖及引用可定位，不代表业务义务已批准。协调者按原文检查边界、合并等价义务并保留全部引用，给 units 的 obligationIds 补上最终义务映射；冲突、未知和无法读取的适用内容保持可见。
+工具拒绝未选中来源、缺片、重复/越界块、空处置理由及过期输入指纹，精确核对全部非空内容块都有处置。输出 `units.json`、`extraction.json` 和 `questions.json`（汇总各来源片提取的 `questions` 及来源行号）。下游协调者先在 `cases/notes.json` 中**按同一业务决策主题合并同义/同类疑问（将多个 `questionId` 合并填入同一条的 `sourceRefs`）**，确属已在其他分片/基线明确或不影响验收的工程细节标为 `resolved_by_code`/`assumption`，禁止不经消解把全部原始提问一对一照搬进 Excel「待确认事项」；READY_FOR_REVIEW 只表示结构、全文块覆盖及引用可定位，不代表业务义务已批准。协调者按原文检查边界、合并等价义务并保留全部引用，给 units 的 obligationIds 补上最终义务映射；冲突、未知和无法读取的适用内容保持可见。
 
 来源中已有 AC 时关联原 AC；没有 AC 时来源条款直接形成测试义务，输入阶段不强制生成 AC 编号。现有基线需要的 RequirementAC 在义务核对后统一派生并绑定原文，供后续 AC→场景→用例校验；不把无 AC 文档退回手写 AC 表行绑定。`assemble_baseline.py rows/ac` 仅用于已有表行绑定的快捷路径，通用文档沿用上述候选和现有基线 schema 装配。最终仍通过原有来源覆盖、影响分析和人工用例评审门禁。

@@ -652,6 +652,119 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(res.returncode, 2, res.stdout)
         self.assertIn("存在控制流/状态分支", res.stdout)
 
+    def test_active_when_allows_same_outcome_outside_scope_while_locking_active_branch(self):
+        write(self.root, "exploration/subtypes.json", {
+            "schemaVersion": 1,
+            "subtypes": [
+                {"parent": "LegacyRejectEnum", "values": ["END_FLOW", "RETURN_NODE"],
+                 "evidence": "Legacy.java:5", "differsIn": "flow_or_state"}
+            ],
+        })
+        table_data = {
+            "schemaVersion": 1,
+            "dimensions": [
+                {"name": "开关", "values": ["关闭", "开启"]},
+                {"name": "重审方式", "values": ["重开", "继续"]},
+                {"name": "旧拒绝策略", "values": ["终止", "退回指定节点"], "activeWhen": {"开关": "关闭"}},
+            ],
+            "rows": [
+                # Outside activeWhen (开关=开启): sameOutcome omits 旧拒绝策略 without guardBranch=true -> ALLOWED
+                {"values": {"开关": "开启", "重审方式": "重开"}, "status": "covered",
+                 "scenarios": ["SCN-RE"], "expected": "从起点重审",
+                 "sameOutcome": {"旧拒绝策略": "开关开启后采用新重审方式，不走存量拒绝策略"}},
+                {"values": {"开关": "开启", "重审方式": "继续"}, "status": "covered",
+                 "scenarios": ["SCN-CONT"], "expected": "从驳回节点继续",
+                 "sameOutcome": {"旧拒绝策略": "开关开启后采用新重审方式，不走存量拒绝策略"}},
+                # Inside activeWhen (开关=关闭): trying to omit 旧拒绝策略 with sameOutcome -> BLOCKED
+                {"values": {"开关": "关闭"}, "status": "covered",
+                 "scenarios": ["SCN-OFF"], "expected": "开关关闭沿用旧规则",
+                 "sameOutcome": {"重审方式": "不展示", "旧拒绝策略": "试图吞并旧策略"}},
+            ],
+            "expansions": [
+                {"kind": "subtype", "parent": "LegacyRejectEnum", "values": ["END_FLOW", "RETURN_NODE"],
+                 "evidence": "Legacy.java:5", "valueMap": {"END_FLOW": "终止", "RETURN_NODE": "退回指定节点"}},
+            ],
+        }
+        write(self.root, "decision-table.json", table_data)
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn("旧拒绝策略", blocked.stdout)
+
+        table_data["rows"][2:] = [
+            {"values": {"开关": "关闭", "旧拒绝策略": "终止"}, "status": "covered",
+             "scenarios": ["SCN-OFF-END"], "expected": "关闭时按终止结束流程",
+             "sameOutcome": {"重审方式": "开关关闭时不展示重审方式"}},
+            {"values": {"开关": "关闭", "旧拒绝策略": "退回指定节点"}, "status": "covered",
+             "scenarios": ["SCN-OFF-RET"], "expected": "关闭时退回模型指定节点",
+             "sameOutcome": {"重审方式": "开关关闭时不展示重审方式"}},
+        ]
+        write(self.root, "decision-table.json", table_data)
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
+    def test_blocks_mechanical_clone_rows_with_identical_expected(self):
+        rows = []
+        dims = [{"name": "a", "values": ["1", "2", "3", "4"]},
+                {"name": "b", "values": ["x", "y", "z", "w", "u", "v", "t"]}]
+        for av in ("1", "2", "3", "4"):
+            for bv in ("x", "y", "z", "w", "u", "v", "t"):
+                rows.append({
+                    "values": {"a": av, "b": bv}, "status": "covered",
+                    "scenarios": [f"SCN-{av}-{bv}"],
+                    "expected": "一模一样的预期结果" if av == "1" else f"差异结果-{av}-{bv}",
+                })
+        write(self.root, "decision-table.json", {"schemaVersion": 1, "dimensions": dims, "rows": rows})
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn("机械笛卡尔克隆", blocked.stdout)
+
+    def test_blocks_skeleton_masked_clones_and_excess_guard_branches(self):
+        nodes = [f"节点{i:02d}" for i in range(1, 15)]
+        dims = [
+            {"name": "mode", "values": ["open", "closed"]},
+            {"name": "node", "values": nodes},
+        ]
+        rows = []
+        for idx, nv in enumerate(nodes, 1):
+            rows.append({
+                "values": {"mode": "open", "node": nv},
+                "status": "covered",
+                "scenarios": [f"SCN-OPEN-{idx}"],
+                "expected": f"开关开启时对 {nv} 执行主路径处理并展示统一提示文案",
+            })
+            rows.append({
+                "values": {"mode": "closed", "node": nv},
+                "status": "covered",
+                "guardBranch": True,
+                "scenarios": [f"SCN-CLOSED-{idx}"],
+                "expected": f"守卫分流-{idx}",
+            })
+        write(self.root, "decision-table.json", {"schemaVersion": 1, "dimensions": dims, "rows": rows})
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn("模板骨架", blocked.stdout)
+        self.assertIn("guardBranch=true", blocked.stdout)
+
+    def test_blocks_defensive_meta_expected_even_in_small_table(self):
+        dims = [
+            {"name": "mode", "values": ["A", "B"]},
+            {"name": "tier", "values": ["1", "2", "3", "4"]},
+        ]
+        rows = [
+            {
+                "values": {"mode": m, "tier": t},
+                "status": "covered",
+                "scenarios": [f"SCN-{m}-{t}"],
+                "expected": "确认前不采用唯一规则，只验证能到达该组合",
+            }
+            for m in ("A", "B")
+            for t in ("1", "2", "3", "4")
+        ]
+        write(self.root, "decision-table.json", {"schemaVersion": 1, "dimensions": dims, "rows": rows})
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn("逃避判定的元表述", blocked.stdout)
+
 
 def _closed():
     return table([row("原审批人", "重新发起", scenarios=["SCN-01"], expected="出现两种方式"),

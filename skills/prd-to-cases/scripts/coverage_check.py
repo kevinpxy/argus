@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'argus' / 'scripts'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from case_contract import validate_steps
+from case_contract import defensive_expectation_match, validate_steps
 import decision_table
 
 NUMBERED = re.compile(r'^\s*(\d+(?:\.(\d+))*)[.、]\s+(\S.*)$')
@@ -135,10 +135,12 @@ def _source_hashes(impact):
 
 
 def scenario_granularity_gaps(scenarios, cases=None):
-    """防止把多条互不依赖的 AC 打包进同一场景或用例。"""
+    """防止把多条互不依赖的 AC 打包进同一场景或用例，并拦截机械笛卡尔克隆。"""
     gaps = []
     scen_acs = {}
     oversized_scenarios = set()
+    scen_by_title = {}
+    scen_by_expected = {}
     for scenario in scenarios or []:
         if not isinstance(scenario, dict):
             continue
@@ -150,17 +152,65 @@ def scenario_granularity_gaps(scenarios, cases=None):
             gaps.append(
                 f'场景 {sid} 打包了 {len(unique_acs)} 条验收标准（上限 {MAX_ACS_PER_SCENARIO}），'
                 '请按「一个标题只回答一个结果」拆分为独立场景与用例')
+        exp_raw = str(scenario.get('expected') or '').strip()
+        if defensive_expectation_match(exp_raw):
+            gaps.append(
+                f'场景 {sid} 预期包含逃避判定的元表述（「{defensive_expectation_match(exp_raw)}」）：'
+                '请按主干规则或基线工作假设给出可判定预期，并将分歧汇总至待确认事项')
+        tkey = title_key(scenario.get('title') or '')
+        ekey = title_key(exp_raw)
+        if tkey:
+            scen_by_title.setdefault(tkey, []).append((sid, str(scenario.get('title') or '').strip(), ekey))
+        if len(ekey) >= 12:
+            scen_by_expected.setdefault(ekey, []).append((sid, exp_raw))
+    for tkey, items in sorted(scen_by_title.items()):
+        if len(items) < 2:
+            continue
+        same_exp = len({item[2] for item in items if item[2]}) <= 1
+        if len(items) >= 3 or same_exp:
+            ids = [item[0] for item in items]
+            gaps.append(
+                f'场景存在重复标题克隆（「{items[0][1]}」重复 {len(items)} 次：{ids[:4]}）：'
+                '请勿将仅在特定条件生效的枚举全局笛卡尔乘成克隆场景，应在决策表声明 activeWhen 并用 sameOutcome 收敛非适用分支')
+    for ekey, items in sorted(scen_by_expected.items()):
+        if len(items) >= 6:
+            ids = [item[0] for item in items]
+            gaps.append(
+                f'场景存在大量相同预期克隆（{len(items)} 个场景共享一致预期「{items[0][1][:28]}」：{ids[:4]}）：'
+                '请收敛无差异正交维度或把共同待决问题合并为单一代表项，禁止批量派生等价伪场景')
+
+    case_by_title = {}
     for case in cases or []:
         if not isinstance(case, dict):
             continue
+        cid = case.get('caseId') or '<no-id>'
         sids = list(dict.fromkeys(case.get('scenarioIds') or []))
-        if len(sids) <= 1 and any(sid in oversized_scenarios for sid in sids):
+        if not (len(sids) <= 1 and any(sid in oversized_scenarios for sid in sids)):
+            case_acs = list(dict.fromkeys(ac for sid in sids for ac in scen_acs.get(sid, [])))
+            if len(case_acs) > MAX_ACS_PER_SCENARIO:
+                gaps.append(
+                    f'用例 {cid} 合并了 {len(case_acs)} 条验收标准（上限 {MAX_ACS_PER_SCENARIO}），'
+                    '请按「一个标题只回答一个结果」拆分为独立用例')
+        for idx, item in enumerate(case.get('assertions') or [], 1):
+            exp_val = str(item.get('expected') or '') if isinstance(item, dict) else str(item)
+            matched = defensive_expectation_match(exp_val)
+            if matched:
+                gaps.append(
+                    f'用例 {cid} assertions[{idx}] 包含逃避判定的元表述（「{matched}」）：'
+                    '必须写出明确可判定的业务预期')
+        tkey = title_key(case.get('title') or '')
+        if tkey:
+            exp_text = '|'.join(str(a.get('expected') or '') for a in (case.get('assertions') or []) if isinstance(a, dict))
+            case_by_title.setdefault(tkey, []).append((cid, str(case.get('title') or '').strip(), title_key(exp_text)))
+    for tkey, items in sorted(case_by_title.items()):
+        if len(items) < 2:
             continue
-        case_acs = list(dict.fromkeys(ac for sid in sids for ac in scen_acs.get(sid, [])))
-        if len(case_acs) > MAX_ACS_PER_SCENARIO:
+        same_exp = len({item[2] for item in items if item[2]}) <= 1
+        if len(items) >= 3 or same_exp:
+            cids = [item[0] for item in items]
             gaps.append(
-                f'用例 {case.get("caseId") or "<no-id>"} 合并了 {len(case_acs)} 条验收标准（上限 {MAX_ACS_PER_SCENARIO}），'
-                '请按「一个标题只回答一个结果」拆分为独立用例')
+                f'用例存在重复标题克隆（「{items[0][1]}」重复 {len(items)} 次：{cids[:4]}）：'
+                '请核对是否由决策表正交轴机械相乘导致，删去重复克隆或明确区分各自测试条件与标题')
     return gaps
 
 

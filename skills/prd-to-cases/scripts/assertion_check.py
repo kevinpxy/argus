@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
-from case_contract import validate_steps
+from case_contract import defensive_expectation_match, validate_steps
 
 SUITES = ('ui', 'api', 'performance', 'security')
 
@@ -36,6 +36,14 @@ def check(run_dir: Path) -> dict:
         assertions = case.get('assertions')
         if isinstance(assertions, list):
             result['assertions'] += len(assertions)
+            for idx, item in enumerate(assertions, 1):
+                exp_text = str(item.get('expected') or '') if isinstance(item, dict) else str(item)
+                matched = defensive_expectation_match(exp_text)
+                if matched:
+                    result['gaps'].append(
+                        f"{case_id} assertions[{idx}]: 预期结果禁止写逃避判定的元语言（「{matched}」），"
+                        "必须给出明确可判定的业务断言；存在规则分歧时按工作假设编写用例，并将分歧与备选方案汇总至待确认事项"
+                    )
         try:
             validate_steps(case.get('steps'), assertions)
         except ValueError as exc:

@@ -33,10 +33,13 @@ covered 场景不能替代同轴不同取值；格子的数量由轴相乘得出
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from case_contract import defensive_expectation_match  # noqa: E402
 from merge_impact_candidates import explained  # noqa: E402
 from subtype_probe import SPLIT_DIFFERS, verify_subtypes  # noqa: E402
 
@@ -369,6 +372,57 @@ def table_errors(table, cases=None, require_subtype=False, subtypes=None):
     errors.extend(expansion_errors(table, cases, require_subtype=require_subtype))
     errors.extend(subtype_reconcile_errors(table, subtypes))
     errors.extend(borrowed_coverage(table, subtypes))
+    dim_tokens = sorted(
+        {
+            str(v).strip()
+            for ax in (table.get(DIMENSIONS) or [])
+            if isinstance(ax, dict)
+            for v in (ax.get("values") or [])
+            if len(str(v).strip()) >= 2
+        },
+        key=len,
+        reverse=True,
+    )
+    by_expected = {}
+    by_skeleton = {}
+    guard_rows = 0
+    defensive_rows = []
+    for idx, row in enumerate(rows, 1):
+        if row.get("status") != "covered":
+            continue
+        if row.get("guardBranch"):
+            guard_rows += 1
+        raw_exp = re.sub(r"\s+", " ", str(row.get("expected") or "").strip())
+        if defensive_expectation_match(raw_exp):
+            defensive_rows.append((idx, raw_exp))
+        if raw_exp:
+            by_expected[raw_exp] = by_expected.get(raw_exp, 0) + 1
+            skel = raw_exp
+            for tok in dim_tokens:
+                skel = skel.replace(tok, "<V>")
+            by_skeleton.setdefault(skel, []).append(raw_exp)
+    if defensive_rows:
+        errors.append(
+            f"决策表有 {len(defensive_rows)} 行 covered 的 expected 包含逃避判定的元表述（如第 {defensive_rows[0][0]} 行「{defensive_rows[0][1][:30]}...」）："
+            "covered 组合必须给出明确可验证的工作假设预期，不得把「确认前不采用唯一预期/待确认」写进正文预期；如无法定论请将代表组合标为 status=unknown 并汇总进待确认事项"
+        )
+    clones = [(cnt, exp) for exp, cnt in by_expected.items() if cnt >= 6] if len(rows) > 16 else []
+    skel_clones = [(len(exps), exps[0]) for exps in by_skeleton.values() if len(exps) >= 6] if len(rows) > 16 else []
+    clone_reasons = []
+    if clones:
+        cnt, sample = max(clones)
+        clone_reasons.append(f"{cnt} 行 covered 的 expected 完全相同（「{sample[:36]}...」）")
+    if skel_clones:
+        cnt, sample = max(skel_clones)
+        clone_reasons.append(f"{cnt} 行 covered 的 expected 模板骨架相同（「{sample[:36]}...」）")
+    if guard_rows >= 8:
+        clone_reasons.append(f"{guard_rows} 行 covered 标了 guardBranch=true（前置守卫分支不得按其余维度展开克隆）")
+    if clone_reasons:
+        errors.append(
+            f"决策表存在疑似机械笛卡尔克隆（{'；'.join(clone_reasons)}）："
+            "仅在特定前置条件才生效的条件轴或子类型请在维度上声明 activeWhen，"
+            "并在非适用分支使用 sameOutcome 合并为单行"
+        )
     covered = scenarios_of(table)
     if cases is not None:
         for scenario_id in sorted(covered):
@@ -620,13 +674,67 @@ def _same_outcome_covers(same_outcome, omitted_axes):
     return False, sorted(omitted_axes)
 
 
-def non_collapsible_axes(table, subtypes=None):
-    """操作主体轴（family=subject / collapsible=false）或对应流转/状态差异子类型的轴，在非前置阻断分支上不可折叠。"""
-    locked = {
+def _normalize_active_when(spec):
+    if isinstance(spec, dict) and spec:
+        return [spec]
+    if isinstance(spec, list):
+        return [item for item in spec if isinstance(item, dict) and item]
+    return []
+
+
+def _axis_active_when(table):
+    """收集每个维度上声明的 activeWhen 条件（来自维度自身或对应 expansions[kind=subtype]）。"""
+    homes = value_homes(table)
+    out = {}
+    for axis in table.get(DIMENSIONS) or []:
+        if not isinstance(axis, dict) or not axis.get("name"):
+            continue
+        conds = _normalize_active_when(axis.get("activeWhen"))
+        if conds:
+            out.setdefault(axis["name"], []).extend(conds)
+    for entry in table.get("expansions") or []:
+        if not isinstance(entry, dict) or entry.get("kind") != "subtype":
+            continue
+        conds = _normalize_active_when(entry.get("activeWhen"))
+        if not conds:
+            continue
+        _, mapped_targets, _, _ = _subtype_mapped_values(entry)
+        for val in mapped_targets:
+            for ax in homes.get(val, ()):
+                out.setdefault(ax, []).extend(conds)
+    return out
+
+
+def _row_could_be_active(row_values, cond_list):
+    """当 row_values 与任一 activeWhen 条件不冲突时返回 True；全部条件被显式取值否定时返回 False。"""
+    if not cond_list:
+        return True
+    row_values = row_values or {}
+    for cond in cond_list:
+        compatible = True
+        for key, wanted in cond.items():
+            if key not in row_values:
+                continue
+            allowed = wanted if isinstance(wanted, list) else [wanted]
+            if row_values[key] not in allowed:
+                compatible = False
+                break
+        if compatible:
+            return True
+    return False
+
+
+def _strict_subject_axes(table):
+    return {
         axis.get("name")
         for axis in (table.get(DIMENSIONS) or [])
         if isinstance(axis, dict) and (axis.get("collapsible") is False or axis.get("family") == "subject")
     }
+
+
+def non_collapsible_axes(table, subtypes=None):
+    """操作主体轴（family=subject / collapsible=false）或对应流转/状态差异子类型的轴，在非前置阻断分支上不可折叠。"""
+    locked = _strict_subject_axes(table)
     if subtypes:
         homes = value_homes(table)
         declared = {
@@ -650,11 +758,28 @@ def non_collapsible_axes(table, subtypes=None):
     return locked
 
 
+def _locked_for_source(source, locked_axes, strict_axes, active_when_map):
+    if source.get("guardBranch"):
+        return set()
+    row_vals = source.get("values") or {}
+    active = set()
+    for ax in locked_axes:
+        if ax in strict_axes:
+            active.add(ax)
+            continue
+        conds = active_when_map.get(ax)
+        if not conds or _row_could_be_active(row_vals, conds):
+            active.add(ax)
+    return active
+
+
 def borrowed_coverage(table, subtypes=None):
     """一个场景不能无依据同时顶替同轴的互斥取值；使用 sameOutcome 收敛无关轴时，必须逐轴显式说明。"""
     cells, _ = cells_of(table)
     candidates = list(table.get("rows") or []) + list(table.get("defaults") or [])
     locked_axes = non_collapsible_axes(table, subtypes)
+    strict_axes = _strict_subject_axes(table)
+    active_when_map = _axis_active_when(table)
     by_scenario = {}
     exempt_axes = {}
     errors = []
@@ -665,13 +790,14 @@ def borrowed_coverage(table, subtypes=None):
         source = pick(cell["values"], candidates) or {}
         omitted = sorted(set(names_of(table)) - set((source.get("values") or {}).keys()))
         if omitted and "sameOutcome" in source:
-            blocked_locked = sorted(set(omitted) & locked_axes) if not source.get("guardBranch") else []
+            row_locked = _locked_for_source(source, locked_axes, strict_axes, active_when_map)
+            blocked_locked = sorted(set(omitted) & row_locked)
             if blocked_locked:
                 row_key = ("locked", tuple(sorted((source.get("values") or {}).items())), tuple(blocked_locked))
                 if row_key not in seen_row_errors:
                     seen_row_errors.add(row_key)
                     errors.append(
-                        f"决策表行 {source.get('values')} 不得在非前置拦截分支（未标 guardBranch=true）用 sameOutcome 省略主体/流转子类型轴：{blocked_locked}"
+                        f"决策表行 {source.get('values')} 不得在非前置拦截分支（未标 guardBranch=true 且未在对应轴声明 activeWhen）用 sameOutcome 省略主体/流转子类型轴：{blocked_locked}（若该轴仅在特定前置条件触发，请声明 activeWhen）"
                     )
                 continue
             ok, missing = _same_outcome_covers(source.get("sameOutcome"), omitted)
@@ -752,7 +878,7 @@ def matrix(table, mapping):
     }, uncovered
 
 
-def blocking(table, run=None):
+def blocking(table, run=None, *, include_cases=True):
     cases = None
     require_subtype = False
     subtypes = []
@@ -760,7 +886,7 @@ def blocking(table, run=None):
     if run:
         run_path = Path(run)
         path = run_path / "cases/cases.json"
-        if path.is_file():
+        if include_cases and path.is_file():
             data = json.loads(path.read_text(encoding="utf-8"))
             cases = data.get("cases") if isinstance(data, dict) else data
         manifest = load(run_path, "manifest.json", required=False) or {}

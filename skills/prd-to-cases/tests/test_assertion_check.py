@@ -68,6 +68,22 @@ class AssertionCheckTest(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
 
+    def test_defensive_assertion_is_blocked_but_business_status_allowed(self):
+        for bad in (
+            '确认前不采用唯一计费预期',
+            '不以回到默认方案作为通过条件',
+            '待确认：结果待定',
+            '只核对实际列表，不编造输出',
+        ):
+            with self.subTest(bad=bad):
+                result = self.check([self.case(bad)])
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn('逃避判定的元语言', result.stdout)
+        for ok in ('订单提交后状态变为「待确认」', '列表显示状态：待确认', '提示「信息尚未明确，请补充」'):
+            with self.subTest(ok=ok):
+                result = self.check([self.case(ok)])
+                self.assertEqual(result.returncode, 0, result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

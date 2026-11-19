@@ -695,6 +695,71 @@ class ReviewTableTest(unittest.TestCase):
             issues = render_review_table.presentation_issues(content, {'cases': []})
             self.assertTrue(any('场景名称不能为空' in item for item in issues), bad_group)
 
+    def test_plan_slices_blocks_incomplete_acs_or_missing_matrix_when_design_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases_dir = root / 'cases'
+            cases_dir.mkdir()
+            (cases_dir / 'acs.json').write_text(json.dumps([
+                {'acId': 'AC-1', 'text': '规则1'},
+                {'acId': 'AC-2', 'text': '规则2'},
+            ]), encoding='utf-8')
+            (cases_dir / 'scenarios.json').write_text(json.dumps([
+                {'scenarioId': 'SCN-1', 'acIds': ['AC-1']},
+            ]), encoding='utf-8')
+            (cases_dir / 'decision-table.json').write_text(json.dumps({
+                'schemaVersion': 1,
+                'dimensions': [{'name': '开关', 'values': ['开']}],
+                'rows': [{'values': {'开关': '开'}, 'status': 'covered', 'scenarios': ['SCN-1'], 'expected': 'ok'}],
+            }, ensure_ascii=False), encoding='utf-8')
+            (cases_dir / 'cases.json').write_text(json.dumps([
+                {'caseId': 'C1', 'title': '重复标题', 'scenarioIds': ['SCN-1'],
+                 'steps': [{'id': 'S1', 'action': 'a'}], 'assertions': [{'stepId': 'S1', 'expected': 'ok'}]},
+                {'caseId': 'C2', 'title': '重复标题', 'scenarioIds': ['SCN-1'],
+                 'steps': [{'id': 'S1', 'action': 'a'}], 'assertions': [{'stepId': 'S1', 'expected': 'ok'}]},
+                {'caseId': 'C3', 'title': '重复标题', 'scenarioIds': ['SCN-1'],
+                 'steps': [{'id': 'S1', 'action': 'a'}], 'assertions': [{'stepId': 'S1', 'expected': 'ok'}]},
+            ], ensure_ascii=False), encoding='utf-8')
+            blocked = subprocess.run([sys.executable, str(SCRIPT), str(root), '--plan-slices'],
+                                     capture_output=True, text=True)
+            self.assertEqual(blocked.returncode, 2, blocked.stderr)
+            self.assertIn('展示分片前校验未通过', blocked.stderr)
+            self.assertFalse((cases_dir / 'presentation/1/plan.json').exists())
+
+    def test_blocks_defensive_expected_and_fragmented_workbook_groups(self):
+        import render_review_table
+        bad_content = {'cases': [{
+            'caseId': 'C1', 'group': '结算规则', 'title': '阶梯计费验证',
+            'fixtures': ['账号已开通'], 'steps': ['提交结算申请'],
+            'expected': ['订单状态变为「待确认」', '确认前不采用唯一计费预期'],
+        }]}
+        issues = render_review_table.presentation_issues(bad_content, {'cases': []})
+        self.assertEqual(len([x for x in issues if '逃避判定的元语言' in x]), 1, issues)
+
+        # Fragmented 10+ groups on >= 12-case whole workbook is blocked
+        frag_cases = [
+            {'caseId': f'C{i}', 'group': f'分组{i}', 'title': f'独立标题{i}',
+             'fixtures': ['前置已就绪'], 'steps': ['执行操作'], 'expected': [f'观察结果{i}']}
+            for i in range(1, 13)
+        ]
+        frag_issues = render_review_table.presentation_issues(
+            {'cases': frag_cases}, {'cases': []}, check_workbook_groups=True
+        )
+        self.assertTrue(any('3~8 个业务模块大类' in item for item in frag_issues), frag_issues)
+
+        # Duplicate pending notes and empty category are blocked in notes check
+        dup_notes_issues = render_review_table.presentation_issues({
+            'cases': [],
+            'notes': [
+                {'category': '资源分配', 'question': '多角色处理同一资源时，按配置只发给一名还是全员可处理？',
+                 'action': '请确认规则', 'sourceRefs': ['r1']},
+                {'category': 'None', 'question': '多角色处理同一资源时，按配置只分给一名还是全员可处理？',
+                 'action': '请确认规则', 'sourceRefs': ['r2']},
+            ],
+        }, {'cases': []})
+        self.assertTrue(any('category' in item for item in dup_notes_issues), dup_notes_issues)
+        self.assertTrue(any('重复或高度雷同' in item for item in dup_notes_issues), dup_notes_issues)
+
 
 if __name__ == '__main__':
     unittest.main()

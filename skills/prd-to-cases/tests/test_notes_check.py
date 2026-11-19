@@ -194,6 +194,28 @@ class NotesCheckTest(unittest.TestCase):
         passed = run(self.root)
         self.assertEqual(passed.returncode, 0, passed.stdout)
 
+    def test_duplicate_and_near_duplicate_pending_notes_block(self):
+        self.write([
+            dict(self.base, category='资源分配',
+                 question='多角色协作节点提交后，系统应将待处理任务发给指定一名还是按配置全部分发？',
+                 sourceRefs=['cases/decision-table.json#/rows/1']),
+            dict(self.base, category='资源分配',
+                 question='多角色协作节点提交后，系统应将待处理任务发给其中一名还是按配置全部分发？',
+                 sourceRefs=['cases/decision-table.json#/rows/2']),
+        ])
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn('重复或高度雷同条目', blocked.stdout)
+
+        # Consolidated single note absorbing both refs passes
+        self.write([
+            dict(self.base, category='资源分配',
+                 question='多角色协作节点提交后，任务应分发给指定一人还是按配置全员接收？',
+                 sourceRefs=['cases/decision-table.json#/rows/1', 'cases/decision-table.json#/rows/2']),
+        ])
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

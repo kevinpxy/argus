@@ -97,6 +97,56 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertEqual(deep_rep["currentStage"], "exploration")
         self.assertIn("cases/exploration/evidence-check.json", deep_rep["missing"])
 
+    def test_next_step_blocks_incomplete_draft_and_cases_before_presentation(self):
+        write(self.run_dir / "manifest.json", {
+            "runId": "r1", "projectId": "p1", "explorationMode": "none", "presentation": {"round": "1"},
+        })
+        write(self.run_dir / "cases/source-selection.json", {"selected": ["PRD"]})
+        write(self.run_dir / "cases/acs.json", [{"acId": "AC-1", "text": "a"}, {"acId": "AC-2", "text": "b"}])
+        write(self.run_dir / "cases/impact-analysis.json", {
+            "sources": [],
+            "obligations": [
+                {"obligationId": "OB-1", "acIds": ["AC-1"]},
+                {"obligationId": "OB-2", "acIds": ["AC-2"]},
+            ],
+        })
+        write(self.run_dir / "cases/decision-table.json", {
+            "schemaVersion": 1,
+            "dimensions": [{"name": "开关", "values": ["开", "关"]}],
+            "rows": [
+                {"values": {"开关": "开"}, "status": "covered", "scenarios": ["SCN-1"], "expected": "ok-open"},
+                {"values": {"开关": "关"}, "status": "covered", "scenarios": ["SCN-2"], "expected": "ok-close"},
+            ],
+        })
+        write(self.run_dir / "cases/scenarios.json", [
+            {"scenarioId": "SCN-1", "acIds": ["AC-1"]},
+            {"scenarioId": "SCN-2", "acIds": ["AC-1"]},
+        ])
+
+        draft_blocked = next_step.inspect_run(self.run_dir)
+        self.assertEqual(draft_blocked["status"], "BLOCKED")
+        self.assertEqual(draft_blocked["currentStage"], "decision_and_scenarios")
+        self.assertTrue(any("AC-2" in item for item in draft_blocked["warnings"]))
+
+        # Cover all ACs and mark generation done, but leave coverage-matrix.json missing -> stops at cases_gate
+        write(self.run_dir / "cases/scenarios.json", [
+            {"scenarioId": "SCN-1", "acIds": ["AC-1"]},
+            {"scenarioId": "SCN-2", "acIds": ["AC-2"]},
+        ])
+        write(self.run_dir / "cases/generation/plan.json", {"tasks": [{"taskId": "T1"}]})
+        write(self.run_dir / "cases/generation/state.json", {"tasks": {"T1": "completed"}})
+        write(self.run_dir / "cases/generation/T1/result.json", {"cases": [{"caseId": "C1"}]})
+        write(self.run_dir / "cases/cases.json", [{
+            "caseId": "C1", "scenarioIds": ["SCN-1"], "title": "提交",
+            "steps": [{"id": "S1", "action": "提交"}],
+            "assertions": [{"stepId": "S1", "expected": "成功", "evidenceRef": "prd.md:1"}],
+        }])
+
+        cases_blocked = next_step.inspect_run(self.run_dir)
+        self.assertEqual(cases_blocked["status"], "BLOCKED")
+        self.assertEqual(cases_blocked["currentStage"], "cases_gate")
+        self.assertTrue(any("coverage-matrix.json" in item for item in cases_blocked["warnings"]))
+
 
 if __name__ == "__main__":
     unittest.main()

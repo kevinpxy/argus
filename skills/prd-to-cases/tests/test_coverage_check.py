@@ -532,6 +532,42 @@ class CoverageCheckTest(unittest.TestCase):
             self.assertEqual(source, "auto")
             self.assertEqual(picked.parent.parent.name, "run-rich")
 
+    def test_blocks_duplicate_title_clone_scenarios_and_cases(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build(tmp)
+            write(tmp, "scenarios.json", [
+                {"scenarioId": "SCN-01", "title": "原审批人选择重新发起", "expected": "从起点重审", "acIds": ["AC-1-01"]},
+                {"scenarioId": "SCN-02", "title": "原审批人选择重新发起", "expected": "从起点重审", "acIds": ["AC-1-01"]},
+            ])
+            write(tmp, "cases.json", [
+                {
+                    "caseId": "CASE-01", "title": "原审批人选择重新发起", "scenarioIds": ["SCN-01"],
+                    "steps": [{"id": "s1", "action": "驳回"}],
+                    "assertions": [{"stepId": "s1", "expected": "从起点重审"}],
+                },
+                {
+                    "caseId": "CASE-02", "title": "原审批人选择重新发起", "scenarioIds": ["SCN-02"],
+                    "steps": [{"id": "s1", "action": "驳回"}],
+                    "assertions": [{"stepId": "s1", "expected": "从起点重审"}],
+                },
+            ])
+            res = run(tmp)
+            self.assertEqual(res.returncode, 2, res.stdout)
+            self.assertIn("重复标题克隆", res.stdout)
+
+    def test_blocks_shared_expected_clones_and_defensive_expectations(self):
+        import coverage_check
+        shared_exp = "按照统一口径生成最终结算明细并保留原有历史记录"
+        scenarios = [
+            {"scenarioId": f"SCN-{i}", "title": f"子渠道方案-{i}-执行验证", "expected": shared_exp, "acIds": ["AC-1-01"]}
+            for i in range(1, 7)
+        ] + [
+            {"scenarioId": "SCN-DEF", "title": "争议分歧检查", "expected": "确认前不采用唯一计费预期", "acIds": ["AC-1-01"]}
+        ]
+        gaps = coverage_check.scenario_granularity_gaps(scenarios)
+        self.assertTrue(any("相同预期克隆" in g for g in gaps), gaps)
+        self.assertTrue(any("逃避判定的元表述" in g for g in gaps), gaps)
+
 
 class PhaseGateWiringTest(unittest.TestCase):
     """覆盖自检必须由 cases 门禁强制执行，不能只靠 agent 记得跑脚本。"""

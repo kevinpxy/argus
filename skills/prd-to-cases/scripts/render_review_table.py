@@ -49,8 +49,10 @@ from math import ceil
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'argus/scripts'))
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-from notes_check import PENDING_DISPOSITIONS
+from case_contract import defensive_expectation_match
+from notes_check import PENDING_DISPOSITIONS, duplicate_pending_note_gaps
 
 RESULTS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
 HEAD_MAIN = ['场景名称', '用例标题', '前置条件', '操作步骤', '预期结果', '测试结果']
@@ -78,9 +80,9 @@ FATIGUE = re.compile(
     r"第\s*\d+\s*条|\d+\s*条|待测模型|尚未创建"
 )
 # 禁止在评审表单元格内用 Markdown 反引号拼接多条列表项，或把记录清单附着在其他结论句尾
-INLINE_BACKTICK_LIST = re.compile(r'`[^`\n]*`(?:\s*[、,，]\s*`[^`\n]*`)+|`\s*-\s*[^`\n]+`')
-GLUED_LIST_BLOCK = re.compile(r'[。；]\s*[^\n：:]{2,16}[：:]\s*(?:\n\s*-|[^\n]{0,80}[、])')
-RECORD_HEADING_RE = re.compile(r'(?:^|\n)\s*([^\s\n：:]{2,8}(?:记录|日志|明细|轨迹))[：:]\s*(?:\n\s*-|$)')
+INLINE_BACKTICK_LIST = re.compile(r'`[^`\n]*`(?:\s*[、,，]\s*`[^`\n]*`)+|`\s*[-•·]\s*[^`\n]+`')
+GLUED_LIST_BLOCK = re.compile(r'[。；]\s*[^\n：:]{2,16}[：:]\s*(?:\n\s*[-•·]|[^\n]{0,80}[、])')
+RECORD_HEADING_RE = re.compile(r'(?:^|\n)\s*([^\s\n：:]{2,8}(?:记录|日志|明细|轨迹))[：:]\s*(?:\n\s*[-•·]|$)')
 NOTE_FATIGUE = re.compile(r"\b(?:null|false|true)\b|字段名|接口|请求体|YFXT\d|caseId", re.I)
 
 # 人员评审表里一律不出现的执行细节；technicalExceptions 不能放行。
@@ -108,11 +110,12 @@ def _source_text_corpus(source):
     return '\n'.join(parts)
 
 
-def presentation_issues(content, source, require_group=True):
-    """检查评审密度、列表换行规范、术语一致性与疑似技术泄漏。"""
+def presentation_issues(content, source, require_group=True, check_workbook_groups=False):
+    """检查评审密度、列表换行规范、术语一致性、元语言防逃避与待确认合并去重。"""
     source_corpus = _source_text_corpus(source)
     issues = []
     seen_record_headings = {}
+    group_counts = {}
     for row in content['cases']:
         if require_group:
             group = row.get('group')
@@ -121,6 +124,7 @@ def presentation_issues(content, source, require_group=True):
                 issues.append(f"{row['caseId']} group: 场景名称不能为空")
             else:
                 g = group.strip()
+                group_counts[g] = group_counts.get(g, 0) + 1
                 if title and g == title:
                     issues.append(f"{row['caseId']} group: 场景名称不能直接照抄用例标题，请归入简短业务模块大类（如「配置开关」「表单校验」「状态流转」）")
                 elif display_width(g) > GROUP_MAX_WIDTH:
@@ -164,6 +168,13 @@ def presentation_issues(content, source, require_group=True):
                         seen_record_headings.setdefault(m.group(1), []).append((row['caseId'], index))
                 for match in FATIGUE.finditer(text):
                     issues.append(f"{row['caseId']} {field}[{index}]: 评审表不写「{match.group()}」，改成业务短句")
+                if field == 'expected':
+                    matched = defensive_expectation_match(text)
+                    if matched:
+                        issues.append(
+                            f"{row['caseId']} expected[{index}]: 预期结果禁止写逃避判定的元语言（「{matched}」），"
+                            "必须给出明确可判定的业务断言；分歧请沉淀至待确认事项工作表"
+                        )
                 for match in ALWAYS_HIDDEN.finditer(text):
                     issues.append(f"{row['caseId']} {field}[{index}]: {match.group()}")
                 for match in TECHNICAL.finditer(text):
@@ -191,7 +202,17 @@ def presentation_issues(content, source, require_group=True):
             issues.append(
                 f"expected: 同一评审表混用了多个记录清单标题 {sorted(seen_record_headings)}，请全表统一用语并用独立换行 `- 条目` 列出"
             )
-    for index, note in enumerate(content.get('notes') or [], 1):
+    if check_workbook_groups and require_group and len(content['cases']) >= 12 and len(group_counts) > 9:
+        singletons = [name for name, count in group_counts.items() if count == 1]
+        issues.append(
+            f"group: 整表「场景名称」共 {len(group_counts)} 个分类（建议 3~8 个业务模块大类，上限 9 个；含单条碎片分组 {singletons[:4]}），"
+            "请归并碎片分组以实现清晰纵向合并"
+        )
+    notes_list = content.get('notes') or []
+    for index, note in enumerate(notes_list, 1):
+        cat = str(note.get('category') or '').strip()
+        if not cat or cat == 'None':
+            issues.append(f"notes[{index}] category: 待确认类别不能为空或为 None")
         for field in ('category', 'question', 'action'):
             text = str(note.get(field, ''))
             for match in NOTE_FATIGUE.finditer(text):
@@ -200,6 +221,7 @@ def presentation_issues(content, source, require_group=True):
                 issues.append(f"notes[{index}] {field}: {match.group()}")
             for match in TECHNICAL.finditer(text):
                 issues.append(f"notes[{index}] {field}: {match.group()}")
+    issues.extend(duplicate_pending_note_gaps(notes_list))
     return issues
 
 
@@ -271,6 +293,14 @@ def write_slice_plan(run_dir, round_id):
     if not re.fullmatch(r'[A-Za-z0-9_-]+', round_id):
         raise ValueError('展示轮次无效')
     cases = json.loads((run_dir / 'cases/cases.json').read_text(encoding='utf-8'))
+    if (run_dir / 'cases/acs.json').is_file() and (run_dir / 'cases/scenarios.json').is_file():
+        from verify_all import pre_presentation_gaps
+
+        case_rows = cases.get('cases') if isinstance(cases, dict) else cases
+        gate_gaps = pre_presentation_gaps(run_dir, case_rows if isinstance(case_rows, list) else None)
+        if gate_gaps:
+            preview = '\n- '.join(gate_gaps[:8])
+            raise ValueError(f'展示分片前校验未通过（共 {len(gate_gaps)} 项）：\n- {preview}')
     slices = []
     for index, chunk in enumerate(slice_case_ids(cases), 1):
         name = f'{index:02d}'
@@ -740,16 +770,21 @@ def main():
         sys.exit(2)
 
     notes = content.get('notes') or []
+    disp_map = note_dispositions(run_dir)
     for i, note in enumerate(notes, 1):
         if not isinstance(note, dict) or not str(note.get('question') or note.get('conclusion') or '').strip():
             print(f'ERROR notes[{i}]: 需提供业务疑问 question', file=sys.stderr)
             sys.exit(2)
-        note.setdefault('question', note.get('conclusion'))
-        note.setdefault('category', note['question'])
-        note.setdefault('action', note.get('impact') or note.get('conclusion') or '确认后更新相关用例')
-        note.setdefault('sourceRefs', note.get('searchedRefs') or [note.get('evidence') or note.get('evidenceRef') or '见待确认事项证据'])
+        if not str(note.get('question') or '').strip():
+            note['question'] = note.get('conclusion')
+        if not str(note.get('category') or '').strip():
+            note['category'] = note['question']
+        if not str(note.get('action') or '').strip():
+            note['action'] = note.get('impact') or note.get('conclusion') or '确认后更新相关用例'
+        if not note.get('sourceRefs'):
+            note['sourceRefs'] = note.get('searchedRefs') or [note.get('evidence') or note.get('evidenceRef') or '见待确认事项证据']
         if not note.get('disposition'):
-            note['disposition'] = note_dispositions(run_dir).get(note.get('category'), 'decision')
+            note['disposition'] = disp_map.get(note.get('question')) or disp_map.get(note.get('category'), 'decision')
         if note['disposition'] not in NOTE_DISPOSITIONS:
             note['disposition'] = 'decision'
     if args.cases_only and notes:
@@ -766,7 +801,7 @@ def main():
             return
         print('ERROR 待确认片只支持 --check-only', file=sys.stderr)
         sys.exit(2)
-    issues = presentation_issues(content, source)
+    issues = presentation_issues(content, source, check_workbook_groups=not args.cases_only)
     if issues:
         for issue in issues:
             print(f'ERROR 评审文案待处理：{issue}', file=sys.stderr)

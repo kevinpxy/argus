@@ -49,7 +49,7 @@ description: Generates reviewable test cases from requirements, or imports exist
 
 - 按功能、角色、前置条件、业务规则、状态转换、异常及非目标提取 RequirementAC。
 - 每项测试义务映射到 AC；sourceId/sourceHash 绑定其实际来源，sourceRef 定位文件和行/段落。PRD 外业务规则单独标识，源码现状不自动充当预期。
-- 保留原文的量词和数量范围。区分「谁有资格/任一人处理即可」与「任务分配给谁、共几条」：前者规定可执行人或完成条件，不能单独推出只分配一人或恰好一条待办。只有来源明确给出数量、接收人集合或分配策略时，AC 才写相应数量和集合；否则标为待确认，并在确认前不生成更强的预期。来源只给出分配策略而没有具体接收人时，AC 和断言写策略（如「按人员配置分配给其中一名」），不自行补出「双方都可见」这类更强结论；展示用语另按 [扫读句式](references/review-table.md) 处理。
+- 保留原文的量词和数量范围。区分「谁有资格执行」与「任务具体分配给谁、共产生几条」：前者只规定可执行角色，不能单独推出唯一数量或集合。当规则已明确时直写可判定预期；当来源内部规则冲突或关键细节未定且需交付可执行评审表时，应先依据主干规则或既有基线选定一个**明确、可验证的工作假设预期**写入 AC 和断言（例如按既有主流程策略编写明确结果），同时把冲突点、来源引用及备选口径完整记录到 `cases/notes.json`（待确认事项）；**严禁**在 AC 或断言里写入「待确认：……」「确认前不采用唯一预期」「不以……作为通过条件」等逃避判定的元文字，也严禁为同一分歧派生多条标题/预期雷同的「冲突克隆用例」；展示用语另按 [扫读句式](references/review-table.md) 处理。
 - 编号规则、术语定义和数据影响行与表头规则同等对待：每条都要有来源单元、义务和 AC。多个条件共同决定结果的规则单独成项，不靠其他规则的用例顺带覆盖；背景、目标或非目标里重复表述的条款在 `cases/rule-coverage.json` 记 `duplicate` 并写明对应的规则行。
 - 场景冻结前按 [义务与 AC 双向核对](references/impact-analysis.md#义务与-ac-双向核对) 对照来源逐项检查关联及遗漏。
 - 缺 AC 可基于原文起草，业务未知标 needs_clarification。
@@ -75,7 +75,7 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 - 组合口径以决策表 `cases/decision-table.json` 为准。按 [变量定义与组合规则](references/impact-exploration.md#1-先写决策表) 从本轮来源提取条件变量及互斥取值，完整笛卡尔积构成分母；固定前置和预期结果不作为轴。每格在场景冻结前裁定 `covered`、`not_applicable`、`out_of_scope` 或 `unknown`。`rows` 与 `defaults` 共同按限定轴数量匹配，最具体者优先，同级歧义或无规则命中即阻断。非覆盖行可省略轴来裁定一片组合；覆盖行建议写全坐标，不同有效组合分别绑定场景，同一场景不能替代同轴的互斥取值。按 [待确认事项契约](references/pending-items.md) 将 `decision_table.py check` 的 `pendingReview` 登记到评审材料。用例合并后运行 `decision_table.py expand` 生成 `cases/coverage-matrix.json`，矩阵是决策表的投影，不手改；`coverage_check.py` 核对两者一致。
 - 来源规定配置按创建时快照生效、后续变更不影响已有对象时，分别覆盖创建前后的配置变化方向，并检查已有对象与新建对象的行为。取值随来源定义，不固定为布尔开关或特定业务实例。
 - 决策维度按需求、来源复杂度和实际业务分支选择；主体、时点、权限、并发、边界等仅作分析提示，不要求逐族声明或补豁免。
-- `expansions` 按需记录界面、子类型、选择与原因交叉、对象定位等发现；**当启用代码探索（`light`/`deep`，存在 `cases/exploration.md`）时，必须在 `expansions` 中包含 `kind: "subtype"` 记录**，并与 `cases/exploration/subtypes.json` 及 `<runDir>/baseline` 真实调用链核验对账：凡源码存在控制流/状态分支的子类型**禁止在 `subtypes.json` 自标 `same_flow`/`display_only` 跳过**，也禁止通过多对一折叠或 `sameOutcome` 隐藏，必须通过原生 `values`、`valueMap` 或同分支 `equivalenceClasses` 映射并入 `dimensions` 且进入显式 `rows`（推荐直接细化并入所属父维度取值）；操作主体轴（`family: "subject"` / `collapsible: false`）在非 `guardBranch` 分支上禁止被 `sameOutcome` 省略。未登记 `subtype` 将被 `decision_table.py check` 与 `--draft` 直接阻断。仅当辅助条件轴完全不改变前置、主体、路径与副作用时，才允许在 `covered` 行省略该轴并在 `sameOutcome` 中逐轴点名收敛。
+- `expansions` 按需记录界面、子类型、选择与原因交叉、对象定位等发现；**当启用代码探索（`light`/`deep`，存在 `cases/exploration.md`）时，必须在 `expansions` 中包含 `kind: "subtype"` 记录**，并与 `cases/exploration/subtypes.json` 及 `<runDir>/baseline` 真实调用链核验对账：凡源码存在控制流/状态分支的子类型**禁止在 `subtypes.json` 自标 `same_flow`/`display_only` 跳过**，也禁止通过多对一折叠或 `sameOutcome` 隐藏，必须通过原生 `values`、`valueMap` 或同分支 `equivalenceClasses` 映射并入 `dimensions` 且进入显式 `rows`。对于**仅在特定前置条件下触发的子类型轴**，须在 `dimensions[]` 或 `subtype` 上声明 `"activeWhen"`（在满足条件时展开，在不满足条件的分支用 `sameOutcome` 收敛），严禁将条件子类型全局硬乘产生几十条重复标题克隆用例；操作主体轴（`family: "subject"` / `collapsible: false`）仅限同一决策点的互斥触发主体，在非 `guardBranch` 分支上禁止被 `sameOutcome` 省略。未登记 `subtype` 或出现重复标题克隆将被 `decision_table.py check` 与 `--draft` 直接阻断。仅当辅助条件轴完全不改变前置、主体、路径与副作用时，才允许在 `covered` 行省略该轴并在 `sameOutcome` 中逐轴点名收敛。
 - 完整组合逐格裁定，不能只检查二维组合来替代多条件耦合规则。`out_of_scope` 要有 `reviewer` 与 `approvalRef` 签署并计入覆盖率分母；仅有越界结论的整片取值仍会阻断。当前决策表门禁最多 1200 格，超出先按有依据的等价类收敛或直接细化并入父维度取值，不能删掉影响结果的变量。
 - P0 用例必须全部落在矩阵单元上，不参与等价类抽样：核心路径不允许只靠同族邻格代表。
 - P0 按已确认的核心流程、资金/关键数据、严重权限边界定级，保留理由。

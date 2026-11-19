@@ -145,6 +145,55 @@ class SubtypeProbeTest(unittest.TestCase):
         self.assertEqual(payload["status"], "BLOCKED")
         self.assertTrue(any("DispatchModeEnum" in e for e in payload["errors"]))
 
+    def test_scan_and_verify_catch_imported_prd_domain_enum_not_named_in_exploration(self):
+        (self.baseline / "src/enums/SignDirectionEnum.java").write_text(
+            "public enum SignDirectionEnum {\n"
+            "  BEFORE(\"before\", \"向前加签\"),\n"
+            "  AFTER(\"after\", \"向后加签\");\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (self.baseline / "src/service/OrderDispatcherService.java").write_text(
+            "import enums.DispatchModeEnum;\n"
+            "import enums.DisplayLabelEnum;\n"
+            "import enums.SignDirectionEnum;\n"
+            "public class OrderDispatcherService {\n"
+            "  public void run(DispatchModeEnum mode) {\n"
+            "    if (mode == DispatchModeEnum.IMMEDIATE) {\n"
+            "      executeNow();\n"
+            "    } else if (mode == DispatchModeEnum.SCHEDULED) {\n"
+            "      enqueueTimer();\n"
+            "    }\n"
+            "  }\n"
+            "  public void sign(SignDirectionEnum dir) {\n"
+            "    if (dir == SignDirectionEnum.BEFORE) {\n"
+            "      pauseParent();\n"
+            "    } else if (dir == SignDirectionEnum.AFTER) {\n"
+            "      completeParent();\n"
+            "    }\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (self.root / "cases/acs.json").write_text(
+            json.dumps([{"acId": "AC-1", "text": "加签处理人驳回后继续审批"}], ensure_ascii=False),
+            encoding="utf-8",
+        )
+        (self.root / "cases/exploration.md").write_text(
+            "# 轻量探索\n核心逻辑见 src/service/OrderDispatcherService.java:4-11\n",
+            encoding="utf-8",
+        )
+        res = subtype_probe.scan_run(self.root)
+        parents = {c["parent"]: c for c in res["candidates"]}
+        self.assertIn("SignDirectionEnum", parents)
+        errs = subtype_probe.verify_subtypes(self.root, [
+            {
+                "parent": "DispatchModeEnum", "values": ["IMMEDIATE", "SCHEDULED", "BATCH"],
+                "evidence": "src/enums/DispatchModeEnum.java:1", "differsIn": "flow_or_state",
+            }
+        ])
+        self.assertTrue(any("SignDirectionEnum" in e and "未写入" in e for e in errs), errs)
+
 
 if __name__ == "__main__":
     unittest.main()

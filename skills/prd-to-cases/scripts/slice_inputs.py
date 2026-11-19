@@ -95,7 +95,11 @@ def business_markdown(title, check, cases, scenarios, acs, obligations, units, e
     ]
     if check:
         parts += ["自检命令：", "", "```", check, "```", ""]
-    sections = [("本片用例", cases), ("场景", scenarios), ("验收条件", acs),
+    display_cases = (
+        [{k: v for k, v in c.items() if k != "review"} if isinstance(c, dict) else c for c in cases]
+        if check and cases else cases
+    )
+    sections = [("本片用例", display_cases), ("场景", scenarios), ("验收条件", acs),
                 ("相关义务", obligations), ("来源单元", units)]
     for heading, rows in sections:
         parts += [f"## {heading}", "", "```json", dump(rows), "```", ""]
@@ -118,27 +122,24 @@ def business_markdown(title, check, cases, scenarios, acs, obligations, units, e
         if existing_groups:
             group_hint = f"全局已有简短模块分组参考（优先复用一致名称以便纵向合并）：{existing_groups}。"
         parts += ["## 输出映射骨架",
-                  f"已有 case.review 可作为初稿参考；必须填写简短的「group（场景名称，2~8 字业务模块大类，如「配置开关」「表单校验」「状态流转」，禁止照抄用例标题或一用例一分组）」。{group_hint}"
-                  "核对前置条件、步骤和预期是否足以让测试人员独立执行与判定：涉及链路、阶段或状态变化的用例须写出具体链路（如阶段 A>B>C）与结果/记录短列表，严禁把上游角色的决策动作错写给下游角色。合并展示行时同步合并 Sources；步骤用字符串ID，断言用从0开始的整数序号。直接写文件，回复只给路径和检查结果。",
+                  f"已有 case.review 可作为初稿参考；必须填写简短的「group（场景名称，2~8 字业务模块大类，如「配置开关」「表单校验」「状态流转」，全表控制在 3~8 个大类以利纵向合并，禁止照抄用例标题或一用例一分组）」。{group_hint}"
+                  "核对前置条件、步骤和预期是否足以让测试人员独立执行与判定：前置条件每条编号只写一个原子条件（避免用分号把三四个背景条件挤在同一行）；操作步骤写出具体入口与动作（不用缩写）；预期结果必须明确可判定（严禁出现「确认前不采用……/不以……作通过条件/待确认：……」等逃避断言表述）；涉及链路或记录清单时写出具体链路与独立换行短列表。合并展示行时同步合并 Sources；步骤用字符串ID，断言用从0开始的整数序号。直接写文件，回复只给路径和检查结果。",
                   "```json", dump(skeleton), "```", ""]
     return "\n".join(parts)
 
 
 def notes_markdown(run, check):
-    from notes_check import open_handoffs as _open_handoffs
+    from notes_check import missing_handoff_refs, missing_source_question_refs
     notes_file = load_json(run / "cases/notes.json") or {"notes": []}
+    note_rows = notes_file.get("notes") if isinstance(notes_file, dict) else []
     gaps = load_json(run / "cases/exploration/impact-gaps.json") or {"gaps": []}
-    open_handoffs = _open_handoffs(run)
-    source_questions = []
-    collection = run / "cases/source-collection"
-    if collection.is_dir():
-        for path in sorted(collection.glob("*/questions.json")):
-            data = load_json(path) or {}
-            source_questions.extend(row for row in (data.get("questions") or []) if isinstance(row, dict))
+    unconsumed_handoffs = missing_handoff_refs(run, note_rows or [])
+    unconsumed_questions = missing_source_question_refs(run, note_rows or [])
     parts = [
         "# 待确认事项",
         "",
         "只读本文件。不要打开 impact-analysis.json 或其他用例 JSON。",
+        "按同一业务决策主题合并输出（同类 sourceRefs 合并到一条并完整保留 sourceRefs），避免按矩阵行号或原文条次重复拆行；每条保留明确的业务疑问、工作假设说明与备选处理。",
         "",
         constraint_block(),
     ]
@@ -146,10 +147,10 @@ def notes_markdown(run, check):
         parts += ["自检命令：", "", "```", check, "```", ""]
     parts += ["## 待确认事项", "", "```json", dump(notes_file), "```", "",
               "## 已登记缺口", "", "```json", dump(gaps), "```", ""]
-    if open_handoffs:
-        parts += ["## 未闭合跨模块探索交接（必须转入待确认事项）", "", "```json", dump(open_handoffs), "```", ""]
-    if source_questions:
-        parts += ["## 来源提取发现的疑问与冲突（须全部在待确认事项或处置中留痕）", "", "```json", dump(source_questions), "```", ""]
+    if unconsumed_handoffs:
+        parts += ["## 未闭合跨模块探索交接（尚未纳入 notes.json，请合并吸收后保留 sourceRefs）", "", "```json", dump(unconsumed_handoffs), "```", ""]
+    if unconsumed_questions:
+        parts += ["## 未纳入 notes.json 的来源提取疑问与冲突（请按业务主题合并并保留 sourceRefs）", "", "```json", dump(unconsumed_questions), "```", ""]
     return "\n".join(parts)
 
 

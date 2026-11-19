@@ -274,8 +274,47 @@ def _core_exploration_text(exploration_text: str) -> str:
     return cleaned if cleaned else exploration_text
 
 
-def _discover_cited_symbols(baseline: Path, exploration_text: str) -> list[dict]:
-    """从 exploration.md 核心段点名的枚举名及引用窗口里发现基线分支枚举。"""
+GENERIC_ENUM_STOPWORDS = {
+    "流程", "任务", "节点", "类型", "枚举", "状态", "方式", "操作", "处理", "规则",
+    "名称", "名字", "编号", "原因", "创建", "更新", "删除", "查询", "列表", "记录",
+    "成功", "失败", "默认", "开始", "结束", "当前", "历史", "数据", "信息", "功能",
+}
+IMPORT_HEAD_RE = re.compile(r'^(?:import\s+|from\s+|use\s+|const\s+\{)')
+QUOTED_LABEL_RE = re.compile(r'["\']([^"\'\n]{2,20})["\']')
+
+
+def _extract_domain_terms_from_decl(path: Path) -> set[str]:
+    try:
+        text = path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return set()
+    terms: set[str] = set()
+    for raw in QUOTED_LABEL_RE.findall(text):
+        for seg in re.findall(r"[\u4e00-\u9fff]{2,6}", raw):
+            # 取 2 字子词并过滤通用技术/流程高频停用词
+            if len(seg) <= 3 and seg not in GENERIC_ENUM_STOPWORDS:
+                terms.add(seg)
+            for i in range(len(seg) - 1):
+                bi = seg[i:i + 2]
+                if bi not in GENERIC_ENUM_STOPWORDS:
+                    terms.add(bi)
+    return terms
+
+
+def _acs_corpus(run_dir: Path | None) -> str:
+    if not run_dir:
+        return ""
+    p = run_dir / "cases/acs.json"
+    if not p.is_file():
+        return ""
+    try:
+        return p.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+
+
+def _discover_cited_symbols(baseline: Path, exploration_text: str, acs_text: str = "") -> list[dict]:
+    """从 exploration.md 核心段点名的枚举名、引用窗口及同文件导入的核心业务枚举里发现基线分支枚举。"""
     core_text = _core_exploration_text(exploration_text)
     if not baseline.is_dir() or not core_text:
         return []
@@ -283,7 +322,10 @@ def _discover_cited_symbols(baseline: Path, exploration_text: str) -> list[dict]
     for sym in set(SYMBOL_RE.findall(core_text)):
         candidates.setdefault(sym, set()).add("exploration.md")
     window_text_by_sym: dict[str, list[str]] = {}
+    cited_logic_files: set[str] = set()
+    imported_from_cited: dict[str, set[str]] = {}
     for rel, start_s, end_s in FILE_WIN_RE.findall(core_text):
+        cited_logic_files.add(rel)
         full = baseline / rel
         if not full.is_file():
             continue
@@ -297,10 +339,18 @@ def _discover_cited_symbols(baseline: Path, exploration_text: str) -> list[dict]
         for sym in SYMBOL_RE.findall(snippet):
             candidates.setdefault(sym, set()).add(f"{rel}:{start}-{end}")
             window_text_by_sym.setdefault(sym, []).append(snippet)
+        for head_ln in lines[:80]:
+            if IMPORT_HEAD_RE.match(head_ln.strip()):
+                for sym in SYMBOL_RE.findall(head_ln):
+                    imported_from_cited.setdefault(sym, set()).add(rel)
 
+    all_syms = set(candidates) | set(imported_from_cited)
     discovered = []
     seen_decl_files: set[str] = set()
-    for sym, refs in sorted(candidates.items()):
+    domain_corpus = (acs_text or "") + "\n" + core_text
+    for sym in sorted(all_syms):
+        refs = candidates.get(sym, set())
+        import_files = imported_from_cited.get(sym, set())
         files = _baseline_grep_files(baseline, sym)
         decl_files = [f for f in files if Path(f).stem == sym or Path(f).stem.endswith(("Enum", "Constants", "Consts"))]
         constants: list[str] = []
@@ -315,17 +365,26 @@ def _discover_cited_symbols(baseline: Path, exploration_text: str) -> list[dict]
                 break
         if len(constants) < 2:
             continue
-        # 若符号仅在窗口中被偶然提及（如单值常量 BpmEventTypeEnum.FEEDBACK_TICKET 或状态枚举只取单值），
-        # 仅当在 exploration.md 正文点名，或引用的窗口内自身出现 >=2 个常量或条件分支时才纳入。
         explicitly_named = "exploration.md" in refs
-        if not explicitly_named:
+        in_window = bool(refs - {"exploration.md"})
+        imported_match = False
+        if not explicitly_named and import_files and domain_corpus.strip():
+            # 仅在被引用文件的 import 头中出现、且枚举常量文案精准命中 AC/探索关键词，并在被引用文件有分支时才纳入
+            terms = _extract_domain_terms_from_decl(baseline / ev_file)
+            if any(term in domain_corpus for term in terms):
+                imported_match = True
+        if not explicitly_named and not imported_match:
+            if not in_window:
+                continue
             snippets = "\n".join(window_text_by_sym.get(sym, []))
             hit_consts = [c for c in constants if re.search(rf"\b{re.escape(c)}\b", snippets)]
             if len(hit_consts) < 2 and not IF_OR_SWITCH_RE.search(snippets):
                 continue
         probe = analyze_symbol_in_baseline(baseline, sym, constants, ev_file)
         if probe["hasMultiLogicBranch"]:
-            # 若 exploration.md 只按单值顺带提及，而引用窗口外全仓才有多分支且未出现在核心分支，排除偶然全仓枚举噪音
+            if not explicitly_named and not in_window and imported_match:
+                if not any(s["file"] in import_files for s in probe["logicBranchSites"]):
+                    continue
             if explicitly_named:
                 hit_in_prose = [c for c in constants if re.search(rf"\b{re.escape(c)}\b", core_text)]
                 if len(hit_in_prose) == 1 and re.search(rf"\b{re.escape(sym)}\.{re.escape(hit_in_prose[0])}\b", core_text):
@@ -334,7 +393,7 @@ def _discover_cited_symbols(baseline: Path, exploration_text: str) -> list[dict]
                 "parent": sym,
                 "values": constants,
                 "evidence": f"{ev_file}:1" if ev_file else "",
-                "citedFrom": sorted(refs),
+                "citedFrom": sorted(refs | {f"import:{f}" for f in import_files}),
                 "probe": probe,
             })
     return discovered
@@ -351,7 +410,7 @@ def scan_run(run_dir: Path, extra_files: list[str] | None = None) -> dict:
         text = exp.read_text(encoding="utf-8", errors="ignore")
     if extra_files:
         text = text + "\n" + "\n".join(f"{f}:1-9999" for f in extra_files)
-    items = _discover_cited_symbols(baseline, text)
+    items = _discover_cited_symbols(baseline, text, acs_text=_acs_corpus(run_dir))
     out = []
     for item in items:
         p = item["probe"]
@@ -407,7 +466,7 @@ def verify_subtypes(run_dir: Path, subtypes: list[dict] | None, exploration_text
                 declared_keys.add(k)
 
     # 1. 检查 exploration.md 中已发现/点名的多分支存量枚举是否被静默漏报出 subtypes.json
-    for disc in _discover_cited_symbols(baseline, exploration_text):
+    for disc in _discover_cited_symbols(baseline, exploration_text, acs_text=_acs_corpus(run_dir)):
         if disc["parent"] not in declared_keys:
             sites = ", ".join(f"{s['file']}:{s['line']}" for s in disc["probe"]["logicBranchSites"][:3])
             errors.append(

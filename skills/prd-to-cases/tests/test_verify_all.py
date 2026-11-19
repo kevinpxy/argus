@@ -124,6 +124,30 @@ class VerifyAllTest(unittest.TestCase):
             gaps = json.loads(result.stdout)["gaps"]
             self.assertTrue(any("打包了 4 条验收标准" in gap for gap in gaps), gaps)
 
+    def test_draft_blocks_missing_ac_in_scenarios(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = root / "cases"
+            cases.mkdir()
+            (cases / "acs.json").write_text(json.dumps([
+                {"acId": "AC-1", "text": "规则1"},
+                {"acId": "AC-2", "text": "规则2"},
+            ]), encoding="utf-8")
+            (cases / "scenarios.json").write_text(json.dumps([
+                {"scenarioId": "SCN-1", "acIds": ["AC-1"]},
+            ]), encoding="utf-8")
+            (cases / "sources").mkdir()
+            (cases / "sources/units.json").write_text(json.dumps([
+                {"unitId": "U1", "evidenceRef": "prd.md:1"}
+            ]), encoding="utf-8")
+            (cases / "impact-analysis.json").write_text(json.dumps({"sources": [], "obligations": []}), encoding="utf-8")
+            (cases / "decision-table.json").write_text("{}", encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), str(root), "--draft"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            gaps = json.loads(result.stdout)["gaps"]
+            self.assertTrue(any("AC-2" in gap and "尚未落到任何场景" in gap for gap in gaps), gaps)
+
 
 if __name__ == "__main__":
     unittest.main()

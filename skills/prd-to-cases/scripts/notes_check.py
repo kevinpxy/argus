@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import argparse
+from difflib import SequenceMatcher
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -16,6 +18,44 @@ from decision_table import TABLE, load, pending_review
 
 UNRESOLVED_DISPOSITIONS = ('needs_confirmation', 'unknown')
 PENDING_DISPOSITIONS = ('decision', *UNRESOLVED_DISPOSITIONS)
+_QUESTION_NOISE_RE = re.compile(r'[\s，。、；：？！「」『』【】（）()\[\],.;:?!"\'-]+')
+
+
+def duplicate_pending_note_gaps(notes) -> list[str]:
+    """Detect duplicate or near-duplicate pending questions so notes merge by business topic."""
+    pending = []
+    for index, note in enumerate(notes or [], 1):
+        if not isinstance(note, dict):
+            continue
+        disp = note.get('disposition') or 'decision'
+        if disp not in PENDING_DISPOSITIONS:
+            continue
+        raw_q = str(note.get('question') or note.get('conclusion') or '').strip()
+        norm_q = _QUESTION_NOISE_RE.sub('', raw_q)
+        if norm_q:
+            pending.append((index, raw_q, norm_q))
+
+    gaps: list[str] = []
+    reported: set[int] = set()
+    for pos, (idx_a, raw_a, norm_a) in enumerate(pending):
+        if idx_a in reported:
+            continue
+        for idx_b, raw_b, norm_b in pending[pos + 1:]:
+            if idx_b in reported:
+                continue
+            same_exact = len(norm_a) >= 12 and norm_a == norm_b
+            near_dup = (
+                len(norm_a) >= 16
+                and len(norm_b) >= 16
+                and SequenceMatcher(None, norm_a, norm_b).ratio() >= 0.80
+            )
+            if same_exact or near_dup:
+                reported.add(idx_b)
+                gaps.append(
+                    f'待确认事项存在重复或高度雷同条目（#{idx_a}「{raw_a[:28]}」与 #{idx_b}「{raw_b[:28]}」）：'
+                    '请按同一业务决策主题合并为一条，并将所有来源引用（如多个问题ID或决策表行号）放入 sourceRefs，禁止逐条重复拆行'
+                )
+    return gaps
 
 
 def read_json(path: Path):
@@ -244,6 +284,7 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
                 unknown = [cid for cid in impacted if cid not in case_ids]
                 if unknown:
                     result['gaps'].append(f'{label_text}: impactCaseIds 引用未知用例 {unknown}')
+    result['gaps'].extend(duplicate_pending_note_gaps(notes))
     if has_missing_inputs and pending_count == 0:
         result['gaps'].append(
             'manifest.inputs.missing 存在缺失来源但待确认事项工作表为空（请将对应条目改为 needs_confirmation 或 decision）')
@@ -251,6 +292,11 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
         result['warnings'].append(
             f'全部 {len(notes)} 条记录均标为 assumption/resolved_by_code，Excel「待确认事项」工作表将为空；'
             '若需业务确认请改为 needs_confirmation 或 decision')
+    elif pending_count > 10:
+        result['warnings'].append(
+            f'待确认事项工作表共 {pending_count} 条待决项：请确认是否已按核心业务决策主题合并同类疑问，'
+            '非阻断验收的工程细节建议归入 assumption/resolved_by_code'
+        )
     return result
 
 

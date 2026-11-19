@@ -13,6 +13,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+PRD_SCRIPTS = Path(__file__).resolve().parents[2] / "prd-to-cases/scripts"
+if str(PRD_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(PRD_SCRIPTS))
 from phase_gate import read_json, resolve_exploration_mode, verify_design_proof
 
 
@@ -28,7 +31,38 @@ def _has_obligations(path: Path) -> bool:
 
 def _has_decision_table(path: Path) -> bool:
     data = read_json(path)
-    return isinstance(data, dict) and bool(data.get("variables")) and bool(data.get("rows") or data.get("defaults"))
+    return (
+        isinstance(data, dict)
+        and bool(data.get("dimensions") or data.get("variables"))
+        and bool(data.get("rows") or data.get("defaults"))
+    )
+
+
+def _draft_gate_gaps(run_dir: Path) -> list[str]:
+    """Check pre-generation decision-table / scenario / AC completeness gates."""
+    from coverage_check import scenario_granularity_gaps
+    import decision_table
+    from verify_all import missing_scenario_ac_gaps
+
+    gaps: list[str] = []
+    scenarios = read_json(run_dir / "cases/scenarios.json")
+    acs = read_json(run_dir / "cases/acs.json")
+    table = read_json(run_dir / decision_table.TABLE)
+    if isinstance(scenarios, list):
+        gaps.extend(scenario_granularity_gaps(scenarios))
+        gaps.extend(missing_scenario_ac_gaps(acs, scenarios))
+    if isinstance(table, dict) and table.get("dimensions"):
+        try:
+            gaps.extend(
+                decision_table.blocking(
+                    decision_table.load(run_dir, decision_table.TABLE),
+                    run_dir,
+                    include_cases=False,
+                )
+            )
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            gaps.append(str(exc))
+    return gaps
 
 
 def _generation_done(run_dir: Path) -> bool:
@@ -143,9 +177,18 @@ def inspect_run(run_dir: Path) -> dict:
             missing.append("cases/scenarios.json")
         return step(
             "decision_and_scenarios",
-            f"构建 {run_dir}/cases/decision-table.json 与 cases/scenarios.json（将 flow_or_state 枚举按 valueMap / equivalenceClasses 细化落入对应决策表维度、操作主体轴标 family=subject、禁止多对一折叠与无依据 sameOutcome），并运行 python3 <prd-to-cases>/scripts/decision_table.py check {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --draft",
+            f"构建 {run_dir}/cases/decision-table.json 与 cases/scenarios.json（将 flow_or_state 枚举按 valueMap / equivalenceClasses 细化落入对应决策表维度，仅在特定前提触发的枚举须声明 activeWhen 并在非触发分支用 sameOutcome 收敛，禁止全局硬乘克隆与重复标题、禁止多对一折叠；操作主体轴标 family=subject 且勿混入配置/共享发起角色），并运行 python3 <prd-to-cases>/scripts/decision_table.py check {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --draft",
             "skills/prd-to-cases/references/impact-exploration.md",
             missing,
+        )
+    draft_gaps = _draft_gate_gaps(run_dir)
+    if draft_gaps:
+        warnings.extend(draft_gaps[:8])
+        return step(
+            "decision_and_scenarios",
+            f"python3 <prd-to-cases>/scripts/decision_table.py check {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --draft",
+            "skills/prd-to-cases/references/impact-exploration.md",
+            draft_gaps,
         )
     completed.append("decision_and_scenarios")
 
@@ -166,6 +209,19 @@ def inspect_run(run_dir: Path) -> dict:
             ["cases/generation/<taskId>/result.json 或 cases/cases.json"],
         )
     completed.append("generation")
+
+    from verify_all import pre_presentation_gaps
+
+    cases_gaps = pre_presentation_gaps(run_dir)
+    if cases_gaps:
+        warnings.extend(cases_gaps[:8])
+        return step(
+            "cases_gate",
+            f"python3 <prd-to-cases>/scripts/decision_table.py expand {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --cases",
+            "skills/prd-to-cases/references/parallel-generation.md",
+            cases_gaps,
+        )
+    completed.append("cases_gate")
 
     round_id = str((manifest.get("presentation") or {}).get("round", "1"))
     if not (run_dir / f"cases/presentation/{round_id}/receipt.json").is_file() or not (run_dir / "cases/cases.xlsx").is_file():

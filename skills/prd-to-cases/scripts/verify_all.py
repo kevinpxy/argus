@@ -74,6 +74,63 @@ def case_gates(run, baseline, previous=None, *, for_review=False):
     return sections
 
 
+def missing_scenario_ac_gaps(acs, scenarios):
+    """Return a blocking gap message when acs.json entries are absent from scenarios.json."""
+    if not isinstance(acs, list) or not isinstance(scenarios, list):
+        return []
+    covered_acs = {
+        aid
+        for row in scenarios
+        if isinstance(row, dict)
+        for aid in (row.get("acIds") or [])
+    }
+    missing_acs = [
+        row.get("acId")
+        for row in acs
+        if isinstance(row, dict) and row.get("acId") and row.get("acId") not in covered_acs
+    ]
+    return [f"以下验收标准尚未落到任何场景：{missing_acs}"] if missing_acs else []
+
+
+def pre_presentation_gaps(run, cases=None):
+    """汇总进入评审表分片前必须通过的门禁缺口。"""
+    from coverage_check import scenario_granularity_gaps
+    from decision_table import TABLE, blocking, load
+
+    gaps = []
+    acs = read_json(run / "cases/acs.json")
+    scenarios = read_json(run / "cases/scenarios.json")
+    table = read_json(run / TABLE)
+    if cases is None:
+        raw_cases = read_json(run / "cases/cases.json")
+        cases = raw_cases.get("cases") if isinstance(raw_cases, dict) else raw_cases
+
+    if isinstance(table, dict) and table and not (run / "cases/coverage-matrix.json").is_file():
+        gaps.append("缺少 cases/coverage-matrix.json（请先运行 decision_table.py expand 展开覆盖矩阵）")
+
+    if (
+        isinstance(acs, list)
+        and isinstance(scenarios, list)
+        and (run / "cases/impact-analysis.json").is_file()
+        and (run / "cases/coverage-matrix.json").is_file()
+    ):
+        sections = case_gates(run, None, for_review=True)
+        for name, sec in sections.items():
+            for gap in sec.get("gaps") or []:
+                gaps.append(f"{name}: {gap}")
+        return gaps
+
+    if isinstance(scenarios, list):
+        gaps.extend(scenario_granularity_gaps(scenarios, cases if isinstance(cases, list) else None))
+        gaps.extend(missing_scenario_ac_gaps(acs, scenarios))
+    if isinstance(table, dict) and table.get("dimensions"):
+        try:
+            gaps.extend(blocking(load(run, TABLE), run))
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
+            gaps.append(str(exc))
+    return gaps
+
+
 def draft_gaps(run, source_id):
     from coverage_check import scenario_granularity_gaps
     from decision_table import TABLE, blocking, load
@@ -115,6 +172,7 @@ def draft_gaps(run, source_id):
     scenarios = read_json(run / "cases/scenarios.json")
     if isinstance(scenarios, list):
         gaps.extend(scenario_granularity_gaps(scenarios))
+        gaps.extend(missing_scenario_ac_gaps(acs, scenarios))
     try:
         gaps.extend(blocking(load(run, TABLE), run))
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
