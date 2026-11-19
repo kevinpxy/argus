@@ -107,6 +107,6 @@
 
 ## 完成即补位
 
-用 `argus/scripts/scheduler.py <queue-plan> <queue-state> prepare --leases <leases> --source <展示plan.json> --run-id <runId> --concurrency <并发数>` 将展示计划接入共享队列。队列文件独立于 generation/state.json。每个分片返回后立即 finish 并 claim 下一片，不等待整批最慢任务；失败只 retry 该片。保持冻结并发上限，不以增加并发代替补位。
+用 `argus/scripts/scheduler.py <queue-plan> <queue-state> prepare --leases <leases> --source <展示plan.json> --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略，默认取全部分片，上限 10>]` 将展示计划接入共享队列。队列文件独立于 generation/state.json。整批返回的宿主把全部分片一次派发；能逐个回收的宿主每片返回后立即 finish 并 claim 下一片；失败只 retry 该片。保持冻结并发上限，不以增加并发代替补位。
 
 分片体量按用例JSON的UTF-8字节估计：每512字节一单位，业务数据预算24单位（12 KiB），另为固定提示保留独立上下文空间，条数仍最多4条。长例保持单片，输出直接落盘；该预算是计划估计，不保证模型输出token上限，截断仍只重派受影响片。

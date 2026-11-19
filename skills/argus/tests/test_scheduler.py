@@ -19,6 +19,30 @@ def task(tid, platform='web', kind='generation', **extra):
 
 
 class SchedulerTests(unittest.TestCase):
+    def test_unset_limits_dispatch_all_tasks_up_to_default_cap(self):
+        rows = lambda n: {"slices": [{"name": str(i), "output": f"s/{i}/content.json"} for i in range(n)]}
+        self.assertEqual(scheduler.design_plan(rows(9), "r")["generationConcurrency"], 9)
+        self.assertEqual(scheduler.design_plan(rows(15), "r")["generationConcurrency"],
+                         scheduler.DEFAULT_DESIGN_CONCURRENCY)
+
+    def test_finish_separates_worker_time_from_batch_wait(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = scheduler.design_plan({"tasks": [{"name": "A", "output": "A/cases.json", "outputFiles": ["cases.json"]}]}, "r", 1)
+            path = root / "plan.json"
+            path.write_text(json.dumps(plan))
+            queue = Queue(path, root / "state.json", root / "leases.json")
+            claim = queue.operate("claim", worker="w")
+            (root / "A").mkdir()
+            (root / "A/cases.json").write_text("[]")
+            (root / "A/result.json").write_text("{}")
+            written = (root / "A/cases.json").stat().st_mtime
+            done = queue.operate("finish", task_id=claim["taskId"], token=claim["token"], outcome="completed",
+                                 stopped=True, evidence=str(root / "A/result.json"), now=written + 30)
+            usage = done["usage"]
+            self.assertAlmostEqual(usage["agentIdleSeconds"], 30, delta=0.01)
+            self.assertAlmostEqual(usage["workerSeconds"] + usage["agentIdleSeconds"], written + 30 - claim["startedAt"], delta=0.01)
+
     def test_review_queue_refills_before_slowest_slice_finishes(self):
         source = {"slices": [{"name": str(i), "output": f"slices/{i}/content.json"}
                              for i in range(3)]}

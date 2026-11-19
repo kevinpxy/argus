@@ -85,7 +85,7 @@ python3 <prd-to-cases>/scripts/decision_table.py expand <runDir>
 | 模式 | 适用场景 | 产物与门禁 |
 |---|---|---|
 | `none`（纯 PRD） | 无源码项目、纯新增独立功能且 PRD 已含完整 AC、或仅需快速出评审表 | 跳过基线 worktree 与代码检索，直接基于 PRD 产出 `impact-analysis.json`（含 `obligations`）与决策表；不要求 `exploration.md` 与 `timing.exploration` |
-| `light`（轻量摸底，默认推荐） | 有源码仓库的常规新需求或局部改动 | 1~2 分钟定向检索回答**三件事**：① PRD 提及的“沿用现有规则”现状是什么（**注：`main` 基线尚未实现本期新需求属于正常预期，严禁以“基线代码没有新字段/新枚举/新流程”或“旧实现与新 PRD 不同”为由向需求方提伪业务疑问**）；② **PRD 涉及的存量业务对象/动作/状态在源码中有哪些枚举或实现子类型**，运行 `subtype_probe.py <runDir> --scan` 辅助核查并写入 `cases/exploration/subtypes.json`（含 `usageSites` 与 `differsIn`），由基线源码校验与 `decision-table.json` 的 `expansions[kind=subtype]`（支持 `valueMap` / `equivalenceClasses`）对账；③ 有哪些跨模块调用方/消费者可能受影响（仅把真正的跨模块范围或存量风险写进 `handoffs`，无论 `receiver` 是否填模块名，设计阶段未闭环的 `handoffs` 均经 `notes_check.py` 强制进入待确认事项）。同时写出简明 `cases/exploration.md`，不强制六维全矩阵与队列计时 |
+| `light`（轻量摸底，默认推荐） | 有源码仓库的常规新需求或局部改动 | 1~2 分钟定向检索回答**三件事**：① PRD 提及的“沿用现有规则”现状是什么（**注：`main` 基线尚未实现本期新需求属于正常预期，严禁以“基线代码没有新字段/新枚举/新流程”或“旧实现与新 PRD 不同”为由向需求方提伪业务疑问**）；② **PRD 涉及的存量业务对象/动作/状态在源码中有哪些枚举或实现子类型**，运行 `subtype_probe.py <runDir> --scan` 辅助核查并写入 `cases/exploration/subtypes.json`（含 `usageSites` 与 `differsIn`），由基线源码校验与 `decision-table.json` 的 `expansions[kind=subtype]`（支持 `valueMap` / `equivalenceClasses`）对账；③ 有哪些跨模块调用方/消费者可能受影响（仅把真正的跨模块范围或存量风险写进 `handoffs`，无论 `receiver` 是否填模块名，设计阶段未闭环的 `handoffs` 均经 `notes_check.py` 强制进入待确认事项）。同时写出简明 `cases/exploration.md`，不强制六维全矩阵与队列计时。light 只依赖 PRD 原文的符号名，与 AC/需求整理并行：交给子 Agent 探索，主 Agent 同时整理 AC；墙钟 3 分钟，到点以 `partial` 回执交出已命中结果，缺口由主 Agent 补查，不再串行等待 |
 | `deep`（深度六维 + 隐式状态机） | 存量核心链路改造、跨模块共享状态/并发/重试/回调/定时任务、资金账务，或 PRD 规则高度缺失冲突 | 冻结 `main@SHA` detached worktree，按对象×六维矩阵 + 隐式状态机扫描执行完整探索、运行 `verify_evidence.py` 与 `assemble_baseline.py impact`，并走 `scheduler.py` 队列计时 |
 
 `light` 与 `deep` 均按 [生产基线规则](impact-analysis.md#冻结生产稳定业务基线) 只读 `main@SHA` detached worktree，禁止修改源码或切分支；回执、计划与产物写入 `runDir` 独占目录。页面地图与接口路径定位统一后移至第 4.2 阶段（人工评审通过后的脚本生成前），不在设计阶段强制产出前后端证据包或要求用例每步绑定旧代码行号。
@@ -100,6 +100,7 @@ python3 <prd-to-cases>/scripts/decision_table.py expand <runDir>
 
 1. 首次检索、恢复或派发前，协调者确认本轮冻结记录的 `baselineRef=main`，基线目录的实际路径就是冻结的工作树根目录，`git -C <baseline> rev-parse HEAD` 等于 `baselineSha`，且受 Git 跟踪的文件没有改动。校验失败时标记 BLOCKED。协调者和 worker 只检索该提交跟踪的源码，证据路径解析后必须仍在基线目录内。
 2. 只有基线根目录内有独立的 `.codegraph/`，且有可核验的构建记录证明该索引来自这个工作树的 `baselineSha`，才调用一次 `codegraph_explore`。显式设置 `projectPath` 为基线工作树的绝对路径，`query` 写相关符号。用基线文件核对返回的路径、行号和源码再入证据。禁止使用父目录、原检出或其他工作树的索引，也禁止复制或链接这些索引。
+   基线工作树冻结后立即在后台运行 `codegraph index <baseline>`（只在基线目录内生成独立 `.codegraph/`，并把 `baselineSha`、时间写入构建记录），与 PRD 提取并行，使后续探索可直接使用索引；仍不得复制或链接其他目录的索引。
 3. 索引缺失、来源不明、查询失败或结果无法核对时，跳过该索引，通过 `git -C <baseline> grep -n` 定位符号，再从同一工作树读取必要行段。未命中的符号记录为基线内未找到，禁止切换到当前分支、开发分支或测试分支补查。记录本轮使用的定位方式及跳过索引的原因。
 
 ## 3. 派发只读任务
@@ -127,7 +128,7 @@ packet 从 `assemble_baseline.py` 与 `merge_impact_candidates.py` 的同一份�
 未闭合的跨模块 `handoffs`（`receiver` 为空且含 `question`）必须在 `cases/notes.json` 中以 `impact-analysis.json:<handoffId>` 登记为可展示的待确认事项，由 `notes_check.py` 强制核验闭环。
 
 ```text
-python3 <argus>/scripts/scheduler.py <runDir>/cases/exploration/queue/plan.json <runDir>/cases/exploration/queue/state.json prepare --leases <机器级leases> --source <runDir>/cases/exploration/plan.json --run-id <runId> --host-slots <实际可用槽位> --budget-concurrency <冻结预算允许数>
+python3 <argus>/scripts/scheduler.py <runDir>/cases/exploration/queue/plan.json <runDir>/cases/exploration/queue/state.json prepare --leases <机器级leases> --source <runDir>/cases/exploration/plan.json --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略>]
 ```
 
 队列目录先由协调者创建。该适配器把 `objectIds` 任务识别为只读影响探索（不是 UI 探索），独占输出为 `<taskId>/<attempt>.json`，保持原探索回执目录和 `dependsOn`；claim/finish 自动写真实 exploration 阶段计时。首次等待前把可启动任务派满；每个回执验收并确认 worker 停止后立即 finish、claim 补位，不等待整批最慢任务。宿主槽位减少时少启动，恢复后在冻结上限内补位，预算或上限增加须按新计划规则处理。记录每次槽位、预算、就绪数和实际并发，不能把计划并发当实际执行数。

@@ -38,7 +38,7 @@ python3 <本技能>/scripts/source_inputs.py prepare --input <冻结来源> --so
 packet 附相邻块及相关表头作为边界上下文；context 不属于本片处置范围，截短上下文不能用来批准规则，信息不足写 questions 由协调者补证。先用共享队列准备并领取，命令中的槽位与预算取实际值：
 
 ```text
-python3 <argus>/scripts/scheduler.py <队列plan> <队列state> prepare --leases <机器级registry> --source <来源目录>/plan.json --run-id <runId> --host-slots <可用槽位> --budget-concurrency <冻结预算并发>
+python3 <argus>/scripts/scheduler.py <队列plan> <队列state> prepare --leases <机器级registry> --source <来源目录>/plan.json --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略>]
 ```
 
 宿主按统一调度的 claim/finish 启动和回收真实子 Agent。每片返回后运行 `source_inputs.py check --out-dir <来源目录> --run <runDir> --task <taskId>`，通过后 finish 并补位，全部完成后运行 merge。多个来源使用独立队列目录且合计不超宿主槽位。输入阶段外层 start/end 覆盖转换与最终合并；队列记录的领取区间另存，避免以 worker 区间替代完整输入耗时。
