@@ -25,6 +25,55 @@ LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
 DELIVERY_NAME = re.compile(r'.+用例(?:\(V\d+(?:\.\d+)+\))?\.xlsx')
 STAGES = ("input", "targetProbe", "exploration", "generation", "planGate", "caseReview", "execution", "diagnosis", "publish")
+DESIGN_PROOF_ARTIFACTS = (
+    "cases/acs.json",
+    "cases/scenarios.json",
+    "cases/cases.json",
+    "cases/impact-analysis.json",
+    "cases/decision-table.json",
+    "cases/coverage-matrix.json",
+    "cases/exploration/evidence-check.json",
+    "cases/generation/plan.json",
+    "cases/generation/state.json",
+)
+
+
+def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str], str]:
+    round_id = str((manifest.get("presentation") or {}).get("round", "1"))
+    refs = list(DESIGN_PROOF_ARTIFACTS) + [f"cases/presentation/{round_id}/receipt.json"]
+    hashes = {}
+    for ref in refs:
+        path = safe_path(run_dir, ref)
+        if path.is_file():
+            hashes[ref] = file_hash(path)
+    payload = {
+        "schema": "argus-design-v1",
+        "runId": manifest.get("runId"),
+        "projectId": manifest.get("projectId"),
+        "artifactHashes": hashes,
+    }
+    return hashes, digest(payload)
+
+
+def verify_design_proof(run_dir: Path, manifest: dict | None) -> list[str]:
+    if not isinstance(manifest, dict):
+        return []
+    design_gate = (manifest.get("gates") or {}).get("design") or {}
+    if manifest.get("state") != "design_completed" and design_gate.get("status") != "PASSED":
+        return []
+    proof = design_gate.get("gateProof")
+    receipt_ref = design_gate.get("receiptRef") or "evidence/design-gate-receipt.json"
+    if not isinstance(proof, str) or not proof.strip():
+        return ["design_completed 缺少有效的 phase_gate 签名（禁止手改 manifest.json 绕过门禁）"]
+    receipt = read_json(safe_path(run_dir, receipt_ref))
+    if not isinstance(receipt, dict) or receipt.get("status") != "PASSED":
+        return [f"缺少有效的设计门禁回执 {receipt_ref}"]
+    if receipt.get("gateProof") != proof:
+        return ["设计门禁回执与 manifest.gates.design.gateProof 不一致"]
+    _, expected_proof = compute_design_proof(run_dir, manifest)
+    if proof != expected_proof:
+        return ["设计产物已被修改或伪造，gateProof 校验失败（请重新运行 phase_gate.py --phase design --complete）"]
+    return []
 
 
 def read_json(path: Path):
@@ -171,6 +220,8 @@ class Gate:
     def dispatch(self) -> None:
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
+        self.need(not (self.run_dir / "scripts/build_cases.py").is_file(),
+                  "禁止在 runDir 自建 scripts/build_cases.py 绕过分片与门禁")
         generation = self.manifest.get("generation") or {}
         self.need(bool(generation), "manifest.generation 缺失（未记录生成计划与结果）")
         self.need_file("cases/exploration.md", "影响探索方式、判定依据与任务清单未记录")
@@ -473,6 +524,8 @@ class Gate:
 
     def review(self) -> None:
         from lifecycle import approved_cases
+        for gap in verify_design_proof(self.run_dir, self.manifest):
+            self.gaps.append(gap)
         try:
             approved_cases(self.run_dir, self.manifest)
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
@@ -482,6 +535,8 @@ class Gate:
         """脚本必须晚于人工评审批准，且只对着批准后的用例写。"""
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
+        for gap in verify_design_proof(self.run_dir, self.manifest):
+            self.gaps.append(gap)
         self.publish()
         try:
             from lifecycle import execution_cases
@@ -586,6 +641,7 @@ PHASES = {
 
 
 def complete_design(run_dir):
+    from datetime import datetime, timezone
     from scheduler import locked, save
 
     with locked(run_dir / ".design.lock"):
@@ -596,8 +652,26 @@ def complete_design(run_dir):
             if current != gate.manifest:
                 gate.gaps.append("manifest changed during design verification")
             else:
+                hashes, proof = compute_design_proof(run_dir, current)
+                completed_at = datetime.now(timezone.utc).isoformat()
+                receipt_rel = "evidence/design-gate-receipt.json"
+                (run_dir / receipt_rel).parent.mkdir(parents=True, exist_ok=True)
+                save(run_dir / receipt_rel, {
+                    "schemaVersion": 1,
+                    "phase": "design",
+                    "status": "PASSED",
+                    "runId": current.get("runId"),
+                    "completedAt": completed_at,
+                    "artifactHashes": hashes,
+                    "gateProof": proof,
+                })
                 current["state"] = "design_completed"
-                current.setdefault("gates", {})["design"] = {"status": "PASSED"}
+                current.setdefault("gates", {})["design"] = {
+                    "status": "PASSED",
+                    "receiptRef": receipt_rel,
+                    "gateProof": proof,
+                    "completedAt": completed_at,
+                }
                 save(run_dir / "manifest.json", current)
         return gate
 

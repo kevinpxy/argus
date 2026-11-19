@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Deterministic stage guide for an Argus run directory.
+
+Inspects existing artifacts in <runDir> and prints the exact current stage,
+completed stages, missing prerequisites, and the single next command/reference
+to follow so the agent never has to guess or improvise shortcuts.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from phase_gate import read_json, verify_design_proof
+
+
+def _non_empty_json_list(path: Path) -> bool:
+    data = read_json(path)
+    return isinstance(data, list) and len(data) > 0
+
+
+def _has_obligations(path: Path) -> bool:
+    data = read_json(path)
+    return isinstance(data, dict) and bool(data.get("obligations"))
+
+
+def _has_decision_table(path: Path) -> bool:
+    data = read_json(path)
+    return isinstance(data, dict) and bool(data.get("variables")) and bool(data.get("rows") or data.get("defaults"))
+
+
+def _generation_done(run_dir: Path) -> bool:
+    plan = read_json(run_dir / "cases/generation/plan.json")
+    if not isinstance(plan, dict) or not (plan.get("tasks") or []):
+        return False
+    for task in plan["tasks"]:
+        tid = task.get("taskId")
+        if not tid or not (run_dir / "cases/generation" / str(tid) / "result.json").is_file():
+            return False
+    return _non_empty_json_list(run_dir / "cases/cases.json")
+
+
+def inspect_run(run_dir: Path) -> dict:
+    manifest = read_json(run_dir / "manifest.json")
+    completed: list[str] = []
+    warnings: list[str] = []
+
+    if (run_dir / "scripts/build_cases.py").is_file():
+        warnings.append("检测到禁用的绕过脚本 scripts/build_cases.py，请删除并按标准分片流程执行")
+    warnings.extend(verify_design_proof(run_dir, manifest))
+
+    def step(stage: str, command: str, doc: str, missing: list[str]) -> dict:
+        return {
+            "status": "BLOCKED" if warnings else ("COMPLETED" if stage == "design_completed" else "NEXT"),
+            "runDir": str(run_dir),
+            "completed": completed,
+            "currentStage": stage,
+            "missing": missing,
+            "nextCommand": command,
+            "readDoc": doc,
+            "warnings": warnings,
+        }
+
+    if not isinstance(manifest, dict):
+        return step(
+            "init",
+            "python3 <setup-argus>/scripts/... (创建 runDir 与 manifest.json，并冻结 main@SHA)",
+            "skills/setup-argus/SKILL.md",
+            ["manifest.json"],
+        )
+    completed.append("init")
+
+    if not (run_dir / "cases/source-selection.json").is_file():
+        return step(
+            "source_selection",
+            f"python3 <prd-to-cases>/scripts/source_inputs.py select {run_dir} ...",
+            "skills/prd-to-cases/references/source-inputs.md",
+            ["cases/source-selection.json"],
+        )
+    completed.append("source_selection")
+
+    if not _non_empty_json_list(run_dir / "cases/acs.json"):
+        return step(
+            "acs_extraction",
+            "按来源分片提取义务后生成 cases/acs.json（必须先于探索任务包）",
+            "skills/prd-to-cases/references/impact-analysis.md",
+            ["cases/acs.json"],
+        )
+    completed.append("acs_extraction")
+
+    if not (run_dir / "cases/exploration.md").is_file() or not (
+        (run_dir / "cases/exploration/evidence-bundle.json").is_file()
+        or (run_dir / "cases/evidence-freeze.json").is_file()
+    ):
+        missing = []
+        if not (run_dir / "cases/exploration.md").is_file():
+            missing.append("cases/exploration.md")
+        if not ((run_dir / "cases/exploration/evidence-bundle.json").is_file() or (run_dir / "cases/evidence-freeze.json").is_file()):
+            missing.append("cases/exploration/evidence-bundle.json 或 cases/evidence-freeze.json")
+        return step(
+            "exploration",
+            f"python3 <prd-to-cases>/scripts/explore_parallel.py plan {run_dir}/baseline --out {run_dir}/cases/exploration --workers 3",
+            "skills/prd-to-cases/references/impact-exploration.md",
+            missing,
+        )
+    completed.append("exploration")
+
+    if not _has_obligations(run_dir / "cases/impact-analysis.json"):
+        return step(
+            "impact_analysis",
+            f"python3 <prd-to-cases>/scripts/assemble_baseline.py impact --run {run_dir} --prd <相对路径> --source-id <ID> --candidates cases/exploration/merged.json",
+            "skills/prd-to-cases/references/impact-analysis.md",
+            ["cases/impact-analysis.json (需包含非空 obligations)"],
+        )
+    completed.append("impact_analysis")
+
+    if not _has_decision_table(run_dir / "cases/decision-table.json") or not _non_empty_json_list(run_dir / "cases/scenarios.json"):
+        missing = []
+        if not _has_decision_table(run_dir / "cases/decision-table.json"):
+            missing.append("cases/decision-table.json")
+        if not _non_empty_json_list(run_dir / "cases/scenarios.json"):
+            missing.append("cases/scenarios.json")
+        return step(
+            "decision_and_scenarios",
+            f"python3 <prd-to-cases>/scripts/decision_table.py check {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --draft",
+            "skills/prd-to-cases/references/impact-exploration.md",
+            missing,
+        )
+    completed.append("decision_and_scenarios")
+
+    if not (run_dir / "cases/generation/plan.json").is_file() or not (run_dir / "cases/generation/state.json").is_file():
+        return step(
+            "prepare_generation",
+            f"python3 <prd-to-cases>/scripts/slice_inputs.py {run_dir} --plan {run_dir}/cases/generation/plan.json",
+            "skills/prd-to-cases/references/parallel-generation.md",
+            ["cases/generation/plan.json", "cases/generation/state.json"],
+        )
+    completed.append("prepare_generation")
+
+    if not _generation_done(run_dir):
+        return step(
+            "generation",
+            f"按调度领取分片任务并派发子 Agent，完成后运行 python3 <prd-to-cases>/scripts/generation.py --seal ... 并合并 cases/cases.json",
+            "skills/prd-to-cases/references/parallel-generation.md",
+            ["cases/generation/<taskId>/result.json 或 cases/cases.json"],
+        )
+    completed.append("generation")
+
+    round_id = str((manifest.get("presentation") or {}).get("round", "1"))
+    if not (run_dir / f"cases/presentation/{round_id}/receipt.json").is_file() or not (run_dir / "cases/cases.xlsx").is_file():
+        return step(
+            "presentation",
+            f"python3 <prd-to-cases>/scripts/render_review_table.py {run_dir} --plan-slices && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --feature <feature>",
+            "skills/prd-to-cases/references/review-table.md",
+            [f"cases/presentation/{round_id}/receipt.json", "cases/cases.xlsx"],
+        )
+    completed.append("presentation")
+
+    proof_gaps = verify_design_proof(run_dir, manifest)
+    if manifest.get("state") != "design_completed" or proof_gaps:
+        return step(
+            "design_gate",
+            f"python3 <argus>/scripts/phase_gate.py {run_dir} --phase design --complete",
+            "skills/argus/references/gates.md",
+            proof_gaps or ["manifest.state != design_completed"],
+        )
+    completed.append("design_completed")
+
+    return step(
+        "design_completed",
+        "设计阶段已完成且门禁签名有效，可向用户交付评审表并等待人工评审",
+        "skills/argus/references/contracts.md",
+        [],
+    )
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="检查 Argus run 当前阶段并给出唯一推荐下一步")
+    parser.add_argument("run_dir", type=Path)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    run_dir = args.run_dir.expanduser().resolve()
+    if not run_dir.is_dir():
+        print(f"run 目录不存在：{run_dir}", file=sys.stderr)
+        return 1
+    report = inspect_run(run_dir)
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print(f"[{report['status']}] stage={report['currentStage']}")
+        print(f"  completed: {', '.join(report['completed']) or 'none'}")
+        if report["missing"]:
+            print(f"  missing: {', '.join(report['missing'])}")
+        for warn in report["warnings"]:
+            print(f"  WARNING: {warn}")
+        print(f"  next: {report['nextCommand']}")
+        print(f"  doc:  {report['readDoc']}")
+    return 2 if report["warnings"] else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

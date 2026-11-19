@@ -80,6 +80,7 @@ class SliceInputsTest(unittest.TestCase):
             "backend-evidence.json": [{"api": "POST /apply", "controllerRef": "Controller.java:1", "requestType": "Request", "serviceRef": "Service.java:1", "stateChange": "已提交", "observableRef": "Service.java:2", "status": "confirmed"}],
             "path-matrix.json": [{"capability": "提交", "variant": "正常", "frontendRefs": ["Page.vue:3"], "backendRefs": ["Controller.java:1"], "status": "confirmed"}],
             "evidence-scope.json": {"scenarios": [{"scenarioId": "S1", "requiredEvidence": ["frontend", "backend", "path"], "notApplicable": []}]},
+            "decision-table.json": {"schemaVersion": 1, "variables": [{"name": "入口", "values": ["默认"]}], "rows": [{"when": {"入口": "默认"}, "disposition": "covered", "scenarios": ["S1"]}]},
         }
         for name, value in data.items(): write(self.root / "cases" / name, value)
         merge_source_evidence.freeze(self.root, baseline_sha="b" * 64, input_hash="a" * 64)
@@ -168,6 +169,25 @@ class SliceInputsTest(unittest.TestCase):
         skeleton_section = md.split("## 输出映射骨架")[1]
         self.assertIn('"group": "填写业务分组"', skeleton_section)
         self.assertNotIn('"group": ""', skeleton_section)
+
+    def test_generation_refuses_missing_obligations_decision_table_or_freeze(self):
+        import slice_inputs
+        plan = self.root / "cases/generation/plan.json"
+        write(plan, {"schemaVersion": 1, "runId": "run", "inputHash": "a" * 64, "baselineHash": "b" * 64,
+                     "scenarioIds": ["S1"], "tasks": [{"taskId": "G1", "caseIds": ["C1"],
+                     "scenarioIds": ["S1"], "acIds": ["AC-1"], "dependsOn": [], "outputFiles": ["cases.json"]}]})
+        # 1. Missing decision-table.json
+        with self.assertRaisesRegex(ValueError, "decision-table.json"):
+            slice_inputs.build(self.root, plan)
+        # 2. Missing evidence freeze/bundle
+        write(self.root / "cases/decision-table.json", {"schemaVersion": 1, "variables": [{"name": "x", "values": ["1"]}], "rows": [{"when": {"x": "1"}, "disposition": "covered", "scenarios": ["S1"]}]})
+        with self.assertRaisesRegex(ValueError, "evidence-freeze.json"):
+            slice_inputs.build(self.root, plan)
+        # 3. Empty obligations
+        write(self.root / "cases/evidence-freeze.json", {"schemaVersion": 1})
+        write(self.root / "cases/impact-analysis.json", {"obligations": [], "sourceUnits": [], "checks": []})
+        with self.assertRaisesRegex(ValueError, "obligations"):
+            slice_inputs.build(self.root, plan)
 
 
 if __name__ == "__main__":

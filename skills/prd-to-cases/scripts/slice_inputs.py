@@ -210,8 +210,16 @@ def generation_plan(run, plan, plan_path):
                  if isinstance(task.get("caseIds"), list) and len(task["caseIds"]) > MAX_CASES]
     if oversized:
         raise ValueError(f"生成任务超过 {MAX_CASES} 条，先拆开再冻结计划：{oversized}")
-    if not (run / "cases/impact-analysis.json").is_file():
+    impact_data = load_json(run / "cases/impact-analysis.json")
+    if not isinstance(impact_data, dict):
         raise ValueError("生成输入包需要 cases/impact-analysis.json")
+    if not (impact_data.get("obligations") or []):
+        raise ValueError("生成前必须先完成影响分析并提取真实 obligations，当前 cases/impact-analysis.json 缺少 obligations")
+    decision_table = load_json(run / "cases/decision-table.json")
+    if not isinstance(decision_table, dict) or not (decision_table.get("variables") and (decision_table.get("rows") or decision_table.get("defaults"))):
+        raise ValueError("生成前必须先完成并校验 cases/decision-table.json")
+    if not ((run / "cases/evidence-freeze.json").is_file() or (run / "cases/exploration/evidence-bundle.json").is_file()):
+        raise ValueError("生成前必须先冻结代码探索证据（缺少 cases/evidence-freeze.json 或 cases/exploration/evidence-bundle.json）")
     from generation import digest, file_hash, publish_bytes, require, safe_path, validate_plan
     from scheduler import locked, save
     from merge_source_evidence import require_frozen

@@ -7,6 +7,8 @@ description: Orchestrates full PRD acceptance or selected test stages, including
 
 ## 输入与必读规则
 
+**状态机推进（强制）**：创建或恢复 `runDir` 后，每完成一个阶段立即运行 `python3 <本目录>/scripts/next_step.py <runDir>`，严格按它输出的 `nextCommand` 与 `readDoc` 单步推进，不靠记忆猜测后续命令，也不得跳过中间产物或自建批量脚本（如 `scripts/build_cases.py`）绕过分片。
+
 先读 [共享契约](references/contracts.md)。所有子 Agent 遵守[统一并行派发规则](references/scheduling.md#所有子-agent-的派发规则)。本文件负责阶段顺序；各阶段细节在对应 Skill，同一 run 已读且未变化的规则无需重复加载。阶段命令以门禁和对应契约里的命令为准；脚本源码不是阶段输入。相对路径从本 SKILL.md 解析。
 
 输入：PRD 或已有用例/运行材料、测试范围、已有配置与授权。

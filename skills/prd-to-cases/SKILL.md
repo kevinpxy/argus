@@ -7,6 +7,8 @@ description: Generates reviewable test cases from requirements, or imports exist
 
 ## 输入与必读规则
 
+**状态机推进（强制）**：在设计阶段每完成一步即运行 `python3 <本目录>/../argus/scripts/next_step.py <runDir>` 获取当前唯一推荐的下一条命令和单一参考文档，按阶段逐一落盘产物。进入用例生成（`slice_inputs.py`）前必须已具备真实 `obligations`、`decision-table.json` 和冻结的代码证据（`evidence-freeze.json` / `evidence-bundle.json`）；缺少任一项脚本将直接阻断。
+
 先读 [共享契约](../argus/references/contracts.md)。调用本技能的脚本前读 [脚本速查](references/script-cheatsheet.md)，按其中的用法和修法执行。写断言前读 [断言质量](references/assertion-quality.md)；整理待确认事项前读 [待确认事项](references/pending-items.md)，先核对适用证据再提交业务疑问。同一份规则本轮只读一次。脚本用法以脚本速查和 `--help` 为准，不打开脚本源码。日常设计再读 [影响探索](references/impact-exploration.md) 和 [评审表](references/review-table.md)。
 
 输入：完整 PRD/AC 或已有用例、目标范围、现有测试结构及私有 workspacePath。源码探索与影响分析的生产基线默认是项目 `main` 分支；用户明确指定分支或提交时，以用户指令为最高优先级。未指定且 `main` 不存在或无法解析时直接 BLOCKED，不使用当前检出分支、测试分支或工作区 HEAD 猜测替代。基线 detached worktree 仅用于只读分析、取证和行号定位；禁止在其中编辑、写入、删除、格式化、生成文件、切换分支、提交，或运行会修改源码/配置的命令。需要写入的回执、计划、证据和产物只能写入 runDir 的独占输出目录。产物写本次的 run/cases：impact-analysis.json、requirements.json、acs.json、scenarios.json、cases.json、cases.md、cases.xlsx、baselineHash 和来源 sourceHash。现有用例库只读，生成测试代码写外部 harness，不写项目仓库。

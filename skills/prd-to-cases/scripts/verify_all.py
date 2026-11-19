@@ -271,6 +271,14 @@ def main():
     sections["xlsx"] = section(workbook_gaps(run, args.round))
     sections["mapping"] = section(mapping_gaps(run, args.round))
     sections["hashes"] = hash_section(run, args.round)
+    bypass_gaps = []
+    if (run / "scripts/build_cases.py").is_file():
+        bypass_gaps.append("检测到禁用的批量绕过脚本 scripts/build_cases.py")
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
+    from phase_gate import verify_design_proof
+    bypass_gaps.extend(verify_design_proof(run, read_json(run / "manifest.json")))
+    if bypass_gaps:
+        sections["gate"] = section(bypass_gaps)
     if args.feature:
         from publish_review import precheck
         try:
