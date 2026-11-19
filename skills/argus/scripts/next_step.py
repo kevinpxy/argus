@@ -65,18 +65,25 @@ def _draft_gate_gaps(run_dir: Path) -> list[str]:
     return gaps
 
 
-def _generation_done(run_dir: Path) -> bool:
-    plan = read_json(run_dir / "cases/generation/plan.json")
+def _generation_plan_ref(run_dir: Path, manifest: dict | None) -> str:
+    gen = (manifest.get("generation") or {}) if isinstance(manifest, dict) else {}
+    return gen.get("planRef") or gen.get("planPath") or "cases/generation/plan.json"
+
+
+def _generation_done(run_dir: Path, manifest: dict | None = None) -> bool:
+    plan_ref = _generation_plan_ref(run_dir, manifest)
+    plan_path = run_dir / plan_ref
+    plan = read_json(plan_path)
     if not isinstance(plan, dict) or not (plan.get("tasks") or []):
         return False
-    state = read_json(run_dir / "cases/generation/state.json") or {}
+    state = read_json(plan_path.parent / "state.json") or {}
     attempts = state.get("attempts") or {}
     unavailable = set(state.get("running") or []) | set(state.get("failed") or [])
     for task in plan["tasks"]:
         tid = task.get("taskId")
         attempt = attempts.get(tid)
         if (not tid or tid in unavailable or type(attempt) is not int or attempt < 1
-                or not (run_dir / "cases/generation" / tid / str(attempt) / "result.json").is_file()):
+                or not (plan_path.parent / tid / str(attempt) / "result.json").is_file()):
             return False
     return _non_empty_json_list(run_dir / "cases/cases.json")
 
@@ -197,21 +204,23 @@ def inspect_run(run_dir: Path) -> dict:
         )
     completed.append("decision_and_scenarios")
 
-    if not (run_dir / "cases/generation/plan.json").is_file() or not (run_dir / "cases/generation/state.json").is_file():
+    plan_ref = _generation_plan_ref(run_dir, manifest)
+    plan_path = run_dir / plan_ref
+    if not plan_path.is_file() or not (plan_path.parent / "state.json").is_file():
         return step(
             "prepare_generation",
-            f"python3 <prd-to-cases>/scripts/slice_inputs.py {run_dir} --plan {run_dir}/cases/generation/plan.json",
+            f"python3 <prd-to-cases>/scripts/generation.py init-plan --run {run_dir} --init-queue [--spec <分组.json>]（自动冻结输入、校验并生成 plan.json/state.json/queue，禁止手写临时拼装脚本）",
             "skills/prd-to-cases/references/parallel-generation.md",
-            ["cases/generation/plan.json", "cases/generation/state.json"],
+            [plan_ref, str((plan_path.parent / "state.json").relative_to(run_dir))],
         )
     completed.append("prepare_generation")
 
-    if not _generation_done(run_dir):
+    if not _generation_done(run_dir, manifest):
         return step(
             "generation",
-            f"派发前运行 python3 <prd-to-cases>/scripts/generation.py {run_dir}/cases/generation/plan.json {run_dir}/cases/generation/state.json --root {run_dir}/cases/generation 核对就绪任务和预检，再按宿主能力领取并派发；完成后运行 python3 <prd-to-cases>/scripts/generation.py --seal ... 并合并 cases/cases.json",
+            f"派发前运行 python3 <prd-to-cases>/scripts/generation.py {plan_path} {plan_path.parent / 'state.json'} --root {plan_path.parent} 核对就绪任务；用 scheduler.py claim/finish 派发并在 emit_cases.py 中填写 --group 或 TSV group 列；完成后运行 --seal 并合并 cases/cases.json（若确需改基线，用 generation.py refreeze 复用未变分片，禁止原地改基线）",
             "skills/prd-to-cases/references/parallel-generation.md",
-            ["cases/generation/<taskId>/<attempt>/result.json 或 cases/cases.json"],
+            [f"{plan_path.parent.relative_to(run_dir)}/<taskId>/<attempt>/result.json 或 cases/cases.json"],
         )
     completed.append("generation")
 
@@ -232,7 +241,7 @@ def inspect_run(run_dir: Path) -> dict:
     if not (run_dir / f"cases/presentation/{round_id}/receipt.json").is_file() or not (run_dir / "cases/cases.xlsx").is_file():
         return step(
             "presentation",
-            f"python3 <prd-to-cases>/scripts/render_review_table.py {run_dir} --plan-slices && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --feature <feature>",
+            f"优先确定性直出：python3 <prd-to-cases>/scripts/render_review_table.py {run_dir} --from-cases && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --feature <feature>（若存在超密度/缺分组用例，再按 --plan-slices 仅重派失败分片）",
             "skills/prd-to-cases/references/review-table.md",
             [f"cases/presentation/{round_id}/receipt.json", "cases/cases.xlsx"],
         )

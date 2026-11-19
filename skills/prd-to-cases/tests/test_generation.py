@@ -487,6 +487,104 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(output.read_text(), "reviewed content")
 
+    def _setup_mini_run(self):
+        run = self.root / "mini-run"
+        cases = run / "cases"
+        cases.mkdir(parents=True)
+        (run / "manifest.json").write_text(json.dumps({
+            "schemaVersion": 1, "runId": "run-mini",
+            "versions": {"repoBaseline": {"branch": "main", "sha": "a" * 40}, "runConfigHash": "b" * 64},
+        }), encoding="utf-8")
+        (cases / "acs.json").write_text(json.dumps([
+            {"acId": "AC-1", "text": "配置开关默认关闭"},
+            {"acId": "AC-2", "text": "驳回后可继续审批"},
+        ], ensure_ascii=False), encoding="utf-8")
+        (cases / "scenarios.json").write_text(json.dumps([
+            {"scenarioId": "S1", "acIds": ["AC-1"], "title": "开关默认关闭"},
+            {"scenarioId": "S2", "acIds": ["AC-2"], "title": "驳回继续审批"},
+        ], ensure_ascii=False), encoding="utf-8")
+        (cases / "impact-analysis.json").write_text(json.dumps({
+            "obligations": [
+                {"obligationId": "OB-1", "acIds": ["AC-1"], "text": "开关默认关闭", "expected": "默认关闭"},
+                {"obligationId": "OB-2", "acIds": ["AC-2"], "text": "继续审批", "expected": "从驳回节点继续"},
+            ],
+            "sourceUnits": [
+                {"unitId": "U1", "obligationIds": ["OB-1"], "sourceExcerpt": "默认关闭", "evidenceRef": "prd.md:1-1"},
+                {"unitId": "U2", "obligationIds": ["OB-2"], "sourceExcerpt": "从驳回节点继续", "evidenceRef": "prd.md:2-2"},
+            ],
+        }, ensure_ascii=False), encoding="utf-8")
+        (cases / "decision-table.json").write_text(json.dumps({
+            "schemaVersion": 1,
+            "dimensions": [{"name": "方式", "values": ["关闭", "继续"]}],
+            "rows": [
+                {"values": {"方式": "关闭"}, "status": "covered", "scenarios": ["S1"]},
+                {"values": {"方式": "继续"}, "status": "covered", "scenarios": ["S2"]},
+            ],
+        }, ensure_ascii=False), encoding="utf-8")
+        return run
+
+    def test_init_plan_and_refreeze_reuse_unchanged_shards(self):
+        run = self._setup_mini_run()
+        spec = {"tasks": [
+            {"taskId": "gen-a", "group": "配置开关", "scenarioIds": ["S1"], "caseIds": ["C1"]},
+            {"taskId": "gen-b", "group": "驳回流转", "scenarioIds": ["S2"], "caseIds": ["C2"]},
+        ]}
+        bad_spec = {"tasks": [
+            {"taskId": "gen-a", "scenarioIds": ["S1"], "caseIds": ["C1"], "outputFiles": ["gen-a/1/cases.json"]},
+        ]}
+        with self.assertRaisesRegex(ValueError, "relative filenames"):
+            generation.init_plan(run, spec=bad_spec, check_draft_gate=False)
+
+        init_res = generation.init_plan(run, spec=spec, init_queue=True, check_draft_gate=False)
+        self.assertEqual(init_res["status"], "READY")
+        self.assertTrue(Path(init_res["queuePlan"]).is_file())
+        gen_dir = Path(init_res["plan"]).parent
+        plan = json.loads(Path(init_res["plan"]).read_text(encoding="utf-8"))
+        state = json.loads(Path(init_res["state"]).read_text(encoding="utf-8"))
+        self.assertEqual(plan["tasks"][0]["outputFiles"], ["cases.json", "notes.md"])
+        self.assertEqual(plan["tasks"][0]["group"], "配置开关")
+
+        for tid, sid, cid, title in (("gen-a", "S1", "C1", "开关默认关闭"), ("gen-b", "S2", "C2", "驳回继续审批")):
+            d = gen_dir / tid / "1"
+            d.mkdir(parents=True)
+            (d / "cases.json").write_text(json.dumps([{
+                "schemaVersion": 1, "caseId": cid, "scenarioIds": [sid], "title": title,
+                "suite": "ui", "priority": "P0", "fixtures": ["已登录"], "reviewStatus": "draft",
+                "steps": [{"id": f"{cid}-S1", "action": f"执行{title}", "evidenceRefs": ["prd.md:1-2"]}],
+                "assertions": [{"stepId": f"{cid}-S1", "expected": f"验证{title}", "evidenceRefs": ["prd.md:1-2"]}],
+            }], ensure_ascii=False), encoding="utf-8")
+            (d / "notes.md").write_text("无待确认项\n", encoding="utf-8")
+            generation.seal(plan, state, gen_dir, tid, [])
+
+        # Modify S2 only in live scenarios.json -> refreeze should carry over gen-a and only redispatch gen-b
+        scenarios = json.loads((run / "cases/scenarios.json").read_text(encoding="utf-8"))
+        scenarios[1]["title"] = "驳回后从当前节点继续审批（修订）"
+        (run / "cases/scenarios.json").write_text(json.dumps(scenarios, ensure_ascii=False), encoding="utf-8")
+
+        refrozen = generation.refreeze_plan(run, Path(init_res["plan"]), init_queue=True, check_draft_gate=False)
+        self.assertEqual(refrozen["carriedOver"], ["gen-a"])
+        self.assertEqual(refrozen["needsDispatch"], ["gen-b"])
+        v2_dir = Path(refrozen["plan"]).parent
+        v2_plan = json.loads(Path(refrozen["plan"]).read_text(encoding="utf-8"))
+        v2_state = json.loads(Path(refrozen["state"]).read_text(encoding="utf-8"))
+        ev = generation.evaluate(v2_plan, v2_state, v2_dir)
+        self.assertIn("gen-a", ev["completed"])
+        self.assertEqual(ev["ready"], ["gen-b"])
+
+    def test_validation_metrics_logs_command_and_reason_on_blocked(self):
+        plan_path = self.root / "plan.json"
+        state_path = self.root / "state.json"
+        plan_path.write_text(json.dumps(self.plan), encoding="utf-8")
+        bad_state = {**self.state, "planHash": "0" * 64}
+        state_path.write_text(json.dumps(bad_state), encoding="utf-8")
+        res = subprocess.run([sys.executable, str(SCRIPT), str(plan_path), str(state_path), "--root", str(self.root)],
+                             capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        events = [json.loads(line) for line in (self.root / "validation.metrics.jsonl").read_text().splitlines() if line]
+        self.assertEqual(events[-1]["status"], "BLOCKED")
+        self.assertEqual(events[-1]["command"], "evaluate")
+        self.assertIn("stale generation state", events[-1]["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

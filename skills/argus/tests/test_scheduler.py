@@ -321,6 +321,13 @@ class SchedulerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['platforms']['web']['generation']['completed'], 0)
 
+    def test_finish_rejects_plan_json_as_completed_evidence(self):
+        q = self.queue([task('one')])
+        claim = q.operate('claim', worker='w1')
+        with self.assertRaisesRegex(ValueError, 'plan.json'):
+            q.operate('finish', task_id='one', token=claim['token'], outcome='completed',
+                      stopped=True, evidence=str(self.root / 'cases/presentation/1/plan.json'))
+
 
 if __name__ == '__main__':
     unittest.main()

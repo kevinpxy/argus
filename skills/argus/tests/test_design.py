@@ -148,3 +148,140 @@ class DesignCompletionTest(unittest.TestCase):
             gate = phase_gate.Gate(run)
             gate._formal_verification()
             self.assertEqual(gate.gaps, [])
+
+    def test_fast_path_init_plan_emit_from_cases_and_design_complete(self):
+        import subprocess
+        prd_scripts = Path(__file__).resolve().parents[2] / "prd-to-cases/scripts"
+        argus_scripts = Path(__file__).resolve().parents[1] / "scripts"
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp) / "run-fast"
+            cases_dir = run / "cases"
+            (cases_dir / "sources").mkdir(parents=True)
+            prd = cases_dir / "sources/prd.md"
+            prd.write_text("# 审批配置 V1.0\n\n| 版本 | 日期 | 说明 |\n| --- | --- | --- |\n| V1.0 | 2026-11-19 | 初始版本 |\n\n1. 开关默认关闭。\n2. 驳回后可选择继续审批。\n", encoding="utf-8")
+            import hashlib
+            prd_hash = hashlib.sha256(prd.read_bytes()).hexdigest()
+            (run / "manifest.json").write_text(json.dumps({
+                "schemaVersion": 1, "runId": "run-fast", "projectId": "p",
+                "state": "design_in_progress", "explorationMode": "none",
+                "scope": {"feature": "审批配置"},
+                "versions": {"repoBaseline": {"branch": "main", "sha": "a" * 40}, "runConfigHash": "b" * 64},
+                "timing": {
+                    "input": {
+                        "startedAt": "2026-11-19T10:00:00+00:00",
+                        "endedAt": "2026-11-19T10:00:10+00:00",
+                        "wallMs": 10000.0,
+                        "source": "timing.py",
+                    }
+                },
+            }, ensure_ascii=False), encoding="utf-8")
+            (cases_dir / "acs.json").write_text(json.dumps([
+                {"acId": "AC-1", "text": "开关默认关闭", "sourceId": "PRD", "sourceHash": prd_hash, "sourceRef": "run://cases/sources/prd.md:7-7"},
+                {"acId": "AC-2", "text": "驳回后可继续审批", "sourceId": "PRD", "sourceHash": prd_hash, "sourceRef": "run://cases/sources/prd.md:8-8"},
+            ], ensure_ascii=False), encoding="utf-8")
+            (cases_dir / "scenarios.json").write_text(json.dumps([
+                {"scenarioId": "S1", "acIds": ["AC-1"], "title": "开关默认关闭"},
+                {"scenarioId": "S2", "acIds": ["AC-2"], "title": "驳回后继续审批"},
+            ], ensure_ascii=False), encoding="utf-8")
+            (cases_dir / "impact-analysis.json").write_text(json.dumps({
+                "schemaVersion": 1, "explorationMode": "none",
+                "sources": [{"sourceId": "PRD", "sourceHash": prd_hash, "sourceRef": "run://cases/sources/prd.md"}],
+                "obligations": [
+                    {"obligationId": "OB-1", "acIds": ["AC-1"], "text": "开关默认关闭", "expected": "默认关闭", "evidenceRef": "run://cases/sources/prd.md:7-7"},
+                    {"obligationId": "OB-2", "acIds": ["AC-2"], "text": "驳回后继续审批", "expected": "从驳回节点继续", "evidenceRef": "run://cases/sources/prd.md:8-8"},
+                ],
+                "sourceUnits": [
+                    {"unitId": "U1", "obligationIds": ["OB-1"], "sourceExcerpt": "开关默认关闭。", "evidenceRef": "run://cases/sources/prd.md:7-7", "disposition": "covered"},
+                    {"unitId": "U2", "obligationIds": ["OB-2"], "sourceExcerpt": "驳回后可选择继续审批。", "evidenceRef": "run://cases/sources/prd.md:8-8", "disposition": "covered"},
+                ],
+            }, ensure_ascii=False), encoding="utf-8")
+            (cases_dir / "decision-table.json").write_text(json.dumps({
+                "schemaVersion": 1,
+                "dimensions": [{"name": "能力开关", "values": ["关闭", "开启"]}],
+                "rows": [
+                    {"values": {"能力开关": "关闭"}, "status": "covered", "scenarios": ["S1"], "expected": "开关默认关闭"},
+                    {"values": {"能力开关": "开启"}, "status": "covered", "scenarios": ["S2"], "expected": "驳回后从当前节点继续审批"},
+                ],
+            }, ensure_ascii=False), encoding="utf-8")
+            (cases_dir / "notes.json").write_text(json.dumps({"notes": []}, ensure_ascii=False), encoding="utf-8")
+
+            spec_path = run / "group-spec.json"
+            spec_path.write_text(json.dumps({"tasks": [
+                {"taskId": "gen-01", "group": "配置与流转", "scenarioIds": ["S1", "S2"], "caseIds": ["CASE-01", "CASE-02"]},
+            ]}, ensure_ascii=False), encoding="utf-8")
+
+            # 1. init-plan + queue
+            r = subprocess.run([sys.executable, str(prd_scripts / "generation.py"), "init-plan",
+                                "--run", str(run), "--spec", str(spec_path), "--init-queue"],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            init_info = json.loads(r.stdout)
+
+            # 2. scheduler claim -> emit_cases --group -> seal -> scheduler finish
+            leases = run / ".leases.json"
+            qplan, qstate = init_info["queuePlan"], init_info["queueState"]
+            r_claim = subprocess.run([sys.executable, str(argus_scripts / "scheduler.py"), qplan, qstate, "claim",
+                                      "--leases", str(leases), "--worker", "w1"], capture_output=True, text=True)
+            self.assertEqual(r_claim.returncode, 0, r_claim.stdout + r_claim.stderr)
+            claim = json.loads(r_claim.stdout)
+
+            tsv = cases_dir / "generation/gen-01.rows.tsv"
+            tsv.write_text(
+                "caseId\tscenarioId\ttitle\tpriority\tsuite\tspec\tfixtures\tstepId\tkind\taction\texpected\texemption\tevidence\tassertionEvidence\n"
+                "CASE-01\tS1\t模型设置默认关闭继续审批开关\tP0\tui\t\t配置人已登录\tS1-1\taction\t打开模型更多设置页面\t继续审批开关展示为关闭状态\t\trun://cases/sources/prd.md:7-7\trun://cases/sources/prd.md:7-7\n"
+                "CASE-02\tS2\t驳回后再次提交从当前节点继续\tP0\tui\t\t模型已开启开关且单据被驳回\tS2-1\taction\t申请人修改后再次提交审批\t单据直接回到原驳回节点继续审批\t\trun://cases/sources/prd.md:8-8\trun://cases/sources/prd.md:8-8\n",
+                encoding="utf-8",
+            )
+            out_cases = cases_dir / "generation/gen-01/1/cases.json"
+            r_emit = subprocess.run([sys.executable, str(prd_scripts / "emit_cases.py"), "--tsv", str(tsv),
+                                     "--ac-ids", "AC-1,AC-2", "--group", "配置与流转", "--out", str(out_cases)],
+                                    capture_output=True, text=True)
+            self.assertEqual(r_emit.returncode, 0, r_emit.stdout + r_emit.stderr)
+            (cases_dir / "generation/gen-01/1/notes.md").write_text("无待确认事项\n", encoding="utf-8")
+
+            r_seal = subprocess.run([sys.executable, str(prd_scripts / "generation.py"),
+                                     init_info["plan"], init_info["state"], "--root", str(cases_dir / "generation"),
+                                     "--seal", "gen-01", "--gaps", "[]"], capture_output=True, text=True)
+            self.assertEqual(r_seal.returncode, 0, r_seal.stdout + r_seal.stderr)
+            r_fin = subprocess.run([sys.executable, str(argus_scripts / "scheduler.py"), qplan, qstate, "finish",
+                                    "--leases", str(leases), "--task", "gen-01", "--token", claim["token"],
+                                    "--outcome", "completed", "--stopped",
+                                    "--evidence", str(cases_dir / "generation/gen-01/1/result.json")],
+                                   capture_output=True, text=True)
+            self.assertEqual(r_fin.returncode, 0, r_fin.stdout + r_fin.stderr)
+
+            r_merge = subprocess.run([sys.executable, str(prd_scripts / "generation.py"),
+                                      init_info["plan"], init_info["state"], "--root", str(cases_dir / "generation"),
+                                      "--merge", str(cases_dir / "cases.json")], capture_output=True, text=True)
+            self.assertEqual(r_merge.returncode, 0, r_merge.stdout + r_merge.stderr)
+
+            manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+            manifest["generation"] = {"planRef": "cases/generation/plan.json", "stateRef": "cases/generation/state.json",
+                                      "planHash": init_info["planHash"], "mergedFrom": ["gen-01"]}
+            (run / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+
+            # 3. expand decision table -> render_review_table --from-cases -> publish_review
+            r_exp = subprocess.run([sys.executable, str(prd_scripts / "decision_table.py"), "expand", str(run)],
+                                   capture_output=True, text=True)
+            self.assertEqual(r_exp.returncode, 0, r_exp.stdout + r_exp.stderr)
+            r_ren = subprocess.run([sys.executable, str(prd_scripts / "render_review_table.py"), str(run), "--from-cases"],
+                                   capture_output=True, text=True)
+            self.assertEqual(r_ren.returncode, 0, r_ren.stdout + r_ren.stderr)
+            r_pub = subprocess.run([sys.executable, str(prd_scripts / "publish_review.py"), str(run),
+                                    "--feature", "审批配置", "--source-id", "PRD"], capture_output=True, text=True)
+            self.assertEqual(r_pub.returncode, 0, r_pub.stdout + r_pub.stderr)
+
+            # 4. phase_gate --phase design --complete MUST PASS without spawning any presentation subagents!
+            r_gate = subprocess.run([sys.executable, str(argus_scripts / "phase_gate.py"), str(run),
+                                     "--phase", "design", "--complete"], capture_output=True, text=True)
+            self.assertEqual(r_gate.returncode, 0, r_gate.stdout + r_gate.stderr)
+            self.assertIn("PASSED", r_gate.stdout)
+
+            # 5. Tampering content.json breaks from_cases integrity check
+            content_path = cases_dir / "presentation/1/content.json"
+            tampered = json.loads(content_path.read_text(encoding="utf-8"))
+            tampered["cases"][0]["title"] = "被私自篡改的标题"
+            content_path.write_text(json.dumps(tampered, ensure_ascii=False), encoding="utf-8")
+            gate = phase_gate.Gate(run)
+            gate.presentation()
+            self.assertTrue(any("from_cases 展示文案与生成阶段 case.review 不一致" in g for g in gate.gaps), gate.gaps)

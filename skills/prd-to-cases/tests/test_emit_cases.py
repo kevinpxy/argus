@@ -163,6 +163,28 @@ class EmitCasesTest(unittest.TestCase):
             self.assertEqual(written.returncode, 0, written.stdout)
             self.assertEqual(json.loads(target.read_text(encoding="utf-8"))[0]["caseId"], "C1")
 
+    def test_group_column_and_default_group_flag_validate_review_group(self):
+        cases = emit_cases.convert(self.sample(), default_group="驳回流程")
+        self.assertEqual(cases[0]["review"]["group"], "驳回流程")
+        with self.assertRaisesRegex(ValueError, "场景名称过长"):
+            emit_cases.convert(self.sample(), default_group="这是一个明显超过十二个汉字宽度的超长业务场景大类名称")
+        tsv_with_group = "\n".join([
+            "\t".join((*emit_cases.HEADERS, "group")),
+            "\t".join([row(caseId="C1", scenarioId="S1", title="甲驳回", priority="P0", suite="ui",
+                           fixtures="甲已登录", stepId="s1", kind="action", action="甲驳回", expected="待办消失"), "配置开关"]),
+        ]) + "\n"
+        grouped = emit_cases.convert(tsv_with_group)
+        self.assertEqual(grouped[0]["review"]["group"], "配置开关")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "rows.tsv"
+            out = root / "cases.json"
+            src.write_text(self.sample(), encoding="utf-8")
+            res = subprocess.run([sys.executable, str(SCRIPT), "--tsv", str(src), "--group", "驳回流程", "--out", str(out)],
+                                 capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stdout)
+            self.assertEqual(json.loads(out.read_text(encoding="utf-8"))[0]["review"]["group"], "驳回流程")
+
     def test_cheatsheet_quotes_the_script_headers_and_errors(self):
         text = (ROOT / "references/script-cheatsheet.md").read_text(encoding="utf-8")
         units = importlib.util.spec_from_file_location("source_units", ROOT / "scripts/source_units.py")

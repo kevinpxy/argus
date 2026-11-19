@@ -682,6 +682,96 @@ def build_mapping(units, source, sheet_rows, round_dir):
             'round': round_dir.name, 'caseCount': len(entries), 'cases': entries}
 
 
+def _task_groups_by_case_id(run_dir):
+    manifest_path = run_dir / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.is_file() else {}
+    gen = (manifest.get('generation') or {}) if isinstance(manifest, dict) else {}
+    plan_ref = gen.get('planRef') or gen.get('planPath') or 'cases/generation/plan.json'
+    plan_path = run_dir / plan_ref
+    if not plan_path.is_file():
+        return {}, None
+    plan = json.loads(plan_path.read_text(encoding='utf-8'))
+    from generation import digest
+    groups = {}
+    for task in plan.get('tasks') or []:
+        g = task.get('group')
+        if isinstance(g, str) and g.strip():
+            for cid in task.get('caseIds') or []:
+                groups[cid] = g.strip()
+    return groups, digest(plan)
+
+
+def _normalize_notes_from_run(run_dir):
+    notes_path = run_dir / 'cases/notes.json'
+    if not notes_path.is_file():
+        return []
+    raw = json.loads(notes_path.read_text(encoding='utf-8'))
+    rows = raw.get('notes') if isinstance(raw, dict) else (raw if isinstance(raw, list) else [])
+    normalized = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        question = str(row.get('question') or row.get('conclusion') or '').strip()
+        if not question:
+            continue
+        item = dict(row)
+        item['question'] = question
+        item['category'] = str(row.get('category') or question).strip()
+        item['action'] = str(row.get('action') or row.get('impact') or row.get('conclusion') or '请业务/产品确认后更新相关用例').strip()
+        refs = row.get('sourceRefs') or row.get('searchedRefs') or []
+        if not refs:
+            ev = row.get('evidence') or row.get('evidenceRef')
+            refs = [ev] if isinstance(ev, str) and ev.strip() else ['见待确认事项证据']
+        item['sourceRefs'] = refs if isinstance(refs, list) else [str(refs)]
+        disp = row.get('disposition') or 'decision'
+        item['disposition'] = disp if disp in NOTE_DISPOSITIONS else 'decision'
+        normalized.append(item)
+    return normalized
+
+
+def build_content_from_cases(run_dir, round_id='1', title=None):
+    """Deterministically build content.json from already-validated case.review entries."""
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', round_id):
+        raise ValueError('展示轮次无效')
+    source = load_run(run_dir)
+    if (run_dir / 'cases/acs.json').is_file() and (run_dir / 'cases/scenarios.json').is_file():
+        from verify_all import pre_presentation_gaps
+        gate_gaps = pre_presentation_gaps(run_dir, source['cases'])
+        if gate_gaps:
+            preview = '\n- '.join(gate_gaps[:8])
+            raise ValueError(f'展示直出前校验未通过（共 {len(gate_gaps)} 项）：\n- {preview}')
+    manifest_path = run_dir / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.is_file() else {}
+    feature = ((manifest.get('scope') or {}).get('feature') if isinstance(manifest, dict) else None) or ''
+    resolved_title = (title or (f'{feature}用例' if feature else '人工评审测试用例')).strip()
+    task_groups, gen_plan_hash = _task_groups_by_case_id(run_dir)
+    rows = []
+    for case in source['cases']:
+        review = case.get('review')
+        if isinstance(review, dict):
+            row = dict(review)
+        else:
+            row = {
+                'caseId': case['caseId'],
+                'group': '',
+                'title': case.get('title', ''),
+                'fixtures': list(case.get('fixtures') or []),
+                'steps': [s['action'] for s in case.get('steps') or []],
+                'expected': [a['expected'] for a in case.get('assertions') or []],
+                'stepSources': [[s['id']] for s in case.get('steps') or []],
+                'expectedSources': [[idx] for idx in range(len(case.get('assertions') or []))],
+            }
+        if (not isinstance(row.get('group'), str) or not row['group'].strip()
+                or row['group'].strip() == '填写业务分组'):
+            fallback_group = task_groups.get(case['caseId'], '')
+            if fallback_group:
+                row['group'] = fallback_group
+        rows.append(row)
+    notes = _normalize_notes_from_run(run_dir)
+    content = {'title': resolved_title, 'cases': rows, 'notes': notes}
+    return content, source, gen_plan_hash
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('run_dir', type=pathlib.Path)
@@ -696,6 +786,8 @@ def main():
     ap.add_argument('--case-ids', nargs='+', help='自检或输入提取：本分片分配的有序 caseId')
     ap.add_argument('--round', default='1')
     ap.add_argument('--out-dir', type=pathlib.Path)
+    ap.add_argument('--title', help='配合 --from-cases 指定工作簿与 Markdown 标题')
+    ap.add_argument('--from-cases', action='store_true', help='直接从已通过 review_check 的 cases.json 确定性渲染评审表并写回执')
     ap.add_argument('--plan-slices', action='store_true', help='按源顺序和内容体量写出展示分片计划')
     ap.add_argument('--fill-receipt', action='store_true', help='写入固定提示词和产物哈希')
     args = ap.parse_args()
@@ -706,14 +798,16 @@ def main():
         ap.error('--notes-only 不能和用例分片参数一起使用')
     if args.case_ids and not (args.check_only or args.print_input):
         ap.error('--case-ids 只能与 --check-only 或 --print-input 一起使用')
-    if args.print_input and (not args.case_ids or args.check_only or args.content or args.out_dir or args.plan_slices or args.fill_receipt):
+    if args.print_input and (not args.case_ids or args.check_only or args.content or args.out_dir or args.plan_slices or args.fill_receipt or args.from_cases):
         ap.error('--print-input 需要 --case-ids，不能与自检、文案或输出目录参数混用')
     if (args.validate_slices and not args.stat_slices):
         ap.error('--validate-slices 需要和 --stat-slices 一起使用')
-    if (args.validate_slices and (args.check_only or args.print_input or args.content or args.case_ids or args.out_dir or args.notes_only or args.cases_only)):
+    if (args.validate_slices and (args.check_only or args.print_input or args.content or args.case_ids or args.out_dir or args.notes_only or args.cases_only or args.from_cases)):
         ap.error('--validate-slices 与分片渲染参数不能混用')
-    if (args.plan_slices or args.fill_receipt or args.stat_slices) and (args.check_only or args.print_input or args.content or args.case_ids or args.out_dir or args.notes_only or args.cases_only):
+    if (args.plan_slices or args.fill_receipt or args.stat_slices) and (args.check_only or args.print_input or args.content or args.case_ids or args.out_dir or args.notes_only or args.cases_only or args.from_cases):
         ap.error('分片计划和回执哈希与渲染参数分开使用')
+    if args.from_cases and (args.content or args.notes_only or args.cases_only or args.case_ids or args.print_input):
+        ap.error('--from-cases 不能与 --content/--notes-only/--cases-only/--case-ids 混用')
     if sum(bool(flag) for flag in (args.plan_slices, args.fill_receipt, args.stat_slices)) > 1:
         ap.error('分片计划、回执哈希和产物检查分开运行')
 
@@ -745,17 +839,30 @@ def main():
     content_path = args.content or round_dir / 'content.json'
     out_dir = (args.out_dir or run_dir / 'cases').resolve()
 
-    content = json.loads(content_path.read_text(encoding='utf-8'))
-    if args.notes_only:
-        if content.get('cases'):
-            print('ERROR 待确认片的 cases 必须是空数组', file=sys.stderr)
+    from datetime import datetime, timezone
+    import time as _time
+    from_cases_started = _time.time()
+    from_cases_started_mono = _time.monotonic()
+    gen_plan_hash = None
+    if args.from_cases:
+        try:
+            content, source, gen_plan_hash = build_content_from_cases(run_dir, args.round, args.title)
+        except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+            print(f'ERROR {exc}', file=sys.stderr)
             sys.exit(2)
-        content['cases'] = []
-    errors = []
-    try:
-        source = {'cases': []} if args.notes_only else load_run(run_dir)
-    except (OSError, ValueError) as exc:
-        ap.error(str(exc))
+        errors = []
+    else:
+        content = json.loads(content_path.read_text(encoding='utf-8'))
+        if args.notes_only:
+            if content.get('cases'):
+                print('ERROR 待确认片的 cases 必须是空数组', file=sys.stderr)
+                sys.exit(2)
+            content['cases'] = []
+        errors = []
+        try:
+            source = {'cases': []} if args.notes_only else load_run(run_dir)
+        except (OSError, ValueError) as exc:
+            ap.error(str(exc))
     if args.case_ids:
         assigned = set(args.case_ids)
         source['cases'] = [c for c in source['cases'] if c['caseId'] in assigned]
@@ -805,6 +912,12 @@ def main():
     if issues:
         for issue in issues:
             print(f'ERROR 评审文案待处理：{issue}', file=sys.stderr)
+        if args.from_cases:
+            bad_cases = sorted({row['caseId'] for row in content['cases']
+                                if any(issue.startswith(row['caseId'] + ' ') or issue.startswith(row['caseId'] + ':')
+                                       for issue in issues)})
+            if bad_cases:
+                print(f'FROM_CASES_FAILED_CASE_IDS: {json.dumps(bad_cases, ensure_ascii=False)}', file=sys.stderr)
         print('请按评审表契约精简业务表述；必要技术信息或复杂边界记录逐项例外并复核。', file=sys.stderr)
         sys.exit(2)
     layout_errors = []
@@ -830,6 +943,10 @@ def main():
         print(f'PASSED cases={len(units)}; 映射、文案与行高预检通过；仍需来源核对和视觉核验')
         return
     out_dir.mkdir(parents=True, exist_ok=True)
+    round_dir.mkdir(parents=True, exist_ok=True)
+    if args.from_cases:
+        (round_dir / 'content.json').write_text(
+            json.dumps(content, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     wb = Workbook()
     sheet_rows = render_main(wb, units, source)
     pending = [note for note in notes if disposition(note) in PENDING_DISPOSITIONS]
@@ -842,7 +959,6 @@ def main():
     md_lines = render_md(out_dir / 'cases.md', content, units, source, notes)
     # 展示门禁与 publish_review.py 要求 cases/ 与本轮目录的同一份字节；openpyxl 写入
     # docProps 时戳，分别渲染会得到不同字节，因此这里只做一次字节拷贝。
-    round_dir.mkdir(parents=True, exist_ok=True)
     for name in ('cases.xlsx', 'cases.md'):
         rendered, mirrored = (out_dir / name).resolve(), round_dir / name
         if rendered != mirrored.resolve():
@@ -861,6 +977,33 @@ def main():
         mapping['notes'].append(entry)
     (round_dir / 'mapping.json').write_text(
         json.dumps(mapping, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    if args.from_cases:
+        receipt = {
+            'schemaVersion': 1,
+            'round': args.round,
+            'mode': 'from_cases',
+            'agentId': 'deterministic:from-cases',
+            'model': 'deterministic',
+            'effort': 'none',
+            'isolation': 'generation-shards',
+            **({'sourceGenerationPlanHash': gen_plan_hash} if gen_plan_hash else {}),
+        }
+        (round_dir / 'receipt.json').write_text(
+            json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        fill_receipt(run_dir, args.round)
+        manifest_path = run_dir / 'manifest.json'
+        if manifest_path.is_file():
+            from timing import SOURCE as TIMING_SOURCE, update as timing_update
+            ended = max(_time.time(), from_cases_started + 0.001)
+            wall_ms = max(0.1, round((_time.monotonic() - from_cases_started_mono) * 1000, 1))
+            timing_update(manifest_path, lambda t: t.__setitem__('presentation', {
+                'startedAt': datetime.fromtimestamp(from_cases_started, timezone.utc).isoformat(),
+                'endedAt': datetime.fromtimestamp(ended, timezone.utc).isoformat(),
+                'wallMs': wall_ms,
+                'source': TIMING_SOURCE,
+                'probe': 'render_review_table.py',
+                'mode': 'from_cases',
+            }))
     print(f'{xlsx} cases={len(units)} rows={len(sheet_rows)}; cases.md lines={md_lines}; '
           f'mapping={round_dir / "mapping.json"}')
 

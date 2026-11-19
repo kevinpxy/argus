@@ -485,10 +485,314 @@ def check_draft(run, root, receipt_only=False):
         save(receipt, {"schemaVersion": 1, "inputHash": fingerprint, "status": "PASSED"})
 
 
-def main():
-    if len(sys.argv) > 1 and sys.argv[1] == "packet":
+def init_plan(run, out_dir=None, spec=None, max_cases=4, run_id=None, init_queue=False,
+              concurrency=None, check_draft_gate=True):
+    """Deterministically build and freeze cases/generation/plan.json, state.json, and optional queue plan."""
+    run = Path(run).resolve()
+    out_dir = (Path(out_dir).resolve() if out_dir else (run / "cases/generation").resolve())
+    require(out_dir.is_relative_to(run), "generation directory must stay inside runDir")
+    manifest_path = run / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+    resolved_run_id = run_id or manifest.get("runId")
+    require(isinstance(resolved_run_id, str) and resolved_run_id.strip(), "missing runId in manifest.json or --run-id")
+    scenarios_path = run / "cases/scenarios.json"
+    require(scenarios_path.is_file(), "missing cases/scenarios.json")
+    scenarios = json.loads(scenarios_path.read_text(encoding="utf-8"))
+    require(isinstance(scenarios, list) and scenarios, "cases/scenarios.json must be a non-empty array")
+    scenario_by_id = {row["scenarioId"]: row for row in scenarios if isinstance(row, dict) and row.get("scenarioId")}
+    all_scenario_ids = [row["scenarioId"] for row in scenarios if isinstance(row, dict) and row.get("scenarioId")]
+    require(len(all_scenario_ids) == len(scenario_by_id) and all_scenario_ids, "invalid scenarioIds in cases/scenarios.json")
+
+    if check_draft_gate:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        check_draft(run, out_dir, receipt_only=False)
+
+    tasks = []
+    if spec is not None:
+        raw_tasks = spec.get("tasks") if isinstance(spec, dict) else spec
+        require(isinstance(raw_tasks, list) and raw_tasks, "spec must contain a non-empty tasks list")
+        for idx, row in enumerate(raw_tasks, 1):
+            require(isinstance(row, dict), f"invalid spec task at index {idx}")
+            tid = str(row.get("taskId") or f"gen-{idx:02d}").strip()
+            sids = list(row.get("scenarioIds") or [])
+            cids = list(row.get("caseIds") or [f"CASE-{idx:02d}-{j:02d}" for j in range(1, len(sids) + 1)])
+            require(1 <= len(cids) <= max_cases,
+                    f"task {tid} has {len(cids)} caseIds; must be between 1 and {max_cases}")
+            unknown_s = [sid for sid in sids if sid not in scenario_by_id]
+            require(not unknown_s, f"task {tid} references unknown scenarios: {unknown_s}")
+            ac_ids = list(row.get("acIds") or [])
+            for sid in sids:
+                for aid in scenario_by_id[sid].get("acIds") or []:
+                    if aid not in ac_ids:
+                        ac_ids.append(aid)
+            outputs = list(row.get("outputFiles") or ["cases.json", "notes.md"])
+            require(all("/" not in name and "\\" not in name for name in outputs),
+                    f"task {tid} outputFiles must be relative filenames inside the attempt dir (e.g. cases.json), not paths: {outputs}")
+            require("cases.json" in outputs, f"task {tid} outputFiles must include cases.json")
+            task = {
+                "taskId": tid,
+                "scenarioIds": sids,
+                "acIds": ac_ids,
+                "caseIds": cids,
+                "dependsOn": list(row.get("dependsOn") or []),
+                "outputFiles": outputs,
+            }
+            if isinstance(row.get("group"), str) and row["group"].strip():
+                task["group"] = row["group"].strip()
+            tasks.append(task)
+    else:
+        for chunk_idx, start in enumerate(range(0, len(all_scenario_ids), max_cases), 1):
+            sids = all_scenario_ids[start:start + max_cases]
+            cids, ac_ids = [], []
+            for offset, sid in enumerate(sids, start + 1):
+                cids.append(f"CASE-{offset:02d}")
+                for aid in scenario_by_id[sid].get("acIds") or []:
+                    if aid not in ac_ids:
+                        ac_ids.append(aid)
+            tasks.append({
+                "taskId": f"gen-{chunk_idx:02d}",
+                "scenarioIds": sids,
+                "acIds": ac_ids,
+                "caseIds": cids,
+                "dependsOn": [],
+                "outputFiles": ["cases.json", "notes.md"],
+            })
+
+    baseline_files = {}
+    for name in ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json"):
+        path = run / "cases" / name
+        if path.is_file():
+            baseline_files[name] = file_hash(path)
+    input_hash = digest(baseline_files)
+    versions = manifest.get("versions") if isinstance(manifest, dict) else {}
+    baseline_hash = digest({
+        "repoBaseline": (versions or {}).get("repoBaseline"),
+        "runConfigHash": (versions or {}).get("runConfigHash"),
+        "inputHash": input_hash,
+    })
+
+    plan = {
+        "schemaVersion": 1,
+        "phase": "cases",
+        "runId": resolved_run_id,
+        "inputHash": input_hash,
+        "baselineHash": baseline_hash,
+        "scenarioIds": all_scenario_ids,
+        "inputArtifacts": {},
+        "tasks": tasks,
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    plan_path = out_dir / "plan.json"
+    if not plan_path.exists():
+        plan_path.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    import slice_inputs
+    report = slice_inputs.build(run, plan_path)
+
+    queue_plan_path = None
+    if init_queue:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
+        import scheduler
+        prepared_plan = json.loads(plan_path.read_text(encoding="utf-8"))
+        qplan = scheduler.design_plan(prepared_plan, resolved_run_id, concurrency=concurrency)
+        qplan["timingRun"] = str(run)
+        qplan["timingStage"] = "generation"
+        queue_dir = out_dir / "queue"
+        queue_dir.mkdir(parents=True, exist_ok=True)
+        queue_plan_path = queue_dir / "plan.json"
+        with scheduler.locked(queue_plan_path.with_suffix(".lock")):
+            require(not queue_plan_path.exists() or scheduler.read(queue_plan_path, {}) == qplan,
+                    "changed queue plan; use a new generation directory")
+            scheduler.save(queue_plan_path, qplan)
+
+    return {
+        "status": "READY",
+        "plan": str(plan_path),
+        "state": report["state"],
+        "planHash": report["planHash"],
+        "tasks": [t["taskId"] for t in tasks],
+        **({"queuePlan": str(queue_plan_path), "queueState": str(queue_plan_path.parent / "state.json")}
+           if queue_plan_path else {}),
+    }
+
+
+def _next_generation_dir(run):
+    base = run / "cases"
+    version = 2
+    while (base / f"generation-v{version}").exists():
+        version += 1
+    return base / f"generation-v{version}"
+
+
+def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=4,
+                  init_queue=False, concurrency=None, check_draft_gate=True):
+    """Freeze a new generation plan version and carry over validated receipts for unchanged shards."""
+    import shutil
+
+    run = Path(run).resolve()
+    old_plan_path = Path(old_plan_path).resolve()
+    old_root = old_plan_path.parent
+    old_plan = json.loads(old_plan_path.read_text(encoding="utf-8"))
+    old_state = json.loads((old_root / "state.json").read_text(encoding="utf-8"))
+    old_tasks = {t["taskId"]: t for t in old_plan.get("tasks") or []}
+
+    if spec is None:
+        scenarios = json.loads((run / "cases/scenarios.json").read_text(encoding="utf-8"))
+        live_sids = {row["scenarioId"] for row in scenarios if isinstance(row, dict) and row.get("scenarioId")}
+        spec_tasks = []
+        for task in old_plan.get("tasks") or []:
+            kept = [sid for sid in task.get("scenarioIds") or [] if sid in live_sids]
+            if kept:
+                spec_tasks.append({
+                    "taskId": task["taskId"],
+                    "scenarioIds": kept,
+                    "caseIds": task["caseIds"],
+                    "dependsOn": task.get("dependsOn") or [],
+                    "outputFiles": task["outputFiles"],
+                    **({"group": task["group"]} if task.get("group") else {}),
+                })
+        spec = {"tasks": spec_tasks}
+
+    new_dir = Path(out_dir).resolve() if out_dir else _next_generation_dir(run)
+    require(new_dir != old_root, "refreeze must write to a new generation directory, not overwrite the old one")
+    result = init_plan(
+        run,
+        out_dir=new_dir,
+        spec=spec,
+        max_cases=max_cases,
+        run_id=old_plan.get("runId"),
+        init_queue=init_queue,
+        concurrency=concurrency,
+        check_draft_gate=check_draft_gate,
+    )
+    new_plan = json.loads(Path(result["plan"]).read_text(encoding="utf-8"))
+    new_state = json.loads(Path(result["state"]).read_text(encoding="utf-8"))
+    _, ordered = validate_plan(new_plan)
+    new_tasks = {t["taskId"]: t for t in new_plan["tasks"]}
+    old_inputs = old_plan.get("inputArtifacts") or {}
+    new_inputs = new_plan.get("inputArtifacts") or {}
+
+    carried, needs_dispatch = [], []
+    for tid in ordered:
+        new_task = new_tasks[tid]
+        old_task = old_tasks.get(tid)
+        input_key = f"inputs/{tid}.md"
+        can_reuse = (
+            old_task is not None
+            and old_inputs.get(input_key) == new_inputs.get(input_key)
+            and old_task.get("scenarioIds") == new_task.get("scenarioIds")
+            and old_task.get("caseIds") == new_task.get("caseIds")
+            and old_task.get("acIds") == new_task.get("acIds")
+            and old_task.get("outputFiles") == new_task.get("outputFiles")
+            and old_task.get("dependsOn") == new_task.get("dependsOn")
+            and all(dep in carried for dep in new_task.get("dependsOn") or [])
+            and tid not in (old_state.get("running") or [])
+            and tid not in (old_state.get("failed") or [])
+        )
+        if not can_reuse:
+            needs_dispatch.append(tid)
+            continue
+        old_attempt = (old_state.get("attempts") or {}).get(tid)
+        old_dir = safe_path(old_root, f"{tid}/{old_attempt}") if old_attempt else None
+        old_receipt_path = (old_dir / "result.json") if old_dir else None
+        if not old_receipt_path or not old_receipt_path.is_file():
+            needs_dispatch.append(tid)
+            continue
         try:
-            return packet_main(sys.argv[2:])
+            old_receipt = json.loads(old_receipt_path.read_text(encoding="utf-8"))
+            require(old_receipt.get("state") == "completed"
+                    and old_receipt.get("planHash") == digest(old_plan)
+                    and not old_receipt.get("unresolvedObligations"), "old receipt not reusable")
+            require(old_receipt.get("resultHash") == digest({k: v for k, v in old_receipt.items() if k != "resultHash"}),
+                    "old receipt tampered")
+            for fname, fhash in (old_receipt.get("files") or {}).items():
+                require(file_hash(safe_path(old_dir, fname)) == fhash, "old artifact hash mismatch")
+            target_dir = safe_path(new_dir, f"{tid}/1")
+            target_dir.mkdir(parents=True, exist_ok=True)
+            for fname in new_task["outputFiles"]:
+                src = safe_path(old_dir, fname)
+                dst = safe_path(target_dir, fname)
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, dst)
+            seal(new_plan, new_state, new_dir, tid, [])
+            carried.append(tid)
+        except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
+            target_dir = new_dir / tid
+            if target_dir.exists():
+                shutil.rmtree(target_dir)
+            needs_dispatch.append(tid)
+
+    result.update({
+        "refrozenFrom": str(old_plan_path),
+        "carriedOver": carried,
+        "needsDispatch": needs_dispatch,
+    })
+    return result
+
+
+def init_plan_main(argv):
+    parser = argparse.ArgumentParser(prog="generation.py init-plan",
+                                     description="Deterministically build and freeze generation plan.json and state.json")
+    parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--spec", type=Path, help="Optional JSON task grouping spec")
+    parser.add_argument("--out-dir", type=Path, help="Generation directory (default <run>/cases/generation)")
+    parser.add_argument("--max-cases", type=int, default=4)
+    parser.add_argument("--run-id", help="Override runId (default manifest.json runId)")
+    parser.add_argument("--init-queue", action="store_true", help="Also write scheduler queue/plan.json")
+    parser.add_argument("--concurrency", type=int, help="Optional concurrency cap for queue plan")
+    parser.add_argument("--skip-draft-check", action="store_true", help="Skip draft baseline precheck")
+    args = parser.parse_args(argv)
+    spec = json.loads(args.spec.read_text(encoding="utf-8")) if args.spec else None
+    result = init_plan(
+        args.run,
+        out_dir=args.out_dir,
+        spec=spec,
+        max_cases=args.max_cases,
+        run_id=args.run_id,
+        init_queue=args.init_queue,
+        concurrency=args.concurrency,
+        check_draft_gate=not args.skip_draft_check,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def refreeze_main(argv):
+    parser = argparse.ArgumentParser(prog="generation.py refreeze",
+                                     description="Freeze a new generation plan version and reuse unchanged shard receipts")
+    parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--from", dest="old_plan", type=Path, required=True, help="Previous generation plan.json")
+    parser.add_argument("--spec", type=Path, help="Optional updated JSON task grouping spec")
+    parser.add_argument("--out-dir", type=Path, help="New generation directory (default <run>/cases/generation-vN)")
+    parser.add_argument("--max-cases", type=int, default=4)
+    parser.add_argument("--init-queue", action="store_true", help="Also write scheduler queue/plan.json")
+    parser.add_argument("--concurrency", type=int, help="Optional concurrency cap for queue plan")
+    parser.add_argument("--skip-draft-check", action="store_true", help="Skip draft baseline precheck")
+    args = parser.parse_args(argv)
+    spec = json.loads(args.spec.read_text(encoding="utf-8")) if args.spec else None
+    result = refreeze_plan(
+        args.run,
+        args.old_plan,
+        out_dir=args.out_dir,
+        spec=spec,
+        max_cases=args.max_cases,
+        init_queue=args.init_queue,
+        concurrency=args.concurrency,
+        check_draft_gate=not args.skip_draft_check,
+    )
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("packet", "init-plan", "refreeze"):
+        cmd = sys.argv[1]
+        try:
+            if cmd == "packet":
+                return packet_main(sys.argv[2:])
+            if cmd == "init-plan":
+                return init_plan_main(sys.argv[2:])
+            return refreeze_main(sys.argv[2:])
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
             print(json.dumps({"status": "BLOCKED", "reason": str(exc)}, ensure_ascii=False))
             return 2
@@ -516,6 +820,8 @@ def main():
         parser.error("--retry-case-ids requires --seal")
     started = time.monotonic()
     status = "BLOCKED"
+    command = "seal" if args.seal else "seal-ready" if args.seal_ready else "merge" if args.merge else "evaluate"
+    error_reason = None
     try:
         plan = json.loads(args.plan.read_text())
         state = json.loads(args.state.read_text())
@@ -548,13 +854,18 @@ def main():
         print(json.dumps(result, ensure_ascii=False))
         return 2 if result["status"] == "BLOCKED" else 0
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
-        print(json.dumps({"schemaVersion": 1, "status": "BLOCKED", "reason": str(exc)}))
+        error_reason = str(exc)
+        print(json.dumps({"schemaVersion": 1, "status": "BLOCKED", "reason": error_reason}, ensure_ascii=False))
         return 2
     finally:
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
         from metrics import record
-        record(args.metrics or args.root / "validation.metrics.jsonl", "validation", started, status,
-               contractErrorRetries=0)
+        extra = {"contractErrorRetries": 0, "command": command}
+        if args.seal:
+            extra["task"] = args.seal
+        if error_reason:
+            extra["reason"] = error_reason[:300]
+        record(args.metrics or args.root / "validation.metrics.jsonl", "validation", started, status, **extra)
 
 
 if __name__ == "__main__":

@@ -45,6 +45,11 @@ DESIGN_PROOF_ARTIFACTS = (
 def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str], str]:
     round_id = str((manifest.get("presentation") or {}).get("round", "1"))
     refs = list(DESIGN_PROOF_ARTIFACTS) + [f"cases/presentation/{round_id}/receipt.json"]
+    gen = (manifest.get("generation") or {}) if isinstance(manifest, dict) else {}
+    for key in ("planRef", "planPath", "stateRef"):
+        ref = gen.get(key)
+        if isinstance(ref, str) and ref.strip() and ref not in refs:
+            refs.append(ref)
     hashes = {}
     for ref in refs:
         path = safe_path(run_dir, ref)
@@ -180,7 +185,13 @@ class Gate:
             else ("input", "exploration", "generation", "presentation") if mode == "light"
             else ("input", "exploration", "generation", "evidence", "presentation")
         )
-        queued_stages = ("exploration", "generation", "presentation") if mode == "deep" else ("generation", "presentation")
+        round_id = str(((self.manifest or {}).get("presentation") or {}).get("round", "1"))
+        pres_receipt = read_json(self.run_dir / f"cases/presentation/{round_id}/receipt.json") or {}
+        pres_from_cases = isinstance(pres_receipt, dict) and pres_receipt.get("mode") == "from_cases"
+        if pres_from_cases:
+            queued_stages = ("exploration", "generation") if mode == "deep" else ("generation",)
+        else:
+            queued_stages = ("exploration", "generation", "presentation") if mode == "deep" else ("generation", "presentation")
         for stage in required_stages:
             slot = (self.manifest or {}).get("timing", {}).get(stage, {})
             try:
@@ -204,8 +215,10 @@ class Gate:
                                   and plan.get("timingStage") == stage,
                                   f"{stage} 队列不属于本 run/阶段")
                         round_id = str((self.manifest.get("presentation") or {}).get("round", "1"))
+                        gen_info = (self.manifest.get("generation") or {}) if isinstance(self.manifest, dict) else {}
+                        gen_plan_ref = gen_info.get("planRef") or gen_info.get("planPath") or "cases/generation/plan.json"
                         source_ref = ("cases/exploration/plan.json" if stage == "exploration" else
-                                      "cases/generation/plan.json" if stage == "generation" else
+                                      gen_plan_ref if stage == "generation" else
                                       f"cases/presentation/{round_id}/plan.json")
                         source = read_json(safe_path(self.run_dir, source_ref)) or {}
                         from scheduler import design_plan
@@ -517,7 +530,38 @@ class Gate:
         expected = slice_case_ids(cases) if isinstance(cases, list) and cases else []
         plan = read_json(safe_path(self.run_dir, f'{base}/plan.json')) or {}
         notes_planned = any(row.get('kind') == 'notes' for row in plan.get('slices') or [] if isinstance(row, dict))
-        if len(expected) > 1 or 'shards' in receipt or notes_planned:
+        if receipt.get('mode') == 'from_cases':
+            gen_info = (self.manifest.get('generation') or {}) if isinstance(self.manifest, dict) else {}
+            gen_plan_ref = gen_info.get('planRef') or gen_info.get('planPath') or 'cases/generation/plan.json'
+            gen_plan = read_json(safe_path(self.run_dir, gen_plan_ref))
+            self.need(isinstance(gen_plan, dict) and receipt.get('sourceGenerationPlanHash') == digest(gen_plan),
+                      'from_cases 展示回执缺少或未绑定当前生成计划指纹（sourceGenerationPlanHash）')
+            task_groups = {}
+            if isinstance(gen_plan, dict):
+                for task in gen_plan.get('tasks') or []:
+                    g = task.get('group')
+                    if isinstance(g, str) and g.strip():
+                        for cid in task.get('caseIds') or []:
+                            task_groups[cid] = g.strip()
+            content_check = read_json(safe_path(self.run_dir, f'{base}/content.json'))
+            if isinstance(content_check, dict) and isinstance(cases, list):
+                case_by_id = {c.get('caseId'): c for c in cases if isinstance(c, dict)}
+                drifted = []
+                for row in content_check.get('cases') or []:
+                    cid = row.get('caseId') if isinstance(row, dict) else None
+                    src = case_by_id.get(cid)
+                    review = (src or {}).get('review') if isinstance(src, dict) else None
+                    if not isinstance(review, dict):
+                        drifted.append(f'{cid}: 源用例缺少 case.review')
+                        continue
+                    for field in ('title', 'fixtures', 'steps', 'expected'):
+                        if row.get(field) != review.get(field):
+                            drifted.append(f'{cid}.{field}')
+                    expected_group = (review.get('group') or '').strip() or task_groups.get(cid, '')
+                    if (row.get('group') or '').strip() != expected_group or not expected_group:
+                        drifted.append(f'{cid}.group')
+                self.need(not drifted, 'from_cases 展示文案与生成阶段 case.review 不一致：' + ', '.join(drifted[:8]))
+        elif len(expected) > 1 or 'shards' in receipt or notes_planned:
             planned_rows = plan.get('slices') or []
             notes_rows = [row for row in planned_rows if row.get('kind') == 'notes']
             case_rows = [row for row in planned_rows if row.get('kind') != 'notes']

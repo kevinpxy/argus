@@ -207,6 +207,28 @@ class SliceInputsTest(unittest.TestCase):
         self.assertIn("NoDoubleRefund", text)
         self.assertNotIn("FV-2", text)
 
+    def test_generation_packet_compacts_source_units(self):
+        write(self.root / "cases/impact-analysis.json", {
+            "obligations": [
+                {"obligationId": "OB-1", "acIds": ["AC-1"], "text": "路径变更", "expected": "从 B0 开始"},
+            ],
+            "sourceUnits": [
+                {"schemaVersion": 1, "unitId": "U1", "sourceIds": ["PRD"], "obligationIds": ["OB-1"],
+                 "disposition": "covered", "sourceExcerpt": "从 B0 开始", "evidenceRef": "prd.md:1-2",
+                 "reviewRef": "cases/source-collection/PRD/results/001.json",
+                 "originalLocator": {"page": 1, "line": 1}},
+                {"schemaVersion": 1, "unitId": "U-NA", "obligationIds": [], "disposition": "not_applicable",
+                 "sourceExcerpt": "目录标题噪音", "evidenceRef": "prd.md:99-99"},
+            ],
+        })
+        plan_path, _ = self.prepared_generation()
+        text = (plan_path.parent / "inputs/G1.md").read_text(encoding="utf-8")
+        self.assertIn("从 B0 开始", text)
+        self.assertIn("prd.md:1-2", text)
+        self.assertNotIn("reviewRef", text)
+        self.assertNotIn("originalLocator", text)
+        self.assertNotIn("目录标题噪音", text)
+
 
 if __name__ == "__main__":
     unittest.main()

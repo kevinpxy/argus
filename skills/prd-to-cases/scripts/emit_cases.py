@@ -15,10 +15,15 @@ from generation import contract_traps, review_check, review_row
 HEADERS = ("caseId", "scenarioId", "title", "priority", "suite", "spec",
            "fixtures", "stepId", "kind", "action", "expected", "exemption",
            "evidence", "assertionEvidence")
+ALLOWED_HEADERS = (
+    list(HEADERS),
+    list(HEADERS[:2]) + ["group"] + list(HEADERS[2:]),
+    list(HEADERS) + ["group"],
+)
 SUITES = {"ui", "api", "performance", "security"}
 PRIORITIES = {"P0", "P1", "P2", "P3"}
 KINDS = {"action", "setup", "cleanup"}
-META = ("title", "priority", "suite", "spec", "scenarioId")
+META = ("title", "priority", "suite", "spec", "scenarioId", "group")
 
 
 def cell(row, key):
@@ -29,10 +34,11 @@ def parts(value):
     return [part.strip() for part in value.split("|") if part.strip()]
 
 
-def convert(text, ac_ids=None, review=None):
+def convert(text, ac_ids=None, review=None, default_group=None):
     reader = csv.DictReader(io.StringIO(text), delimiter="\t")
-    if reader.fieldnames != list(HEADERS):
+    if reader.fieldnames not in ALLOWED_HEADERS:
         raise ValueError("TSV header must be " + "\t".join(HEADERS))
+    has_group_col = "group" in (reader.fieldnames or [])
     order, groups = [], {}
     for raw in reader:
         case_id = cell(raw, "caseId")
@@ -44,10 +50,12 @@ def convert(text, ac_ids=None, review=None):
         groups[case_id].append(raw)
     if not order:
         raise ValueError("用例表为空")
-    cases, build_errors = [], []
+    cases, build_errors, case_groups = [], [], {}
     for case_id in order:
         try:
             cases.append(build(groups[case_id], ac_ids))
+            row_group = cell(groups[case_id][0], "group") if has_group_col else ""
+            case_groups[case_id] = row_group or (default_group or "").strip()
         except ValueError as exc:
             msg = str(exc)
             build_errors.append(msg if case_id in msg else f"{case_id}: {msg}")
@@ -61,9 +69,13 @@ def convert(text, ac_ids=None, review=None):
             raise ValueError("review caseIds must match TSV order")
     review_errors = []
     for index, case in enumerate(cases):
-        case["review"] = review[index] if review is not None else review_row(case)
+        row_review = dict(review[index]) if review is not None else review_row(case)
+        if review is None and case_groups.get(case["caseId"]):
+            row_review["group"] = case_groups[case["caseId"]]
+        case["review"] = row_review
+        require_group = review is not None or has_group_col or bool((default_group or "").strip())
         try:
-            review_check(case, require_group=review is not None)
+            review_check(case, require_group=require_group)
         except ValueError as exc:
             review_errors.append(str(exc))
     if review_errors:
@@ -129,6 +141,7 @@ def main():
     parser.add_argument("--tsv", type=Path, required=True)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--ac-ids", help="Comma-separated AC ids owned by this task")
+    parser.add_argument("--group", help="Default business group (场景名称) for cases without a TSV group column")
     parser.add_argument("--review", type=Path, help="Review rows with grouped source mappings; defaults to 1:1 TSV text")
     parser.add_argument("--check", action="store_true", help="Validate only; write nothing")
     args = parser.parse_args()
@@ -137,7 +150,7 @@ def main():
     ac_ids = [part.strip() for part in args.ac_ids.split(",") if part.strip()] if args.ac_ids else None
     try:
         review = json.loads(args.review.read_text(encoding="utf-8")) if args.review else None
-        cases = convert(args.tsv.read_text(encoding="utf-8"), ac_ids, review)
+        cases = convert(args.tsv.read_text(encoding="utf-8"), ac_ids, review, default_group=args.group)
     except (OSError, ValueError, csv.Error, KeyError, TypeError) as exc:
         print(json.dumps({"schemaVersion": 1, "status": "BLOCKED", "reason": str(exc)}, ensure_ascii=False))
         return 2

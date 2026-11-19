@@ -72,6 +72,30 @@ class BaselineWorktreeTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 worktree.resolve_baseline(repo)
 
+    def test_shared_root_reuses_one_worktree_via_symlink(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "repo"
+            repo.mkdir()
+            git(repo, "init", "-b", "main")
+            git(repo, "config", "user.email", "t@example.com")
+            git(repo, "config", "user.name", "t")
+            (repo / "A.java").write_text("class A {}\n", encoding="utf-8")
+            git(repo, "add", "A.java")
+            git(repo, "commit", "-m", "base")
+            sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True).strip()
+            shared = root / "baselines"
+            d1 = root / "runs/r1/baseline"
+            d2 = root / "runs/r2/baseline"
+            r1 = worktree.add(repo, sha, d1, "main", shared_root=shared)
+            r2 = worktree.add(repo, sha, d2, "main", shared_root=shared)
+            self.assertTrue(r1["created"] and r1["shared"])
+            self.assertFalse(r2["created"])
+            self.assertTrue(r2["shared"])
+            self.assertTrue(d1.is_symlink() and d2.is_symlink())
+            self.assertEqual(d1.resolve(), d2.resolve())
+            self.assertEqual((d2 / "A.java").read_text(encoding="utf-8"), "class A {}\n")
+
 
 if __name__ == "__main__":
     unittest.main()

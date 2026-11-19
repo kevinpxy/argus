@@ -176,12 +176,33 @@ def _matching_formal_findings(run, task, acs, scenarios):
     return matched
 
 
+def _compact_units(units):
+    """Trim redundant metadata from sourceUnits while preserving evidenceRef and sourceExcerpt."""
+    compact = []
+    for row in units or []:
+        if not isinstance(row, dict):
+            continue
+        disp = row.get("disposition")
+        if disp == "not_applicable" and not (row.get("obligationIds") or []):
+            continue
+        item = {}
+        for key in ("unitId", "evidenceRef", "obligationIds", "sourceExcerpt"):
+            if key in row and row[key] not in (None, ""):
+                item[key] = row[key]
+        if disp in ("unknown", "out_of_scope"):
+            item["disposition"] = disp
+            if row.get("reason"):
+                item["reason"] = row["reason"]
+        compact.append(item or row)
+    return compact
+
+
 def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
     root = Path(__file__).resolve().parents[1] / "references"
     contract = (root / "shared-contract.md").read_text(encoding="utf-8").strip()
     quality = (root / "assertion-quality.md").read_text(encoding="utf-8").strip()
     body = business_markdown(
-        f"生成任务 {task['taskId']}", "", cases, scenarios, acs, obligations, units)
+        f"生成任务 {task['taskId']}", "", cases, scenarios, acs, obligations, _compact_units(units))
     formal_findings = _matching_formal_findings(run, task, acs, scenarios)
     if formal_findings:
         body += "\n## 形式化验证反例与交错约束\n\n"
@@ -190,10 +211,16 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
     pending = "按本文件的场景、验收条件和义务写分配的 caseId，不要加任务以外的用例。"
     if not cases:
         pending = "用例还没写。" + pending
+    group_line = (
+        f"本任务场景分组（group）：{task['group']}（调用 emit_cases.py 时传 `--group {task['group']}` 或在 TSV 增加 `group` 列，出表可直接走 `--from-cases`）"
+        if isinstance(task.get("group"), str) and task["group"].strip()
+        else "推荐在 TSV 增加 `group` 列或调用 emit_cases.py 时传 `--group <2~8字业务模块大类>`，一次写齐评审文案后出表可直接走 `render_review_table.py --from-cases`。"
+    )
     assigned = "\n".join([
         "",
         f"本任务 caseIds：{', '.join(task['caseIds'])}",
         f"本任务 acIds：{', '.join(task.get('acIds') or [row['acId'] for row in acs])}",
+        group_line,
         pending,
         "",
         "## 共享契约",

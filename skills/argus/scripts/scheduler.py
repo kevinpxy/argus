@@ -184,6 +184,14 @@ class Queue:
                 if operation == 'finish':
                     require(row['status'] == 'running' and stopped, 'confirm worker and session stopped before finishing')
                     require(outcome in ('completed', 'failed', 'cancelled') and evidence, 'outcome and evidence required')
+                    if outcome == 'completed' and task['kind'] == 'generation':
+                        ev_path = Path(str(evidence))
+                        declared_names = {Path(o).name for o in task.get('outputs') or []}
+                        require(ev_path.name != 'plan.json' or 'plan.json' in declared_names,
+                                'completed evidence cannot be plan.json; pass actual task output or result.json')
+                        if self.plan.get('timingRun') and ev_path.is_absolute():
+                            require(ev_path.is_file() and ev_path.stat().st_size > 0,
+                                    'completed evidence file is missing or empty: ' + str(evidence))
                     require(now >= row['startedAt'], 'finish precedes start')
                     observed = dict(usage or {})
                     observed.setdefault('queueSeconds', max(0, row['startedAt'] - row.get('readyAt', row['startedAt'])))
