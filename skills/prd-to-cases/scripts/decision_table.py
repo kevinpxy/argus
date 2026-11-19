@@ -227,13 +227,18 @@ def _subtype_mapped_values(entry, fallback_values=None):
     for item in raw_list:
         if isinstance(item, dict):
             code = _raw_code(item)
-            dim_val = str(item.get("dimensionValue") or value_map.get(code) or item.get("label") or code).strip()
+            raw_target = item.get("dimensionValue") or value_map.get(code) or item.get("label") or code
         else:
             code = _raw_code(item)
-            dim_val = str(value_map.get(code) or code).strip()
-        if code and dim_val:
-            target_by_code[code] = dim_val
-            mapped_targets.append(dim_val)
+            raw_target = value_map.get(code) or code
+        targets = (
+            [str(t).strip() for t in raw_target if str(t).strip()]
+            if isinstance(raw_target, list)
+            else ([str(raw_target).strip()] if str(raw_target).strip() else [])
+        )
+        if code and targets:
+            target_by_code[code] = targets[0] if len(targets) == 1 else tuple(targets)
+            mapped_targets.extend(targets)
     return raw_codes, mapped_targets, target_by_code, False
 
 
@@ -278,6 +283,17 @@ def subtype_reconcile_errors(table, subtypes):
             continue
         differs = str(item.get("differsIn") or "").strip().lower()
         must_split = bool(item.get("requiresSplit")) or differs in SPLIT_DIFFERS
+        if differs == "out_of_scope":
+            if explained(matched.get("sameOutcome")) or explained(matched.get("waiver")):
+                errors.append(
+                    f"存量概念「{parent}」标为 out_of_scope，禁止在 decision-table.json 的 subtype 中用 sameOutcome/waiver 掩盖，"
+                    "必须保留真实 outOfScopeRef 并经人工确认/签署"
+                )
+            elif not str(matched.get("outOfScopeRef") or "").strip():
+                errors.append(
+                    f"存量概念「{parent}」标为 out_of_scope，decision-table.json 对应 subtype 记录必须写明与探索一致的 outOfScopeRef"
+                )
+            continue
         if must_split:
             if explained(matched.get("waiver")):
                 errors.append(
@@ -308,7 +324,10 @@ def subtype_reconcile_errors(table, subtypes):
                     f"存量概念「{parent}」子类型尚未完整展开到决策表轴（missing={missing or 'mapped_values<2'}）"
                 )
                 continue
-            if not uses_equiv and len(set(raw_codes)) >= 2 and len(unique_targets) < len(set(raw_codes)):
+            distinct_mapped = {target_by_code[c] for c in raw_codes if c in target_by_code}
+            if not uses_equiv and len(set(raw_codes)) >= 2 and (
+                len(unique_targets) < len(set(raw_codes)) or len(distinct_mapped) < len(set(raw_codes))
+            ):
                 errors.append(
                     f"存量概念「{parent}」禁止把多个代码子类型多对一折叠为较少维度值"
                     f"（codes={raw_codes} -> dimensions={unique_targets}）；若确实同行为等价类，请用 equivalenceClasses 且保留不少于 2 类"
@@ -369,7 +388,7 @@ def table_errors(table, cases=None, require_subtype=False, subtypes=None):
                           f"{[item.get('values') for item in tied]}；补一条更具体的行")
         else:
             errors.append(f"决策表组合未裁定：{combo}；写一行，或用 defaults 给维度级口径")
-    errors.extend(expansion_errors(table, cases, require_subtype=require_subtype))
+    errors.extend(expansion_errors(table, cases, require_subtype=require_subtype, subtypes=subtypes))
     errors.extend(subtype_reconcile_errors(table, subtypes))
     errors.extend(borrowed_coverage(table, subtypes))
     dim_tokens = sorted(
@@ -519,7 +538,7 @@ def value_homes(table):
     return homes
 
 
-def expansion_errors(table, cases=None, require_subtype=False):
+def expansion_errors(table, cases=None, require_subtype=False, subtypes=None):
     """检查实际声明的展开项；启用代码探索时强制要求至少一条 subtype 核查记录。"""
     entries = table.get("expansions")
     if entries is None:
@@ -552,8 +571,15 @@ def expansion_errors(table, cases=None, require_subtype=False):
         errors.append("已启用代码探索（存在 cases/exploration.md），decision-table.json 的 expansions 必须包含 subtype 记录（核查存量对象/操作/状态在源码中的枚举或实现子类型）")
     homes = value_homes(table)
     known = scenario_ids(cases) if cases is not None else None
+    out_of_scope_parents = set()
+    for item in subtypes or []:
+        if isinstance(item, dict) and str(item.get("differsIn") or "").strip().lower() == "out_of_scope":
+            for key in (item.get("parent"), item.get("conceptKey"), *(item.get("aliases") or [])):
+                k = str(key or "").strip()
+                if k:
+                    out_of_scope_parents.add(k)
     checkers = {"surface": lambda entry: surface_errors(entry, known),
-                "subtype": lambda entry: subtype_errors(entry, homes),
+                "subtype": lambda entry: subtype_errors(entry, homes, out_of_scope_parents=out_of_scope_parents),
                 "both-arms": lambda entry: both_arms_errors(entry, table),
                 "identity": lambda entry: identity_errors(entry, homes)}
     for kind, entry in valid_entries:
@@ -599,7 +625,7 @@ def surface_errors(entry, known):
     return errors
 
 
-def subtype_errors(entry, homes):
+def subtype_errors(entry, homes, out_of_scope_parents=None):
     parent = str(entry.get("parent") or "").strip()
     evidence = str(entry.get("evidence") or "").strip()
     raw_codes, mapped_targets, _, _ = _subtype_mapped_values(entry)
@@ -617,6 +643,13 @@ def subtype_errors(entry, homes):
     unique_targets = list(dict.fromkeys(mapped_targets))
     if len(raw_codes) < 2 and len(unique_targets) < 2:
         return [f"展开项 subtype：{who} 已给出代码定位（{evidence}），必须至少列出 2 个子类型 values 并写入轴；若代码拆了但本需求下路径/前置/记录完全一致，仍须先列出 values 再写 sameOutcome"]
+    if (
+        str(entry.get("outOfScopeRef") or "").strip()
+        and out_of_scope_parents
+        and parent in out_of_scope_parents
+        and explained(entry.get("note") or entry.get("sameFlowReason") or entry.get("reason"))
+    ):
+        return []
     if explained(entry.get("sameOutcome")):
         return []
     return [f"展开项 subtype：取值不在任何维度上：{value}；加进轴，每个取值单独写场景"

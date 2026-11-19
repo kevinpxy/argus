@@ -214,6 +214,56 @@ def missing_source_question_refs(run_dir, notes):
     return missing
 
 
+def open_out_of_scope_subtypes(run_dir: Path) -> list[dict]:
+    """返回 subtypes.json 中未获 reviewer+approvalRef 签署的 out_of_scope 存量枚举。"""
+    for rel in ('cases/exploration/subtypes.json', 'cases/exploration/subtype-findings.json'):
+        data = read_json(run_dir / rel)
+        if not isinstance(data, dict):
+            continue
+        rows = data.get('subtypes') if isinstance(data.get('subtypes'), list) else data.get('findings')
+        if not isinstance(rows, list):
+            continue
+        found = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            parent = str(row.get('parent') or '').strip()
+            if not parent or str(row.get('differsIn') or '').strip().lower() != 'out_of_scope':
+                continue
+            if str(row.get('reviewer') or '').strip() and str(row.get('approvalRef') or '').strip():
+                continue
+            found.append({
+                'parent': parent,
+                'outOfScopeRef': str(row.get('outOfScopeRef') or '').strip(),
+                'reason': str(row.get('sameFlowReason') or row.get('note') or '').strip(),
+            })
+        return found
+    return []
+
+
+def missing_out_of_scope_subtype_refs(run_dir: Path, notes) -> list[dict]:
+    refs = _note_refs(notes)
+    missing = []
+    for item in open_out_of_scope_subtypes(run_dir):
+        parent = item['parent']
+        accepted = {
+            parent,
+            f'subtypes.json:{parent}',
+            f'cases/exploration/subtypes.json:{parent}',
+        }
+        oos_ref = item['outOfScopeRef']
+        for part in [p.strip() for p in oos_ref.split(';') if p.strip()]:
+            accepted.add(part)
+            cleaned = part[len('run://'):] if part.startswith('run://') else part
+            if cleaned.startswith(('impact-analysis.json:', 'cases/impact-analysis.json:', 'handoff:')):
+                hid = cleaned.split(':', 1)[1].strip()
+                if hid:
+                    accepted.update({hid, f'impact-analysis.json:{hid}', f'cases/impact-analysis.json:{hid}'})
+        if not (refs & accepted):
+            missing.append(item)
+    return missing
+
+
 def check(run_dir: Path, baseline=None, strict=None) -> dict:
     run_dir = Path(run_dir)
     notes, label, structured = locate(run_dir)
@@ -230,6 +280,10 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
     result['gaps'].extend(
         f'来源提取疑问必须写进待确认事项或记录处置：{item["questionId"]}（{item["question"]}）'
         for item in missing_source_question_refs(run_dir, active_notes)
+    )
+    result['gaps'].extend(
+        f'未获人工签署的 out_of_scope 存量枚举必须写进待确认事项：{item["parent"]}（{item["outOfScopeRef"] or "缺依据"}）'
+        for item in missing_out_of_scope_subtype_refs(run_dir, active_notes)
     )
     manifest = read_json(run_dir / 'manifest.json')
     if formal_blocked(manifest) and (

@@ -279,6 +279,27 @@ GENERIC_ENUM_STOPWORDS = {
     "名称", "名字", "编号", "原因", "创建", "更新", "删除", "查询", "列表", "记录",
     "成功", "失败", "默认", "开始", "结束", "当前", "历史", "数据", "信息", "功能",
 }
+OUT_OF_SCOPE_STOPWORDS = GENERIC_ENUM_STOPWORDS | {
+    "审批", "通过", "拒绝", "取消", "驳回", "提交", "发起", "启用", "禁用", "开启",
+    "关闭", "未知", "其他", "全部", "正常", "异常", "新增", "修改", "确认", "实例",
+    "继续", "重新", "选择", "展示", "可见", "说明", "字段", "人员", "配置", "结果",
+    "为空", "自己", "自身", "指定", "用户", "成员", "申请",
+}
+GENERIC_CODE_STOPWORDS = {
+    "NONE", "USER", "SKIP", "WAIT", "EDIT", "DELETE", "CREATE", "SUBMIT",
+    "APPROVE", "REJECT", "CANCEL", "RETURN", "RUNNING", "APPROVAL", "NOT_START",
+    "DRAFT", "APPROVED", "REJECTED",
+}
+EXCLUSION_CUES = (
+    "不做", "不涉及", "不支持", "不调整", "不改变", "非目标", "范围外", "暂不",
+    "不提供", "排除", "out of scope",
+)
+CONDITIONAL_SCOPE_CUES = (
+    "开关关闭", "关闭的", "未开启", "开启前", "未启用", "已发起", "仅当",
+    "只有当", "历史实例", "旧实例",
+)
+HEADING_LINE_RE = re.compile(r"^\s*(?:#{1,6}\s+|\d+(?:\.\d+)+\s+)")
+COMMENT_TEXT_RE = re.compile(r"//\s*([^\n]+)")
 IMPORT_HEAD_RE = re.compile(r'^(?:import\s+|from\s+|use\s+|const\s+\{)')
 QUOTED_LABEL_RE = re.compile(r'["\']([^"\'\n]{2,20})["\']')
 
@@ -301,6 +322,55 @@ def _extract_domain_terms_from_decl(path: Path) -> set[str]:
     return terms
 
 
+def _extract_concept_terms(baseline: Path, parent: str, values: list[str], evidence: str = "") -> set[str]:
+    """提取用于核验 out_of_scope 文本相关性与 AC 冲突的枚举专属领域词（去除跨词噪音与通用动词）。"""
+    ev_rel = _evidence_path(evidence)
+    decl_candidates = [ev_rel] if ev_rel and (baseline / ev_rel).is_file() else []
+    if not decl_candidates:
+        files = _baseline_grep_files(baseline, parent)
+        decl_candidates = [
+            f for f in files
+            if Path(f).stem == parent or Path(f).stem.endswith(("Enum", "Constants", "Consts"))
+        ]
+    terms: set[str] = set()
+    for rel in decl_candidates[:1]:
+        try:
+            text = (baseline / rel).read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        raw_texts = QUOTED_LABEL_RE.findall(text) + COMMENT_TEXT_RE.findall(text)
+        for raw in raw_texts:
+            for seg in re.findall(r"[\u4e00-\u9fff]{2,8}", raw):
+                cleaned = seg
+                for sw in sorted(OUT_OF_SCOPE_STOPWORDS, key=len, reverse=True):
+                    cleaned = cleaned.replace(sw, " ")
+                for part in cleaned.split():
+                    if 2 <= len(part) <= 3 and part not in OUT_OF_SCOPE_STOPWORDS:
+                        terms.add(part)
+                    for i in range(len(part) - 1):
+                        bi = part[i:i + 2]
+                        if bi not in OUT_OF_SCOPE_STOPWORDS:
+                            terms.add(bi)
+    for val in values or []:
+        code = str(val or "").strip()
+        if len(code) >= 4 and code not in GENERIC_CODE_STOPWORDS:
+            terms.add(code)
+    return terms
+
+
+def _acs_entries(run_dir: Path | None) -> list[dict]:
+    if not run_dir:
+        return []
+    p = run_dir / "cases/acs.json"
+    if not p.is_file():
+        return []
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [row for row in (data if isinstance(data, list) else []) if isinstance(row, dict)]
+
+
 def _acs_corpus(run_dir: Path | None) -> str:
     if not run_dir:
         return ""
@@ -311,6 +381,105 @@ def _acs_corpus(run_dir: Path | None) -> str:
         return p.read_text(encoding="utf-8", errors="ignore")
     except OSError:
         return ""
+
+
+def _resolve_out_of_scope_refs(run_dir: Path, raw_ref: str) -> tuple[list[dict], list[str]]:
+    """解析 outOfScopeRef（run://文件:行号、handoffId 或 notes.json）并返回真实内容摘要。"""
+    resolved: list[dict] = []
+    errors: list[str] = []
+    impact_path = run_dir / "cases/impact-analysis.json"
+    handoffs: dict[str, dict] = {}
+    if impact_path.is_file():
+        try:
+            impact = json.loads(impact_path.read_text(encoding="utf-8"))
+            for row in (impact.get("handoffs") if isinstance(impact, dict) else []) or []:
+                if isinstance(row, dict) and str(row.get("handoffId") or "").strip():
+                    handoffs[str(row["handoffId"]).strip()] = row
+        except (OSError, ValueError):
+            pass
+
+    for part in [p.strip() for p in str(raw_ref or "").split(";") if p.strip()]:
+        cleaned = part[len("run://"):] if part.startswith("run://") else part
+        # 1. handoff 引用: impact-analysis.json:<id> / handoff:<id> / <id>
+        hid = ""
+        if cleaned.startswith(("impact-analysis.json:", "cases/impact-analysis.json:", "handoff:")):
+            hid = cleaned.split(":", 1)[1].strip()
+        elif cleaned in handoffs:
+            hid = cleaned
+        if hid:
+            row = handoffs.get(hid)
+            if not row:
+                errors.append(f"outOfScopeRef 引用的交接项不存在于 cases/impact-analysis.json：{part}")
+                continue
+            resolved.append({
+                "kind": "handoff",
+                "ref": part,
+                "handoffId": hid,
+                "text": f"{row.get('path') or ''} {row.get('question') or ''}",
+            })
+            continue
+
+        # 2. notes.json 引用
+        if cleaned == "notes.json" or cleaned.startswith(("notes.json:", "notes.json#", "cases/notes.json")):
+            notes_path = run_dir / "cases/notes.json"
+            if not notes_path.is_file():
+                errors.append(f"outOfScopeRef 指向的 {part} 不存在")
+                continue
+            resolved.append({"kind": "notes", "ref": part, "text": ""})
+            continue
+
+        # 3. 文件:行号 引用
+        m = re.match(r"^(.+?):(\d+)(?:-(\d+))?$", cleaned)
+        if not m:
+            errors.append(
+                f"outOfScopeRef 格式无法解析：{part}（需为 run://<相对路径>:<行号> 或 impact-analysis.json:<handoffId>）"
+            )
+            continue
+        rel_path, start_s, end_s = m.group(1).strip(), m.group(2), m.group(3)
+        target = run_dir / rel_path
+        if not target.is_file():
+            errors.append(f"outOfScopeRef 指向的文件不存在：{part}")
+            continue
+        try:
+            raw_text = target.read_text(encoding="utf-8", errors="ignore")
+        except OSError as exc:
+            errors.append(f"outOfScopeRef 无法读取 {part}：{exc}")
+            continue
+        lines_lf = raw_text.split("\n")
+        lines_all = raw_text.splitlines()
+        start = int(start_s)
+        end = int(end_s or start_s)
+        max_len = max(len(lines_lf), len(lines_all))
+        if start < 1 or end < start or start > max_len:
+            errors.append(f"outOfScopeRef 行号越界：{part}（文件共 {max_len} 行）")
+            continue
+        seg_lf = lines_lf[start - 1: min(len(lines_lf), end)]
+        seg_all = lines_all[start - 1: min(len(lines_all), end)]
+        cited_lines = list(dict.fromkeys(seg_lf + seg_all))
+        heading = ""
+        for idx in range(min(start - 1, len(lines_lf) - 1), max(-1, start - 35), -1):
+            cand = lines_lf[idx].strip()
+            if HEADING_LINE_RE.match(cand):
+                heading = cand
+                break
+        resolved.append({
+            "kind": "source",
+            "ref": part,
+            "heading": heading,
+            "text": "\n".join(cited_lines),
+        })
+    return resolved, errors
+
+
+def _term_hits(terms: set[str], text: str) -> list[str]:
+    hits = []
+    for term in sorted(terms):
+        if term.isascii():
+            if re.search(rf"\b{re.escape(term)}\b", text):
+                hits.append(term)
+        elif term in text:
+            hits.append(term)
+    return hits
 
 
 def _discover_cited_symbols(baseline: Path, exploration_text: str, acs_text: str = "") -> list[dict]:
@@ -446,6 +615,75 @@ def _non_definition_usage_refs(item: dict, baseline: Path | None) -> list[str]:
     return valid
 
 
+def _validate_out_of_scope_item(
+    run_dir: Path,
+    baseline: Path,
+    item: dict,
+    parent: str,
+    vals: list[str],
+    probe: dict,
+) -> list[str]:
+    errors: list[str] = []
+    oos_ref = str(item.get("outOfScopeRef") or "").strip()
+    if not oos_ref:
+        return [
+            f"存量概念「{parent}」标为 out_of_scope 时必须提供 outOfScopeRef"
+            "（引用 run://... PRD 明确不做条款或 impact-analysis.json:<handoffId>）"
+        ]
+    resolved, ref_errors = _resolve_out_of_scope_refs(run_dir, oos_ref)
+    if ref_errors:
+        errors.extend(f"存量概念「{parent}」{err}" for err in ref_errors)
+        return errors
+
+    signed = bool(str(item.get("reviewer") or "").strip() and str(item.get("approvalRef") or "").strip())
+    if signed or not probe["hasMultiLogicBranch"]:
+        return errors
+
+    terms = _extract_concept_terms(baseline, parent, vals, item.get("evidence") or "")
+    ac_text = "\n".join(str(row.get("text") or "") for row in _acs_entries(run_dir))
+    ac_hits = _term_hits(terms, ac_text) if terms and ac_text else []
+    if ac_hits:
+        errors.append(
+            f"存量概念「{parent}」在基线源码存在控制流/状态分支（命中取值：{probe['branchedValues']}），"
+            f"且领域概念命中本轮验收标准（{ac_hits[:4]}），禁止标为 out_of_scope 跳过；"
+            "「本期不修改既有机制」不等于不测其在本轮联动下的前置/流转差异，请改为 differsIn=flow_or_state 并在决策表展开"
+        )
+        return errors
+
+    has_handoff = any(r["kind"] == "handoff" for r in resolved)
+    if has_handoff:
+        return errors
+
+    source_refs = [r for r in resolved if r["kind"] == "source"]
+    if not source_refs:
+        errors.append(
+            f"存量概念「{parent}」在基线存在控制流/状态分支，标为 out_of_scope 时 outOfScopeRef 必须指向 PRD 明确不做条款、未闭环 handoffId，或附人工签署 reviewer+approvalRef"
+        )
+        return errors
+
+    for src in source_refs:
+        cited = src["text"]
+        heading = src.get("heading") or ""
+        if not any(cue in cited or cue in heading for cue in EXCLUSION_CUES):
+            errors.append(
+                f"存量概念「{parent}」引用的 outOfScopeRef（{src['ref']}）原文未体现「明确不做/范围外」排除口径，禁止借用无关规则跳过分支枚举"
+            )
+            continue
+        cond_hit = next((cue for cue in CONDITIONAL_SCOPE_CUES if cue in cited), None)
+        if cond_hit:
+            errors.append(
+                f"存量概念「{parent}」引用的 outOfScopeRef（{src['ref']}）属于带前置条件的局部保留口径（「{cond_hit}」），"
+                "不是全局范围外排除；请改为 differsIn=flow_or_state 并在决策表通过 activeWhen 限定触发分支"
+            )
+            continue
+        if terms and not _term_hits(terms, f"{cited}\n{heading}"):
+            errors.append(
+                f"存量概念「{parent}」引用的 outOfScopeRef（{src['ref']}）未提及该枚举对应的业务概念，"
+                "禁止用同一条通用不做条款批量把基线分支枚举设为 out_of_scope"
+            )
+    return errors
+
+
 def verify_subtypes(run_dir: Path, subtypes: list[dict] | None, exploration_text: str | None = None) -> list[str]:
     """在 <runDir>/baseline 存在时校验 subtypes.json 的真实分支证据与完整性。"""
     baseline = run_dir / "baseline"
@@ -475,7 +713,7 @@ def verify_subtypes(run_dir: Path, subtypes: list[dict] | None, exploration_text
                 "但未写入 cases/exploration/subtypes.json"
             )
 
-    # 2. 对每条未标 flow_or_state 的记录，对照基线源码核验是否存在控制流/状态分支
+    # 2. 对每条未标 flow_or_state 的记录，对照基线源码核验是否存在控制流/状态分支与合法范围排除依据
     for item in subtypes:
         parent = str(item.get("parent") or "").strip()
         differs = str(item.get("differsIn") or "").strip().lower()
@@ -495,15 +733,6 @@ def verify_subtypes(run_dir: Path, subtypes: list[dict] | None, exploration_text
                 "必须写明 sameFlowReason/note 说明具体的共享处理链路、纯文案映射或范围外依据（不少于 8 字）"
             )
 
-        if differs == "out_of_scope":
-            oos_ref = str(item.get("outOfScopeRef") or "").strip()
-            if not oos_ref:
-                errors.append(
-                    f"存量概念「{parent}」标为 out_of_scope 时必须提供 outOfScopeRef"
-                    "（引用 run://... PRD 明确不做条款或 notes.json/handoffId）"
-                )
-            continue
-
         raw_vals = [
             v.get("code") or v.get("label") if isinstance(v, dict) else v
             for v in (item.get("values") or [])
@@ -518,12 +747,16 @@ def verify_subtypes(run_dir: Path, subtypes: list[dict] | None, exploration_text
                 f"例如基线存在 {probe['logicFiles'][0]}）"
             )
 
+        if differs == "out_of_scope":
+            errors.extend(_validate_out_of_scope_item(run_dir, baseline, item, parent, vals, probe))
+            continue
+
         if probe["hasMultiLogicBranch"]:
             sites = ", ".join(f"{s['file']}:{s['line']}" for s in probe["logicBranchSites"][:4])
             errors.append(
                 f"存量概念「{parent}」在基线源码存在控制流/状态分支（{sites}，"
                 f"命中取值：{probe['branchedValues']}），禁止标为 {differs or 'same_flow'} 跳过；"
-                "请改为 differsIn=flow_or_state 并展开到决策表维度，若确属本期明确不做则改为 out_of_scope 并附 outOfScopeRef"
+                "请改为 differsIn=flow_or_state 并展开到决策表维度（如仅在特定前置条件下触发可配合 activeWhen 收敛，或用 valueMap/equivalenceClasses 映射）"
             )
 
     return errors

@@ -765,6 +765,58 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(blocked.returncode, 2, blocked.stdout)
         self.assertIn("逃避判定的元表述", blocked.stdout)
 
+    def test_value_map_supports_one_to_many_refinement_and_forbids_out_of_scope_same_outcome(self):
+        write(self.root, "exploration/subtypes.json", {
+            "schemaVersion": 1,
+            "subtypes": [
+                {"parent": "DoneOpEnum", "values": ["APPROVAL", "TRANSFER", "ADD_SIGN"],
+                 "evidence": "DoneOp.java:10", "differsIn": "flow_or_state"},
+                {"parent": "SignDirEnum", "values": ["BEFORE", "AFTER"],
+                 "evidence": "SignDir.java:10", "differsIn": "flow_or_state"},
+                {"parent": "CrmStatusEnum", "values": ["DRAFT", "APPROVED"],
+                 "evidence": "CrmStatus.java:10", "differsIn": "out_of_scope",
+                 "outOfScopeRef": "impact-analysis.json:CRM-H1",
+                 "sameFlowReason": "CRM 业务单据状态机属未闭环跨模块 handoff"},
+            ],
+        })
+        table_data = {
+            "schemaVersion": 1,
+            "dimensions": [
+                {"name": "驳回人身份", "family": "subject", "values": ["原节点审批人", "转办接手人", "前加签处理人", "后加签处理人"]},
+            ],
+            "rows": [
+                {"values": {"驳回人身份": "原节点审批人"}, "status": "covered", "scenarios": ["S1"], "expected": "原节点审批人结果"},
+                {"values": {"驳回人身份": "转办接手人"}, "status": "covered", "scenarios": ["S2"], "expected": "转办接手人结果"},
+                {"values": {"驳回人身份": "前加签处理人"}, "status": "covered", "scenarios": ["S3"], "expected": "前加签处理人结果"},
+                {"values": {"驳回人身份": "后加签处理人"}, "status": "covered", "scenarios": ["S4"], "expected": "后加签处理人结果"},
+            ],
+            "expansions": [
+                {"kind": "subtype", "parent": "DoneOpEnum", "values": ["APPROVAL", "TRANSFER", "ADD_SIGN"],
+                 "evidence": "DoneOp.java:10",
+                 "valueMap": {"APPROVAL": "原节点审批人", "TRANSFER": "转办接手人", "ADD_SIGN": ["前加签处理人", "后加签处理人"]}},
+                {"kind": "subtype", "parent": "SignDirEnum", "values": ["BEFORE", "AFTER"],
+                 "evidence": "SignDir.java:10",
+                 "valueMap": {"BEFORE": "前加签处理人", "AFTER": "后加签处理人"}},
+                {"kind": "subtype", "parent": "CrmStatusEnum", "values": ["DRAFT", "APPROVED"],
+                 "evidence": "CrmStatus.java:10",
+                 "sameOutcome": "试图用 sameOutcome 掩盖 out_of_scope 枚举"},
+            ],
+        }
+        write(self.root, "decision-table.json", table_data)
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn("禁止在 decision-table.json 的 subtype 中用 sameOutcome/waiver 掩盖", blocked.stdout)
+
+        table_data["expansions"][2] = {
+            "kind": "subtype", "parent": "CrmStatusEnum", "values": ["DRAFT", "APPROVED"],
+            "evidence": "CrmStatus.java:10",
+            "outOfScopeRef": "impact-analysis.json:CRM-H1",
+            "note": "CRM 业务单据状态机属未闭环跨模块 handoff，由待确认事项评审",
+        }
+        write(self.root, "decision-table.json", table_data)
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
 
 def _closed():
     return table([row("原审批人", "重新发起", scenarios=["SCN-01"], expected="出现两种方式"),

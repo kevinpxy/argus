@@ -216,6 +216,32 @@ class NotesCheckTest(unittest.TestCase):
         passed = run(self.root)
         self.assertEqual(passed.returncode, 0, passed.stdout)
 
+    def test_unsigned_out_of_scope_subtype_must_enter_pending_notes(self):
+        exp_dir = self.root / 'cases/exploration'
+        exp_dir.mkdir(parents=True)
+        (exp_dir / 'subtypes.json').write_text(json.dumps({
+            'schemaVersion': 1,
+            'subtypes': [
+                {
+                    'parent': 'WorkAssignApplyStatusEnum',
+                    'values': ['DRAFT', 'APPROVED'],
+                    'differsIn': 'out_of_scope',
+                    'outOfScopeRef': 'impact-analysis.json:CRM-H1',
+                    'sameFlowReason': 'CRM 单据回写属跨模块范围',
+                }
+            ],
+        }, ensure_ascii=False), encoding='utf-8')
+        self.write([dict(self.base)])
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn('WorkAssignApplyStatusEnum', blocked.stdout)
+
+        # Surfacing via subtypes.json:<parent> or its handoffId satisfies notes_check
+        self.write([dict(self.base, disposition='needs_confirmation',
+                         sourceRefs=['impact-analysis.json:CRM-H1'])])
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -194,6 +194,85 @@ class SubtypeProbeTest(unittest.TestCase):
         ])
         self.assertTrue(any("SignDirectionEnum" in e and "未写入" in e for e in errs), errs)
 
+    def test_verify_blocks_bogus_out_of_scope_on_branching_in_scope_enum(self):
+        (self.baseline / "src/enums/SignDirectionEnum.java").write_text(
+            "public enum SignDirectionEnum {\n"
+            "  BEFORE(\"before\", \"向前加签\"),\n"
+            "  AFTER(\"after\", \"向后加签\");\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (self.baseline / "src/service/OrderDispatcherService.java").write_text(
+            "import enums.DispatchModeEnum;\n"
+            "import enums.SignDirectionEnum;\n"
+            "public class OrderDispatcherService {\n"
+            "  public void run(DispatchModeEnum mode) {\n"
+            "    if (mode == DispatchModeEnum.IMMEDIATE) { executeNow(); }\n"
+            "    else if (mode == DispatchModeEnum.SCHEDULED) { enqueueTimer(); }\n"
+            "  }\n"
+            "  public void sign(SignDirectionEnum dir) {\n"
+            "    if (dir == SignDirectionEnum.BEFORE) { pauseParent(); }\n"
+            "    else if (dir == SignDirectionEnum.AFTER) { completeParent(); }\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (self.root / "cases/sources").mkdir(parents=True, exist_ok=True)
+        (self.root / "cases/sources/prd.md").write_text(
+            "## 3.3 明确不做\n"
+            "1. 不提供选择历史加签节点或指定审批人的下拉入口。\n"
+            "2. 不改变开关关闭的流程实例原有驳回和再次提交规则。\n"
+            "3. 本期不支持移动端批量调度。\n",
+            encoding="utf-8",
+        )
+        (self.root / "cases/acs.json").write_text(
+            json.dumps([{"acId": "AC-1", "text": "加签处理人执行驳回后继续审批"}], ensure_ascii=False),
+            encoding="utf-8",
+        )
+        (self.root / "cases/exploration.md").write_text(
+            "# 轻量探索\n核心逻辑见 src/service/OrderDispatcherService.java:4-11\n",
+            encoding="utf-8",
+        )
+
+        # 1. Conditional preservation clause (prd.md:3 -> 开关关闭) cannot exclude SignDirectionEnum
+        base_subtypes = [
+            {
+                "parent": "DispatchModeEnum", "values": ["IMMEDIATE", "SCHEDULED", "BATCH"],
+                "evidence": "src/enums/DispatchModeEnum.java:1", "differsIn": "flow_or_state",
+            },
+            {
+                "parent": "SignDirectionEnum", "values": ["BEFORE", "AFTER"],
+                "evidence": "src/enums/SignDirectionEnum.java:1",
+                "usageSites": ["src/service/OrderDispatcherService.java:9"],
+                "differsIn": "out_of_scope",
+                "outOfScopeRef": "run://cases/sources/prd.md:3",
+                "sameFlowReason": "加签位置属既有能力，本期不调整",
+            },
+        ]
+        errs_cond = subtype_probe.verify_subtypes(self.root, base_subtypes)
+        self.assertTrue(any("命中本轮验收标准" in e for e in errs_cond), errs_cond)
+
+        # 2. Even when ACs don't mention the enum, conditional clause (prd.md:3) & unrelated exclusion (prd.md:4) block
+        (self.root / "cases/acs.json").write_text(
+            json.dumps([{"acId": "AC-1", "text": "开关关闭的实例沿用原有规则"}], ensure_ascii=False),
+            encoding="utf-8",
+        )
+        errs_cond2 = subtype_probe.verify_subtypes(self.root, base_subtypes)
+        self.assertTrue(any("带前置条件的局部保留口径" in e for e in errs_cond2), errs_cond2)
+
+        base_subtypes[1]["outOfScopeRef"] = "run://cases/sources/prd.md:4"
+        errs_unrel = subtype_probe.verify_subtypes(self.root, base_subtypes)
+        self.assertTrue(any("未提及该枚举对应的业务概念" in e for e in errs_unrel), errs_unrel)
+
+        # 3. Genuine non-goal explicitly naming the concept, or valid handoffId, passes
+        (self.root / "cases/impact-analysis.json").write_text(
+            json.dumps({"handoffs": [{"handoffId": "CRM-H1", "path": "crm", "question": "跨模块立项状态"}]}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        base_subtypes[1]["outOfScopeRef"] = "impact-analysis.json:CRM-H1"
+        errs_handoff = subtype_probe.verify_subtypes(self.root, base_subtypes)
+        self.assertEqual(errs_handoff, [], errs_handoff)
+
 
 if __name__ == "__main__":
     unittest.main()

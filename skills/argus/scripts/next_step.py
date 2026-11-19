@@ -139,7 +139,7 @@ def inspect_run(run_dir: Path) -> dict:
             missing.append("cases/exploration/subtypes.json")
         return step(
             "exploration",
-            f"轻量定向摸底（1~2 分钟回答三问：① PRD 提及的既有规则现状；② PRD 存量对象/动作/状态在源码中的枚举或子类型写入 {run_dir}/cases/exploration/subtypes.json——写出 {run_dir}/cases/exploration.md 后立即运行 python3 <prd-to-cases>/scripts/subtype_probe.py {run_dir} --scan 与 --verify，凡基线存在控制流/状态分支的枚举必须标 differsIn=flow_or_state 并附非定义 usageSites，不得自标 same_flow 跳过；③ 跨模块消费者 handoffs），纯新增无源码可在 manifest.json 设 explorationMode=none 跳过",
+            f"轻量定向摸底（1~2 分钟回答三问：① PRD 提及的既有规则现状；② PRD 存量对象/动作/状态在源码中的枚举或子类型写入 {run_dir}/cases/exploration/subtypes.json——写出 {run_dir}/cases/exploration.md 后立即运行 python3 <prd-to-cases>/scripts/subtype_probe.py {run_dir} --scan 与 --verify，凡基线存在控制流/状态分支且影响本轮前置/流转/待办的枚举必须标 differsIn=flow_or_state 并附非定义 usageSites，不得自标 same_flow 跳过，也不得把「不改该机制本身」或「条件保留旧规则」篡改为 out_of_scope；③ 跨模块消费者 handoffs），纯新增无源码可在 manifest.json 设 explorationMode=none 跳过",
             "skills/prd-to-cases/references/impact-exploration.md",
             missing,
         )
