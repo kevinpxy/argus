@@ -16,8 +16,10 @@
 {"question":"转办后待办归谁？", "evidence":"已查转办契约，未规定再次提交的归属", "impact":"决定再次提交后待办归属断言"}
 ```
 
-现有 `sourceRefs`、`searchedRefs`、`evidenceRef` 可继续作为证据；`action`、`conclusion`、`basis`、`impactCaseIds` 可继续说明影响。`disposition` 是可选整理信息：已解决事项可记为 `resolved_by_code`，假设可记为 `assumption`，其余按待裁决呈现。分类不决定材料是否合格。
+现有 `sourceRefs`、`searchedRefs`、`evidenceRef` 可继续作为证据；`action`、`conclusion`、`basis`、`impactCaseIds` 可继续说明影响。`disposition` 决定是否展示在 Excel「待确认事项」工作表：
+- `needs_confirmation`、`decision`、`unknown`（或缺省）会进入 Excel「待确认事项」工作表。凡是需要产品/需求方确认或拍板、存在规则冲突、缺失引用原型/来源，或不同结论会改变用例预期的事项，**必须**使用这三类处置（即使本轮用例先按临时口径编写，也属于待确认而非 `assumption`）。
+- `resolved_by_code` 与 `assumption` **不会进入 Excel「待确认事项」工作表**，仅写入内部 `cases.md` 附录。仅在已有证据表明不影响验收时使用 `assumption`；标有 `affectsAcceptance: true`、`blocking: true`，或存在 `manifest.inputs.missing` 且待确认表为空时，门禁将直接阻断。
 
-`notes_check.py` 核对内容非空与可选用例引用存在，不用措辞、字数或字段重复度代替业务判断。明确结论应同步更新相关用例；语义正确性由来源复核及人工评审确认。
+`notes_check.py` 核对内容非空与可选用例引用存在，并强制校验 `cases/impact-analysis.json` 中所有**未闭合的跨模块探索交接项**（`handoffs` 中 `receiver` 为空且含 `question` 的条目）均以 `impact-analysis.json:<handoffId>` 登记到可展示的待确认事项（`needs_confirmation` / `decision` / `unknown`），确保代码探索发现的跨模块疑问直接进入人工评审表，而非滞留在内部 JSON。明确结论应同步更新相关用例；语义正确性由来源复核及人工评审确认。
 
 形式化验证为 `BLOCKED` 时，在 `cases/notes.json` 登记未决事项。填写 `disposition: needs_confirmation` 或 `unknown`，在 `sourceRefs` 中引用 `evidence/formal-routing.md`，写清实际阻塞原因和受影响的用例范围。`category` 用受影响的业务模块或环节命名。按 [评审表固定提示词](review-table.md#固定提示词原样派发) 转写评审文案，渲染后在「待确认事项」工作表核对。

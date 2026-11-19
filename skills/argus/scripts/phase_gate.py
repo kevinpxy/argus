@@ -25,6 +25,7 @@ LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
 DELIVERY_NAME = re.compile(r'.+用例(?:\(V\d+(?:\.\d+)+\))?\.xlsx')
 STAGES = ("input", "targetProbe", "exploration", "generation", "planGate", "caseReview", "execution", "diagnosis", "publish")
+EXPLORATION_MODES = ("none", "light", "deep")
 DESIGN_PROOF_ARTIFACTS = (
     "cases/acs.json",
     "cases/scenarios.json",
@@ -83,6 +84,18 @@ def read_json(path: Path):
         return None
     except json.JSONDecodeError as exc:
         raise ValueError(f"{path} JSON 解析失败：{exc}")
+
+
+def resolve_exploration_mode(run_dir: Path, manifest: dict | None = None) -> str:
+    """判定本 run 的代码探索模式：none（纯 PRD）、light（轻量摸底，默认）、deep（深度六维）。"""
+    for source in (manifest, read_json(run_dir / "cases/impact-analysis.json")):
+        if isinstance(source, dict):
+            mode = source.get("explorationMode")
+            if mode in EXPLORATION_MODES:
+                return mode
+    if (run_dir / "cases/exploration/plan.json").is_file() or (run_dir / "cases/exploration/evidence-check.json").is_file():
+        return "deep"
+    return "light"
 
 
 def stringify(value) -> str:
@@ -161,13 +174,23 @@ class Gate:
         from timing import gaps as timing_gaps
         for gap in timing_gaps(self.run_dir, self.manifest or {})[0]:
             self.gaps.append(gap)
-        for stage in ("input", "exploration", "generation", "evidence", "presentation"):
+        mode = resolve_exploration_mode(self.run_dir, self.manifest)
+        raw_mode = (self.manifest or {}).get("explorationMode")
+        if raw_mode is not None:
+            self.need(raw_mode in EXPLORATION_MODES, f"manifest.explorationMode 非法：{raw_mode!r}（仅支持 none/light/deep）")
+        required_stages = (
+            ("input", "generation", "presentation") if mode == "none"
+            else ("input", "exploration", "generation", "presentation") if mode == "light"
+            else ("input", "exploration", "generation", "evidence", "presentation")
+        )
+        queued_stages = ("exploration", "generation", "presentation") if mode == "deep" else ("generation", "presentation")
+        for stage in required_stages:
             slot = (self.manifest or {}).get("timing", {}).get(stage, {})
             try:
                 start = datetime.fromisoformat(slot["startedAt"])
                 end = datetime.fromisoformat(slot["endedAt"])
                 self.need(end > start, f"{stage} 计时必须覆盖实际工作区间")
-                if stage in ("exploration", "generation", "presentation"):
+                if stage in queued_stages:
                     queue_ref = slot.get("queueStateRef")
                     queue_plan_ref = slot.get("queuePlanRef")
                     self.need(bool(queue_ref and queue_plan_ref), f"{stage} 缺少实际领取队列计时证据")
@@ -224,8 +247,11 @@ class Gate:
                   "禁止在 runDir 自建 scripts/build_cases.py 绕过分片与门禁")
         generation = self.manifest.get("generation") or {}
         self.need(bool(generation), "manifest.generation 缺失（未记录生成计划与结果）")
-        self.need_file("cases/exploration.md", "影响探索方式、判定依据与任务清单未记录")
-        self._exploration_windows()
+        mode = resolve_exploration_mode(self.run_dir, self.manifest)
+        if mode != "none":
+            self.need_file("cases/exploration.md", "影响探索方式、判定依据与结论未记录")
+        if mode == "deep":
+            self._exploration_windows()
         self._impact_completeness()
         plan_path = generation.get("planRef") or generation.get("planPath") or "cases/generation/plan.json"
         state_path = generation.get("stateRef") or "cases/generation/state.json"
@@ -330,17 +356,9 @@ class Gate:
                           f"六维未核查项必须写进待确认事项：{row['gapId']}")
 
     def _impact_completeness(self) -> None:
-        """六维缺口必须被登记为待确认事项，证据必须真实；大面积留空仍不算完成。"""
+        """按探索模式核对影响分析：none/light 不强制六维全矩阵与深度证据校验，deep 完整核验。"""
         from merge_impact_candidates import BASE_DIMENSIONS, matrix_errors, matrix_gaps
-        bundle_path = self.run_dir / "cases/exploration/evidence-bundle.json"
-        if bundle_path.is_file():
-            bundle = read_json(bundle_path) or {}
-            self.need(bundle.get("schemaVersion") == 1, "统一证据包 schemaVersion 无效")
-            self.need(bool(bundle.get("inputHash")), "统一证据包缺少 inputHash")
-            self.need(not bundle.get("conflicts"), "统一证据包存在冲突证据，必须独立复核")
-        elif any((self.run_dir / "cases/exploration" / name).is_file()
-                  for name in ("frontend-evidence.json", "backend-evidence.json", "path-matrix.json")):
-            self.gaps.append("缺少 cases/exploration/evidence-bundle.json（旧流程仅允许 legacy-full-exploration）")
+        mode = resolve_exploration_mode(self.run_dir, self.manifest)
         try:
             impact = read_json(self.run_dir / "cases/impact-analysis.json")
         except ValueError as exc:
@@ -348,29 +366,25 @@ class Gate:
             impact = None
         if not isinstance(impact, dict):
             self.gaps.append("缺少 cases/impact-analysis.json（影响分析未冻结）")
-        else:
-            objects = [row.get("objectId") for row in impact.get("objects") or [] if isinstance(row, dict)]
-            checks = [row for row in impact.get("checks") or [] if isinstance(row, dict)]
-            dimensions = impact.get("dimensions") or list(BASE_DIMENSIONS)
-            self.need(isinstance(dimensions, list)
-                      and tuple(dimensions[:len(BASE_DIMENSIONS)]) == BASE_DIMENSIONS
-                      and len(set(dimensions)) == len(dimensions),
-                      "影响分析的维度不能少于或替换基线六维，只能追加")
-            for gap in matrix_errors(objects, checks, dimensions):
-                self.gaps.append("影响分析未结论：" + gap)
-            blanks = matrix_gaps(objects, checks, dimensions)
-            if blanks:
-                register = read_json(self.run_dir / "cases/exploration/impact-gaps.json")
-                listed = {row.get("gapId") for row in (register or {}).get("gaps") or []
-                          if isinstance(row, dict)} if isinstance(register, dict) else set()
-                self.need(listed == {row["gapId"] for row in blanks},
-                          "cases/exploration/impact-gaps.json 与实际六维空格不一致，先重跑 assemble_baseline.py impact")
-        coverage = read_json(self.run_dir / "cases/exploration/impact-coverage.json")
-        if bundle_path.is_file():
-            self.need(isinstance(coverage, dict), "缺少 cases/exploration/impact-coverage.json")
-        if isinstance(coverage, dict):
-            self.need(coverage.get("status") == "READY", "统一证据覆盖检查未通过")
-            self.need(not coverage.get("unconsumedEvidence"), "存在未被影响分析消费的关键证据")
+            return
+        if mode != "deep":
+            return
+        objects = [row.get("objectId") for row in impact.get("objects") or [] if isinstance(row, dict)]
+        checks = [row for row in impact.get("checks") or [] if isinstance(row, dict)]
+        dimensions = impact.get("dimensions") or list(BASE_DIMENSIONS)
+        self.need(isinstance(dimensions, list)
+                  and tuple(dimensions[:len(BASE_DIMENSIONS)]) == BASE_DIMENSIONS
+                  and len(set(dimensions)) == len(dimensions),
+                  "影响分析的维度不能少于或替换基线六维，只能追加")
+        for gap in matrix_errors(objects, checks, dimensions):
+            self.gaps.append("影响分析未结论：" + gap)
+        blanks = matrix_gaps(objects, checks, dimensions)
+        if blanks:
+            register = read_json(self.run_dir / "cases/exploration/impact-gaps.json")
+            listed = {row.get("gapId") for row in (register or {}).get("gaps") or []
+                      if isinstance(row, dict)} if isinstance(register, dict) else set()
+            self.need(listed == {row["gapId"] for row in blanks},
+                      "cases/exploration/impact-gaps.json 与实际六维空格不一致，先重跑 assemble_baseline.py impact")
         evidence = read_json(self.run_dir / "cases/exploration/evidence-check.json")
         if not self.need(isinstance(evidence, dict), "缺少 cases/exploration/evidence-check.json（先运行 verify_evidence.py）"):
             return

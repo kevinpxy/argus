@@ -33,7 +33,7 @@ sourceUnits 按独立规则和原表行建立，不以“入口/配置/记录”
 
 在被测项目中一次解析生产分支 `refs/heads/main`，记录仓库、`baselineRef=main` 和完整 40 位 `baselineSha`。运行 `python3 <本技能>/scripts/baseline_worktree.py <仓库> <runDir>/baseline`。main 无法解析、请求指定其他引用时标记 BLOCKED；禁止用当前工作区、开发分支或测试分支代替。脚本在该提交上添加 detached worktree；同一路径已是该 SHA 时直接复用。之后本轮只读这个目录取证。符号定位见 [探索调度](impact-exploration.md)。取到行号后用 `sed -n` 摘能完整说明该规则的必要窗口。禁止对单个文件循环 `git show <SHA>:<path>`。证据仍写 `仓库@SHA:路径` 及行段，来源哈希按该提交的原始文件字节计算。复核和恢复读取同一工作树；main 后续移动不改变本轮基线。缺少可验证的 main 时保留 PRD 可证实的义务，相关依赖标 unknown 并列出缺口。
 
-设计只使用 PRD 与该快照，不检索目标 PR、需求提交、共享测试分支或工作区差异。manifest 和 `cases/exploration.md` 必须同时记录 `baselineRef`（固定为 `main`）、解析后的 `baselineSha`、仓库路径与 `explicitRef`；该 detached worktree 仅用于只读分析和证据定位，禁止任何编辑、写入、删除、格式化、生成文件、切换分支、提交或修改源码/配置的命令；后续 frontend/backend/path-matrix 以及影响分析 worker 只能读取该 detached worktree，所有回执和产物写入 runDir 独占目录。impactHash 绑定上述来源与六维分析结果。实际环境记录留在评审后的探索证据中；只有正式采纳新规则或更换设计基线时才更新设计材料并按原门禁评审。
+设计只使用 PRD 与该快照，不检索目标 PR、需求提交、共享测试分支或工作区差异。启用 `light` 或 `deep` 代码探索时，manifest 和 `cases/exploration.md` 必须同时记录 `baselineRef`（固定为 `main`）、解析后的 `baselineSha`、仓库路径与 `explicitRef`；该 detached worktree 仅用于只读分析和证据定位，禁止任何编辑、写入、删除、格式化、生成文件、切换分支、提交或修改源码/配置的命令，所有回执和产物写入 runDir 独占目录。impactHash 绑定上述来源与影响分析结果。实际环境与页面/接口定位留在第 4.2 阶段脚本生成前的探索证据中；只有正式采纳新规则或更换设计基线时才更新设计材料并按原门禁评审。
 
 kind 为 prd / business_rule / contract / history / code / observation。代码与观察说明实际依赖或行为，不自动证明预期正确；历史用例也需核对有效性。冲突或缺证据先登记 unknown 和待确认义务，不能挑选最容易通过的来源。
 

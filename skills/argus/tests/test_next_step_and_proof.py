@@ -76,6 +76,27 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertTrue(blocked["warnings"])
 
+    def test_next_step_routes_none_light_and_deep_exploration_modes(self):
+        write(self.run_dir / "cases/source-selection.json", {"selected": ["PRD"]})
+        write(self.run_dir / "cases/acs.json", [{"acId": "AC-1"}])
+
+        # none mode skips exploration directly to impact_analysis
+        write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1", "explorationMode": "none"})
+        none_rep = next_step.inspect_run(self.run_dir)
+        self.assertEqual(none_rep["currentStage"], "impact_analysis")
+
+        # light mode (default) asks only for exploration.md
+        write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1", "explorationMode": "light"})
+        light_rep = next_step.inspect_run(self.run_dir)
+        self.assertEqual(light_rep["currentStage"], "exploration")
+        self.assertEqual(light_rep["missing"], ["cases/exploration.md"])
+
+        # deep mode requires both exploration.md and evidence-check.json
+        write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1", "explorationMode": "deep"})
+        deep_rep = next_step.inspect_run(self.run_dir)
+        self.assertEqual(deep_rep["currentStage"], "exploration")
+        self.assertIn("cases/exploration/evidence-check.json", deep_rep["missing"])
+
 
 if __name__ == "__main__":
     unittest.main()

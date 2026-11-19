@@ -169,31 +169,7 @@ def frozen_inputs(plan, root):
             require(current.is_file() and file_hash(current) == expected,
                     "changed live baseline; freeze a new plan: " + current.name)
     frozen_contract(plan, root)
-    if plan.get("phase") == "cases" and ((run / "cases/evidence-scope.json").is_file()
-                                         or (run / "cases/evidence-bundle.json").is_file()
-                                         or any(Path(name).name == "evidence-bundle.json"
-                                                for name in plan["inputArtifacts"])):
-        from merge_source_evidence import require_frozen
-        from evidence_check import ARTIFACTS
-        require_frozen(run, baseline_sha=plan["baselineHash"], input_hash=plan["inputHash"])
-        names = {Path(name).name for name in plan["inputArtifacts"] if name.startswith("frozen/")}
-        required = {"evidence-bundle.json", "evidence-freeze.json", "evidence-scope.json"}
-        required |= {name for name in (*ARTIFACTS, "code-variants.json") if (run / "cases" / name).is_file()}
-        require(required <= names, "generation plan missing frozen evidence inputs")
-        for name, expected in plan["inputArtifacts"].items():
-            if name.startswith("frozen/") and Path(name).name in required:
-                require(file_hash(run / "cases" / Path(name).name) == expected,
-                        "changed frozen evidence: " + name)
     return run
-
-
-def evidence_checks(run, cases):
-    if not (run / "cases/evidence-scope.json").is_file():
-        return None
-    from evidence_check import validate_cases
-    result = validate_cases(run, cases)
-    require(result["status"] == "PASSED", "generation evidence blocked: " + "; ".join(result["gaps"]))
-    return result
 
 
 def validate_case(case, task, review_status):
@@ -344,18 +320,19 @@ def evaluate(plan, state, root):
             validate_automation_ref(case, task, attempts[tid], receipt["files"], plan.get("phase", "legacy"))
         if plan.get("phase") == "cases":
             require(receipt.get("reviewChecks") == checks, "missing or stale review checks: " + tid)
-            evidence = evidence_checks(run, shard_cases)
-            require(receipt.get("evidenceCheck") == evidence, "missing or stale evidence check: " + tid)
         require(covered == set(task["scenarioIds"]), "unrepresented assigned scenarios: " + tid)
         completed[tid] = receipt["resultHash"]
         cases.extend(shard_cases)
     ready = [tid for tid in ordered if tid not in completed and tid not in running | failed
              and set(tasks[tid]["dependsOn"]) <= completed.keys()]
     pending = sorted(set(tasks) - completed.keys())
+    ordered_ids = [cid for task in plan["tasks"] for cid in task.get("caseIds") or []]
+    order_index = {cid: idx for idx, cid in enumerate(ordered_ids)}
+    ordered_cases = sorted(cases, key=lambda c: (order_index.get(c["caseId"], len(order_index)), c["caseId"]))
     return {"schemaVersion": 1, "planHash": plan_hash,
             "status": "PASSED" if not pending else "BLOCKED" if failed else "PENDING",
             "completed": completed, "ready": ready, "pending": pending, "failed": sorted(failed),
-            "artifacts": artifacts, "cases": sorted(cases, key=lambda c: c["caseId"])}
+            "artifacts": artifacts, "cases": ordered_cases}
 
 
 def seal(plan, state, root, task_id, gaps):
@@ -418,7 +395,6 @@ def seal(plan, state, root, task_id, gaps):
         validate_automation_ref(case, task, attempt, files, "cases")
         checks[case["caseId"]] = review_check(case)
     require(covered == set(task["scenarioIds"]), "unrepresented assigned scenarios")
-    evidence = evidence_checks(run, shard_cases)
     actual_files = set()
     for path in directory.rglob("*"):
         require(not path.is_symlink(), "symlink in worker output")
@@ -433,7 +409,7 @@ def seal(plan, state, root, task_id, gaps):
     receipt = {"schemaVersion": 1, "runId": plan["runId"], "planHash": plan_hash, "taskId": task_id,
                "attempt": attempt, "state": "completed", "dependencyHashes": dependency_hashes,
                "files": files, "cases": shard_cases, "unresolvedObligations": gaps,
-               "reviewChecks": checks, "evidenceCheck": evidence}
+               "reviewChecks": checks}
     receipt["resultHash"] = digest(receipt)
     publish_bytes(directory / "result.json", (json.dumps(receipt, ensure_ascii=False, indent=2) + "\n").encode())
     return {"taskId": task_id, "attempt": attempt, "resultHash": receipt["resultHash"]}
@@ -487,9 +463,7 @@ def packet_main(argv):
 def draft_fingerprint(run):
     paths = []
     paths += [run / "cases" / name for name in
-              ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json",
-               "evidence-scope.json", "evidence-bundle.json", "evidence-freeze.json",
-               "frontend-evidence.json", "backend-evidence.json", "path-matrix.json", "code-variants.json")]
+              ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json")]
     paths += sorted((run / "cases/sources").rglob("*"))
     paths += sorted(Path(__file__).parent.glob("*.py"))
     return digest({str(path): file_hash(path) if path.is_file() else None for path in paths})
@@ -507,12 +481,6 @@ def check_draft(run, root, receipt_only=False):
             return
         require(not receipt_only, "draft receipt missing or stale; evaluate the plan before dispatch")
         gaps = draft_gaps(run, None)
-        from evidence_check import check as evidence_check
-        evidence_dir = run / "cases"
-        evidence_files = ("frontend-evidence.json", "backend-evidence.json", "path-matrix.json")
-        if (evidence_dir / "evidence-scope.json").is_file() or any((evidence_dir / name).is_file() for name in evidence_files):
-            evidence = evidence_check(run, required=True, include_cases=False)
-            gaps.extend(evidence.get("gaps") or [])
         require(not gaps, "draft baseline blocked: " + "; ".join(gaps))
         save(receipt, {"schemaVersion": 1, "inputHash": fingerprint, "status": "PASSED"})
 

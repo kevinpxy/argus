@@ -85,7 +85,7 @@ def constraint_block():
     ])
 
 
-def business_markdown(title, check, cases, scenarios, acs, obligations, units):
+def business_markdown(title, check, cases, scenarios, acs, obligations, units, existing_groups=None):
     parts = [
         f"# {title}",
         "",
@@ -114,7 +114,12 @@ def business_markdown(title, check, cases, scenarios, acs, obligations, units):
                     "expectedSources": [[i] for i, _ in enumerate(case.get("assertions", []))],
                     "stepExemptions": {}, "assertionExemptions": {}}
         skeleton = {"title": title, "notes": [], "cases": [review_draft(case) for case in cases]}
-        parts += ["## 输出映射骨架", "已有 case.review 可作为初稿参考；必须补全非空「group（场景名称）」，并核对前置条件、步骤和预期是否足以让测试人员独立执行与判定（若初稿为标签式缩写或遗漏关键前置/验证点，须结合本片用例与场景原文补全为完整业务短句，在预算内精炼表达而非删减业务内容）。合并展示行时同步合并 Sources；步骤用字符串ID，断言用从0开始的整数序号。直接写文件，回复只给路径和检查结果。",
+        group_hint = ""
+        if existing_groups:
+            group_hint = f"全局已有简短模块分组参考（优先复用一致名称以便纵向合并）：{existing_groups}。"
+        parts += ["## 输出映射骨架",
+                  f"已有 case.review 可作为初稿参考；必须填写简短的「group（场景名称，2~8 字业务模块大类，如「模型开关」「驳回弹窗」「继续审批」，禁止照抄用例标题或一用例一分组）」。{group_hint}"
+                  "核对前置条件、步骤和预期是否足以让测试人员独立执行与判定：流程类用例须用具体节点链（如 A>B>C>D）与短列表流转记录，严禁把上游角色的决策动作错写给下游角色。合并展示行时同步合并 Sources；步骤用字符串ID，断言用从0开始的整数序号。直接写文件，回复只给路径和检查结果。",
                   "```json", dump(skeleton), "```", ""]
     return "\n".join(parts)
 
@@ -122,6 +127,11 @@ def business_markdown(title, check, cases, scenarios, acs, obligations, units):
 def notes_markdown(run, check):
     notes_file = load_json(run / "cases/notes.json") or {"notes": []}
     gaps = load_json(run / "cases/exploration/impact-gaps.json") or {"gaps": []}
+    impact = load_json(run / "cases/impact-analysis.json") or {}
+    open_handoffs = [
+        row for row in (impact.get("handoffs") or [])
+        if isinstance(row, dict) and not str(row.get("receiver") or "").strip() and row.get("handoffId")
+    ]
     parts = [
         "# 待确认事项",
         "",
@@ -133,10 +143,12 @@ def notes_markdown(run, check):
         parts += ["自检命令：", "", "```", check, "```", ""]
     parts += ["## 待确认事项", "", "```json", dump(notes_file), "```", "",
               "## 已登记缺口", "", "```json", dump(gaps), "```", ""]
+    if open_handoffs:
+        parts += ["## 未闭合跨模块探索交接（必须转入待确认事项）", "", "```json", dump(open_handoffs), "```", ""]
     return "\n".join(parts)
 
 
-def generation_markdown(run, task, cases, scenarios, acs, obligations, units, evidence=None):
+def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
     root = Path(__file__).resolve().parents[1] / "references"
     contract = (root / "shared-contract.md").read_text(encoding="utf-8").strip()
     quality = (root / "assertion-quality.md").read_text(encoding="utf-8").strip()
@@ -172,10 +184,6 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units, ev
     assigned += "TSV 填写提示：scenarioId/title/priority/suite/spec/fixtures 仅在每个 caseId 的首行填写，后续步骤行留空即可，避免重复填写不一致或列数错位。\n"
     assigned += "seal 将重用渲染器检查来源映射、禁用词、行数和密度，并把实际检查结果写入 result.json.reviewChecks。\n\n"
     assigned += "```json\n" + dump({"reviewBudgets": review, "requiredChecks": ["sourceMappings", "forbiddenText", "density"]}) + "\n```\n\n"
-    if evidence is not None:
-        assigned += "## 冻结证据\n\n每个步骤和业务断言必须引用下面登记的证据；"
-        assigned += "确实不适用时写 status=not_applicable 和具体 reason，不得同时带 evidenceRefs。\n\n"
-        assigned += "```json\n" + dump(evidence) + "\n```\n"
     return body + assigned
 
 
@@ -187,6 +195,13 @@ def write(path, text):
 
 def review_plan(run, plan, plan_path):
     written = []
+    all_cases = cases_of(load_json(run / "cases/cases.json")) if (run / "cases/cases.json").is_file() else []
+    existing_groups = []
+    for item in all_cases:
+        review = item.get("review") if isinstance(item, dict) else None
+        g = review.get("group") if isinstance(review, dict) else None
+        if isinstance(g, str) and g.strip() and g.strip() != "填写业务分组" and g.strip() not in existing_groups:
+            existing_groups.append(g.strip())
     for row in plan.get("slices") or []:
         output = row.get("output")
         if not isinstance(output, str):
@@ -197,7 +212,8 @@ def review_plan(run, plan, plan_path):
         else:
             cases, scenarios, acs, obligations, units = slice_records(run, row.get("caseIds") or [])
             text = business_markdown(f"评审分片 {row.get('name')}", row.get("checkCommand") or "",
-                                     cases, scenarios, acs, obligations, units)
+                                     cases, scenarios, acs, obligations, units,
+                                     existing_groups=existing_groups or None)
         written.append(write(target, text))
     if not written:
         raise ValueError("评审计划没有分片")
@@ -218,23 +234,12 @@ def generation_plan(run, plan, plan_path):
     decision_table = load_json(run / "cases/decision-table.json")
     if not isinstance(decision_table, dict) or not (decision_table.get("variables") and (decision_table.get("rows") or decision_table.get("defaults"))):
         raise ValueError("生成前必须先完成并校验 cases/decision-table.json")
-    if not ((run / "cases/evidence-freeze.json").is_file() or (run / "cases/exploration/evidence-bundle.json").is_file()):
-        raise ValueError("生成前必须先冻结代码探索证据（缺少 cases/evidence-freeze.json 或 cases/exploration/evidence-bundle.json）")
     from generation import digest, file_hash, publish_bytes, require, safe_path, validate_plan
     from scheduler import locked, save
-    from merge_source_evidence import require_frozen
-    from evidence_check import ARTIFACTS
 
     original_hash = digest(plan)
     inputs = dict(plan.get("inputArtifacts") or {})
     frozen = {}
-    evidence = None
-    if plan.get("phase") == "cases" or (run / "cases/evidence-scope.json").is_file():
-        evidence = require_frozen(run, baseline_sha=plan["baselineHash"], input_hash=plan["inputHash"])
-        for name in ("evidence-bundle.json", "evidence-freeze.json", "evidence-scope.json", *ARTIFACTS, "code-variants.json"):
-            path = run / "cases" / name
-            if path.is_file():
-                frozen["frozen/" + name] = path.read_bytes()
     for name in ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json"):
         path = run / "cases" / name
         if path.is_file():
@@ -263,7 +268,7 @@ def generation_plan(run, plan, plan_path):
         if case_file is not None and case_ids:
             cases = pick(cases_of(case_file), "caseId", case_ids)
         packets[f"inputs/{task['taskId']}.md"] = generation_markdown(
-            run, task, cases, scenarios, acs, obligations, units, evidence).encode("utf-8")
+            run, task, cases, scenarios, acs, obligations, units).encode("utf-8")
     require(packets, "生成计划没有任务")
     import hashlib
     for name, content in {**frozen, **packets}.items():
@@ -296,7 +301,7 @@ def generation_plan(run, plan, plan_path):
         state["planHash"] = digest(prepared)
         save(state_path, state)
     return {"kind": "generation", "plan": str(plan_path), "state": str(state_path),
-            "planHash": digest(prepared), "evidenceCheck": "PASSED" if evidence is not None else "not_provided",
+            "planHash": digest(prepared),
             "files": [{"path": str(plan_path.parent / name), "bytes": len(content)}
                       for name, content in packets.items()]}
 

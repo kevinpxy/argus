@@ -127,6 +127,45 @@ class NotesCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout)
         self.assertIn('manifest.inputs.missing', result.stdout)
 
+    def test_missing_inputs_with_only_assumptions_blocks(self):
+        (self.root / 'manifest.json').write_text(
+            json.dumps({'inputs': {'missing': [{'ref': 'proto.html', 'reason': '未提供'}]}}),
+            encoding='utf-8')
+        self.write([dict(self.base, disposition='assumption')])
+        result = run(self.root)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('待确认事项工作表为空', result.stdout)
+
+    def test_assumption_affecting_acceptance_blocks(self):
+        self.write([dict(self.base, disposition='assumption', affectsAcceptance=True)])
+        result = run(self.root)
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('不能标为 assumption', result.stdout)
+
+    def test_all_assumptions_emits_empty_sheet_warning(self):
+        self.write([dict(self.base, disposition='assumption')])
+        result = run(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('Excel「待确认事项」工作表将为空', result.stdout)
+
+    def test_open_handoffs_must_enter_pending_notes(self):
+        (self.root / 'cases/impact-analysis.json').write_text(json.dumps({
+            'handoffs': [
+                {'handoffId': 'EXP-H1', 'receiver': '', 'question': 'CRM 驳回状态文案是否调整？'},
+                {'handoffId': 'EXP-H2', 'receiver': 'T2', 'question': '已接收交接项不强制进待确认'},
+            ]
+        }, ensure_ascii=False), encoding='utf-8')
+        self.write([dict(self.base)])
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn('EXP-H1', blocked.stdout)
+        self.assertNotIn('EXP-H2', blocked.stdout)
+
+        self.write([dict(self.base, disposition='needs_confirmation',
+                         sourceRefs=['impact-analysis.json:EXP-H1'])])
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

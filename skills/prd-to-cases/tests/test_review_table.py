@@ -16,6 +16,26 @@ sys.path.insert(0, str(SCRIPT.parent))
 
 
 class ReviewTableTest(unittest.TestCase):
+    def test_group_must_be_short_module_not_title_copy(self):
+        spec = importlib.util.spec_from_file_location("render", SCRIPT)
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        row = {'caseId': 'C1', 'title': '加签处理人重新发起且路径不经过原节点',
+               'group': '加签处理人重新发起且路径不经过原节点',
+               'fixtures': ['已启用'], 'steps': ['驳回'], 'expected': ['从起点重审']}
+        issues = module.presentation_issues({'cases': [row]}, None)
+        self.assertTrue(any('照抄用例标题' in issue for issue in issues), issues)
+        row['group'] = '多人节点由原审批人驳回后继续且路径仍经过'
+        issues = module.presentation_issues({'cases': [row]}, None)
+        self.assertTrue(any('场景名称过长' in issue for issue in issues), issues)
+        row['group'] = '重新发起'
+        self.assertEqual(module.presentation_issues({'cases': [row]}, None), [])
+
+    def test_numbered_keeps_embedded_flow_record_lines(self):
+        spec = importlib.util.spec_from_file_location("render", SCRIPT)
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        text = module.numbered(['从 C 开始，按照 C>D 流转', '流转记录：\n- C 驳回\n- B 通过'])
+        self.assertEqual(text.split('\n'), ['1. 从 C 开始，按照 C>D 流转', '2. 流转记录：', '- C 驳回', '- B 通过'])
+
     def test_fully_mapped_source_cannot_also_be_exempt(self):
         spec = importlib.util.spec_from_file_location("render", SCRIPT)
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)

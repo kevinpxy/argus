@@ -7,7 +7,7 @@ description: Generates reviewable test cases from requirements, or imports exist
 
 ## 输入与必读规则
 
-**状态机推进（强制）**：在设计阶段每完成一步即运行 `python3 <本目录>/../argus/scripts/next_step.py <runDir>` 获取当前唯一推荐的下一条命令和单一参考文档，按阶段逐一落盘产物。进入用例生成（`slice_inputs.py`）前必须已具备真实 `obligations`、`decision-table.json` 和冻结的代码证据（`evidence-freeze.json` / `evidence-bundle.json`）；缺少任一项脚本将直接阻断。
+**状态机推进（强制）**：在设计阶段每完成一步即运行 `python3 <本目录>/../argus/scripts/next_step.py <runDir>` 获取当前唯一推荐的下一条命令和单一参考文档，按阶段逐一落盘产物。进入用例生成（`slice_inputs.py`）前必须已具备真实 `obligations` 和 `decision-table.json`；缺少任一项脚本将直接阻断。代码探索按 `explorationMode`（`none` / `light` / `deep`）分级执行，不再强制全量静态扫描或代码证据冻结。
 
 先读 [共享契约](../argus/references/contracts.md)。调用本技能的脚本前读 [脚本速查](references/script-cheatsheet.md)，按其中的用法和修法执行。写断言前读 [断言质量](references/assertion-quality.md)；整理待确认事项前读 [待确认事项](references/pending-items.md)，先核对适用证据再提交业务疑问。同一份规则本轮只读一次。脚本用法以脚本速查和 `--help` 为准，不打开脚本源码。日常设计再读 [影响探索](references/impact-exploration.md) 和 [评审表](references/review-table.md)。
 
@@ -17,7 +17,7 @@ description: Generates reviewable test cases from requirements, or imports exist
 
 ## 分片并发
 
-输入提取、影响探索、用例生成和评审分片分别按「就绪独立任务数、宿主实际可用 Agent 槽位、冻结预算允许并发」的最小值派发，完成即补位；共用宿主槽位时合计占用不能超限。保留 dependsOn、独占输出和资源互斥，实际槽位不足时记录等待原因。生成任务的 caseIds 不超过 4 个，超出先拆开再冻结计划。评审分片仍按脚本的条数和体量上限切，不把多片合成一片。生成前必须产出并校验 `cases/frontend-evidence.json`、`cases/backend-evidence.json` 和 `cases/path-matrix.json`；探索默认使用 3 个只读 lane（frontend、backend、variants），通过 `scripts/explore_parallel.py plan` 按文件分片、worker 独占回执、merge 单写最终证据；并发数取 `min(3, 就绪 lane 数, 实际可用槽位, 冻结预算)`，不为并行增加共享写入者。无法闭合的路径使用 `partial`、`unknown` 或 `needs_confirmation`，不得写成确定性页面步骤。按工作量平衡分片，不等待整批最慢任务。
+输入提取、影响探索、用例生成和评审分片分别按「就绪独立任务数、宿主实际可用 Agent 槽位、冻结预算允许并发」的最小值派发，完成即补位；共用宿主槽位时合计占用不能超限。保留 dependsOn、独占输出和资源互斥，实际槽位不足时记录等待原因。生成任务的 caseIds 不超过 4 个，超出先拆开再冻结计划。评审分片仍按脚本的条数和体量上限切，不把多片合成一片。代码探索按 [探索分级路由](references/impact-exploration.md#2-决定探索方式) 选择 `none`（纯 PRD）、`light`（默认，1~2 分钟定向摸底既有规则与跨模块影响）或 `deep`（存量核心链路/并发/状态机深度六维探索）；页面与接口路径定位统一后移至第 4.2 阶段脚本生成前，不在设计阶段强制产出前后端证据包。按工作量平衡分片，不等待整批最慢任务。
 
 ## 一次写对
 
@@ -28,7 +28,7 @@ description: Generates reviewable test cases from requirements, or imports exist
 - 编号规则抽出时就写 `cases/rule-coverage.json`。
 - 决策表 `covered` 行直接写 `scenarios`（场景 ID）。没有 `coveredBy`。
 - 路径类预期说明可辨认的业务结果，节点名称、业务称呼或稳定标识均可，不要求 anchors 字段或固定句式。
-- 生成前按 [证据冻结与复用](references/parallel-generation.md) 冻结 evidence bundle，将引用放进任务输入。生成后保留原步骤与断言证据，缺口回到受影响分片。任务包准备自动绑定 planHash；worker 的 seal 在 `emit_cases.py --check` 通过后执行，已有有效回执直接核验复用。
+- 生成前按 [并行生成流程](references/parallel-generation.md) 准备任务包并自动绑定 planHash；worker 的 seal 在 `emit_cases.py --check` 通过后执行，已有有效回执直接核验复用。生成后保留原步骤与断言证据，缺口回到受影响分片。
 
 ## 1. 采集并分析完整来源
 
@@ -86,10 +86,10 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 用例及脚本任务按 [资源规划契约](../argus/references/scheduling.md#新-run-执行规划必需) 声明 requiresLogin、accountRequirements、业务隔离依据、共享可变资源和 dependsOn；凭据仅用私有文件引用。实际执行并发留给主 Agent 根据真实资源计算，生成并发保持独立。
 
 - 交叉核对来源清单、影响义务与场景全集；全部已确认义务都有场景，排除和未知均保留。冻结 impactHash、baselineVersion 和 SHA-256，再生成用例。冻结前先过「一次写对」的 `--draft`。派发前运行 `python3 <本目录>/scripts/slice_inputs.py <runDir> --plan cases/generation/plan.json`，worker 只读它写出的 `inputs/<taskId>.md`。
-- 按 [并行生成流程](references/parallel-generation.md) 判断依赖与冲突，主 Agent 冻结分组、ID 和公共契约。生成前按 [生产基线规则](references/impact-analysis.md#冻结生产稳定业务基线) 冻结 `main@SHA`，按 [基线内代码定位](references/impact-exploration.md#基线内代码定位) 检索源码。该 baseline 目录是只读证据输入，不是工作目录；所有 worker 禁止向其中写入，回执、计划、证据和最终产物写入 runDir 独占目录。随后运行 `python3 scripts/explore_parallel.py plan <runDir>/baseline --out <run>/cases/exploration --workers 3`，对每个计划任务运行 `worker`（可由宿主并行派发），全部回执完成后仅由协调者运行 `merge` 写入最终证据；随后运行 `python3 scripts/decision_variants.py <run>`，再执行 `decision_table.py check`。这套流程生成前端/后端事实、路径矩阵和待分类的代码变体观察；变体不能自动提升为全局轴。随后调度 generation 子 Agent 在独立目录**只生成用例**（步骤 TSV 经 `scripts/emit_cases.py` 写出 cases.json，另写 notes.md），不写 spec。切分粒度按 AC 域，任务数按工作量、依赖和启动成本确定，允许单组；预分配用例超过 40 条时按该流程至少拆成两个可同时领取的任务。按 [共享调度](../argus/references/scheduling.md) 动态领取；单组沿用同一契约。全部分片经 `scripts/generation.py` 校验合并后再核对遗漏。生成分片必须齐全，所有必需场景和用例均须完整。
-- 用例粒度按「一个标题只回答一个结果」：同一 AC 内的正向、反向、边界和主体差异分别成条。配置的展示、默认、保存与生效范围按独立结果拆分；业务路径按决策表中的有效组合区分，步骤保留触发该组合所需的动作。一条用例里塞进互不依赖的结论，评审表无法扫读，按未完成拆开。
+- 按 [并行生成流程](references/parallel-generation.md) 判断依赖与冲突，主 Agent 冻结分组、ID 和公共契约。规划 `generation/plan.json` 的任务与 `caseIds` 时，**按用户使用与业务链路顺序排列**（如：配置开关 → 实例快照 → 弹窗/入口校验 → 核心流转正向 → 特殊角色/子类型 → 边界与记录），避免按字母序打乱模块导致评审表零散。有源码且启用 `light`/`deep` 探索时，按 [生产基线规则](references/impact-analysis.md#冻结生产稳定业务基线) 冻结 `main@SHA`，按 [基线内代码定位](references/impact-exploration.md#基线内代码定位) 检索源码。该 baseline 目录是只读证据输入，不是工作目录；所有 worker 禁止向其中写入，回执、计划、证据和最终产物写入 runDir 独占目录。探索完成后执行 `decision_table.py check`。随后调度 generation 子 Agent 在独立目录**只生成用例**（步骤 TSV 经 `scripts/emit_cases.py` 写出 cases.json，另写 notes.md），不写 spec。切分粒度按 AC 域，任务数按工作量、依赖和启动成本确定，允许单组；预分配用例超过 40 条时按该流程至少拆成两个可同时领取的任务。按 [共享调度](../argus/references/scheduling.md) 动态领取；单组沿用同一契约。全部分片经 `scripts/generation.py` 校验合并后再核对遗漏。生成分片必须齐全，所有必需场景和用例均须完整。
+- 用例粒度按「一个标题只回答一个结果」：同一 AC 内的正向、反向、边界和主体差异分别成条。配置的展示、默认、保存与生效范围按独立结果拆分；业务路径按决策表中的有效组合区分，步骤保留触发该组合所需的动作。**无关轴必须收敛**：当某个分支的结果与另一条件轴完全无关时（例如「驳回后重新发起」固定从起点重审，与“预测路径是否经过原节点”无关），不要机械做笛卡尔全乘制造雷同用例，合并为代表用例即可；相反，**会改变实际路径或记录的关键业务子类型**（如向前加签 vs 向后加签、流程节点全替换 vs 原节点改名 vs 前置新增节点）必须显式拆分独立用例。一条用例里塞进互不依赖的结论，评审表无法扫读，按未完成拆开；单个场景或用例绑定超过 3 条 AC 将被 `--draft` 与 `coverage_check.py` 阻断。
 - 共同入口或相同步骤不足以证明用例重复。若条件、状态转移、对象归属或副作用不同，保留独立用例；若使用参数化综合用例，每个有效组合仍保留独立场景、前置、操作和预期，不能只验证共同界面而丢掉结果差异。
-- 各用例有 fixtures、步骤、步骤绑定断言和 suite；步骤 TSV 的 `evidence` 与 `assertionEvidence` 字段分别写入 `evidenceRefs`，并按[回执和合并](references/parallel-generation.md#4-回执和合并)保留步骤与预期关联。每个步骤和断言必须能关联前端/后端证据；无法关联的内容进入待确认，不写成确定性结论。断言说明测试者如何判断业务结果，表达参考[断言质量](references/assertion-quality.md)，不强制模板、特定词语、节点锚点或记录条数。设计阶段只明确自动化意图，automationRef 可省略；真实文件与入口在脚本阶段绑定。
+- 各用例有 fixtures、步骤、步骤绑定断言和 suite；步骤 TSV 的 `evidence` 与 `assertionEvidence` 字段分别写入 `evidenceRefs`，以 **PRD 原文定位为主**，代码定位仅作为存量回归、既有规则具象化或实现冲突的可选补充，不再强制每步每断言绑定前后端代码行号。断言说明测试者如何判断业务结果，表达参考[断言质量](references/assertion-quality.md)，不强制模板、特定词语、节点锚点或记录条数。设计阶段只明确自动化意图，automationRef 可省略；真实文件、页面地图与接口定位留到第 4.2 阶段脚本生成前绑定。
 - 用例先行、脚本后置：脚本按人工评审通过的用例分批生成，避免用例改一轮、脚本白写一轮。
 - 源码标注稳定 caseId。
 - 参数化数据不会自动扩大场景分母。
@@ -101,7 +101,7 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 - 先通过 dispatch，来源和影响回执未变则复用。
 - 生成回执里的未覆盖义务，以及没有场景或没有用例的验收标准：原文和预期已经写明的，只为这些 ID 追加生成。预期不明、冲突或 needs_clarification 不编造，写入待确认事项。
 - 出表前运行 `decision_table.py expand <runDir>` 重建覆盖矩阵，再运行一次 `python3 <本目录>/scripts/verify_all.py <runDir> --cases [--previous <历史评审表.xlsx>]`。它调用 `coverage_check.py`，核对 AC→场景→用例→断言、编号规则行→来源单元→义务→AC（任一义务的 AC 没有落到带断言的用例即 BLOCKED）、组合矩阵的适用维度、缺口、未定论单元、二维组合定论、取值代表与 `out_of_scope` 签署、决策表与矩阵是否同源，并与本项目既有同名评审表做差集。本项目已有同名功能的历史评审表时必须带 `--previous`。覆盖率按规则-义务 0.5、组合矩阵 0.3、基线差集 0.2 加权，三项与综合默认 0.9，阈值在 `argus-model.json` 的 `coverage` 里配置；低于阈值即 BLOCKED。仅由待确认组合造成的差额按 [待确认事项契约](references/pending-items.md) 在出表阶段提示。矩阵分母只扣 `not_applicable`，`out_of_scope` 与 `unknown` 都算未覆盖，避免把格子推给越界或待确认来抬高覆盖率。量词和集合预期按来源核对，不按词面匹配阻断；口径未定写入待确认事项。BLOCKED 时补用例、补矩阵格，或把没有来源单元链路的编号条款写进 `cases/rule-coverage.json`（`covered_elsewhere`、`duplicate`、`not_applicable`、`out_of_scope`，均需理由）。
-- 差集必须落到 `cases/history-diff.md`，逐条分类缺失、粒度、多余或冲突并说明本轮处置；先对齐行数口径（历史表的「（续）」行不是独立用例）。本项目已有同名功能的历史评审表时必须用 `--previous` 传入，它同时是本轮基线覆盖率的分母来源，也是唯一不受生成者自评影响的外部锤点；并把它写进 `manifest.cases.historyBaseline`，`--phase cases` / `presentation` 会按同一路径复核。
+- 差集必须落到 `cases/history-diff.md`，逐条分类缺失、粒度、多余或冲突并说明本轮处置；先对齐行数口径（历史表的「（续）」行不是独立用例）。本项目已有同名功能的历史评审表时必须用 `--previous` 传入（未显式传入时，`coverage_check.py` 也会自动读取 `manifest.cases.historyBaseline` 或同项目 `runs/` 下同来源/同功能的最新交付件），它同时是本轮基线覆盖率的分母来源，也是唯一不受生成者自评影响的外部锤点；并把它写进 `manifest.cases.historyBaseline`，`--phase cases` / `presentation` 会按同一路径复核。
 - 对照 AC 的 Given/Then 核对测试数据、步骤和断言；原文明确的遗漏补齐。未知、冲突或影响探索发现但未解决的问题写入待确认事项供人工评审，不编造预期。已有实现与规则冲突写观察，不改成正确预期。
 - 同一次 `verify_all.py --cases` 合并后核对断言非空、步骤关联和待确认事项。待确认保留已查证据、业务问题或结论及对用例的影响；分类和重复追踪字段按需填写，不以字数或固定文案阻断。业务预期可判断性通过来源核对及人工评审确认。失败只修受影响分片。
 - 缺步骤、缺断言和 [共享契约](references/shared-contract.md) 的分片归属由 `generation.py` 在 seal 时校验，失败只修受影响分片。真实自动化入口留给脚本阶段绑定。合并、遗漏补齐和确定性校验完成后直接出评审表，人工评审通过即接受执行。
@@ -125,7 +125,7 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 
 交付前必须运行 `python3 <本技能>/../argus/scripts/phase_gate.py <runDir> --phase design --complete`；它通过后才写 design_completed。严禁在 `runDir` 自建批量生成脚本（如 `scripts/build_cases.py`）绕过分片、去重或门禁，也不得手工改写 `manifest.json` 冒充完成；最终交付时须附上该命令的实际 `PASSED` 输出。用例及评审表派发使用 scheduler.prepare/claim/finish，领取和回收自动记录计时。输入与影响探索仍在真实开始/结束边界 stamp；缺失就记 unknown 并保持未完成，不在结束后补打。仅设计终点不要求人工批准、页面地图或 runner discovery。
 
-- 完成：每个场景可追到已确认的 PRD、业务规则或影响义务，全部必需用例有有效断言，范围内义务预期明确且影响门禁通过，`coverage_check.py`、`assertion_check.py`、`notes_check.py` 和 `evidence_check.py` 无未处置缺口且规则-义务、组合矩阵、基线差集三项覆盖率均达标，JSON 与人工评审表一致；`deliverables/` 中恰有一个命名的「功能名称用例(V版本).xlsx」且与 `cases/cases.xlsx` 同字节。
+- 完成：每个场景可追到已确认的 PRD、业务规则或影响义务，全部必需用例有有效断言，范围内义务预期明确且影响门禁通过，`coverage_check.py`、`assertion_check.py` 和 `notes_check.py`（含未闭合跨模块 `handoffs` 闭环校验）无未处置缺口且规则-义务、组合矩阵、基线差集三项覆盖率均达标，JSON 与人工评审表一致；`deliverables/` 中恰有一个命名的「功能名称用例(V版本).xlsx」且与 `cases/cases.xlsx` 同字节。
 - 已有缺口（包括历史评审表对比出的缺失）只允许两种处置：本轮补齐，或由调用方决定不补并在 `coverage-matrix.json`、`history-diff.md` 写明结论与下一轮去向；不追写即视为未完成。
 - 源变更后旧映射失效。
 - 调整范围要记录责任人、时间、理由和原基线指标，不能删失败场景提高覆盖。

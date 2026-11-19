@@ -47,11 +47,6 @@ def section(gaps):
     return {"status": "PASSED" if not gaps else "BLOCKED", "gaps": gaps}
 
 
-def evidence_gate(run, required=False):
-    from evidence_check import check as evidence_check
-    return evidence_check(run, required=required)
-
-
 def case_gates(run, baseline, previous=None, *, for_review=False):
     from assertion_check import check as assertion_check
     from coverage_check import check as coverage_check
@@ -62,7 +57,6 @@ def case_gates(run, baseline, previous=None, *, for_review=False):
         ("coverage", lambda: coverage_check(run, previous, for_review=for_review)),
         ("assertion", lambda: assertion_check(run)),
         ("notes", lambda: notes_check(run, baseline)),
-        ("evidence", lambda: evidence_gate(run, required=True)),
     ):
         captured = io.StringIO()
         try:
@@ -81,6 +75,7 @@ def case_gates(run, baseline, previous=None, *, for_review=False):
 
 
 def draft_gaps(run, source_id):
+    from coverage_check import scenario_granularity_gaps
     from decision_table import TABLE, blocking, load
     from merge_impact_candidates import evidence_errors
     from publish_review import version_status
@@ -117,6 +112,9 @@ def draft_gaps(run, source_id):
         unknown = [item for item in ac_ids if item not in catalog]
         if unknown:
             gaps.append(f"{label}: acIds 不在验收条件里：{unknown}")
+    scenarios = read_json(run / "cases/scenarios.json")
+    if isinstance(scenarios, list):
+        gaps.extend(scenario_granularity_gaps(scenarios))
     try:
         gaps.extend(blocking(load(run, TABLE), run))
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
@@ -262,9 +260,7 @@ def main():
     run = args.run.resolve()
     if args.draft:
         draft = draft_gaps(run, args.source_id)
-        evidence = evidence_gate(run, required=True)
-        draft.extend(evidence.get("gaps") or [])
-        return emit({"mode": "draft", "sections": {"draft": section(draft), "evidence": evidence}})
+        return emit({"mode": "draft", "sections": {"draft": section(draft)}})
     sections = case_gates(run, args.baseline, args.previous, for_review=True)
     if args.cases:
         return emit({"mode": "cases", "sections": sections})

@@ -12,7 +12,7 @@
 - `dimensions[].values` 是该变量在本轮范围内的离散取值或等价类，至少两个且不重复。同一轴使用同一判定口径，取值互斥并覆盖来源规定的范围；数值与时间按规则边界划分。父类别和其子类型不并列成互斥取值。缺失、空值或异常值仅在会影响规则时加入。
 - 固定前置放进 fixture；操作结果写进 `expected`；不影响决策的界面检查单独写场景。三者都不作为额外轴参与相乘。存在不同快照时点或先后顺序时，把条件中的时点写清。
 - `family` 和 `axes` 是可选分类与引用元数据，不增加组合，也不要求逐族声明或补豁免。真正参与相乘的只有 `dimensions` 中的变量及其 `values`。
-- 仅合并有证据表明条件、结果及副作用等价的取值。业务耦合条件分别保留并交叉检查；取值之间有约束时，先保留组合，再按约束裁定，不能把依赖关系当成独立性证明。
+- 仅合并有证据表明条件、结果及副作用等价的取值。业务耦合条件分别保留并交叉检查；取值之间有约束时，先保留组合，再按约束裁定，不能把依赖关系当成独立性证明。**无关轴收敛**：当某个分支的结果与另一条轴完全无关时（如选择「重新发起」时固定从起点重审，不依赖“预测路径是否经过原节点”），对该分支在决策表用通配行收口为代表用例，避免机械相乘产出高度雷同用例；相反，会改变业务路径或副作用的关键子类型（如向前加签与向后加签、流程改节点的不同变更形态）应显式展开。
 
 ### 组合和裁定
 
@@ -80,17 +80,21 @@ python3 <prd-to-cases>/scripts/decision_table.py expand <runDir>
 
 ## 2. 决定探索方式
 
-PRD 输入时，主 Agent 先核对来源采集完成的初步来源清单和变更对象；已有用例输入按外部用例接入建立来源清单。先按 [生产基线规则](impact-analysis.md#冻结生产稳定业务基线) 冻结 `main@SHA` 和 detached worktree，所有 frontend/backend/path-matrix 与影响分析 worker 从同一提交读取源码与契约。该 detached worktree 是只读证据源，禁止编辑、写入、删除、格式化、生成文件、切换分支、提交或执行会改变源码/配置的命令；回执、计划、证据和产物写入 runDir 独占目录。检查以下可定位证据，而非按文件数量或需求标题估计复杂度：
+先根据需求形态与源码情况在 `manifest.json`（或 `cases/impact-analysis.json`）确定 `explorationMode`，避免对独立新需求空转重型全量扫描：
 
-- 变更对象有跨业务模块或服务的调用、读写、事件或契约消费者。
-- 涉及消息、回调、定时任务，或多个写入者对共享状态进行并发、重试与补偿。
-- 多份适用业务规则或接口契约存在冲突，需要分别核查实现和预期。
+| 模式 | 适用场景 | 产物与门禁 |
+|---|---|---|
+| `none`（纯 PRD） | 无源码项目、纯新增独立功能且 PRD 已含完整 AC、或仅需快速出评审表 | 跳过基线 worktree 与代码检索，直接基于 PRD 产出 `impact-analysis.json`（含 `obligations`）与决策表；不要求 `exploration.md` 与 `timing.exploration` |
+| `light`（轻量摸底，默认推荐） | 有源码仓库的常规新需求或局部改动 | 1~2 分钟定向检索只回答两件事：① PRD 提及的“沿用现有规则”现状是什么；② 有哪些跨模块调用方/消费者可能受影响（未闭合线索写入 `handoffs` 并经 `notes_check.py` 强制进入待确认事项）。写简明 `cases/exploration.md` 即可，不强制六维全矩阵与队列计时 |
+| `deep`（深度六维 + 隐式状态机） | 存量核心链路改造、跨模块共享状态/并发/重试/回调/定时任务、资金账务，或 PRD 规则高度缺失冲突 | 冻结 `main@SHA` detached worktree，按对象×六维矩阵 + 隐式状态机扫描执行完整探索、运行 `verify_evidence.py` 与 `assemble_baseline.py impact`，并走 `scheduler.py` 队列计时 |
 
-复杂度用于确定分片边界和工作量，不作为并行开关。至少存在两个可基于当前快照独立读取证据的就绪任务时，按[统一派发规则](../../argus/references/scheduling.md#所有子-agent-的派发规则)并行探索。只有一个就绪任务、单槽位或预算限制时采用单 Agent 并记录原因；依赖证据不足时先继续发现，保留 unknown，不能把未发现当作简单或不相关。暂不可拆分时追踪至可拆分边界，出现独立就绪任务即补位。单 Agent 仍完整执行六维检查。
+`light` 与 `deep` 均按 [生产基线规则](impact-analysis.md#冻结生产稳定业务基线) 只读 `main@SHA` detached worktree，禁止修改源码或切分支；回执、计划与产物写入 `runDir` 独占目录。页面地图与接口路径定位统一后移至第 4.2 阶段（人工评审通过后的脚本生成前），不在设计阶段强制产出前后端证据包或要求用例每步绑定旧代码行号。
+
+在 `deep` 模式下，至少存在两个可基于当前快照独立读取证据的就绪任务时，按[统一派发规则](../../argus/references/scheduling.md#所有子-agent-的派发规则)并行探索。只有一个就绪任务、单槽位或预算限制时采用单 Agent 并记录原因；依赖证据不足时先继续发现，保留 unknown，不能把未发现当作简单或不相关。暂不可拆分时追踪至可拆分边界，出现独立就绪任务即补位。单 Agent 仍完整执行六维检查。
 
 主 Agent 根据来源定位、调用链和任务输出核对依赖相关性、规则支持及义务等价；证据不足先补证据，未决冲突保留待确认，不新增语义评分或重评门禁。
 
-PRD 快照冻结后，来源清单和代码索引并行。代码事实探索默认拆为三个只读 lane：frontend 页面事实、backend 实现事实、variants/contract 变体与 DTO；每个 lane 按文件或业务对象分片，worker 只写独占回执。使用 `scripts/explore_parallel.py plan <baseline> --out <run>/cases/exploration --workers 3` 计算计划并发；实际并发为 `min(3, 就绪 lane 数, 宿主可用槽位, 冻结预算)`。worker 完成后由协调者单独执行 `explore_parallel.py merge`，统一去重、冲突标记并写最终证据，禁止 worker 直接并发写 `frontend-evidence.json`、`backend-evidence.json`、`path-matrix.json` 或 `decision-table.json`。采集只做快照和 sourceUnits；索引只依赖 PRD 原文里的对象、方法和契约名，不等来源提取与清单核对结束。索引墙钟 3 分钟，到点交出已命中的 `文件:行号` 和未命中符号。按下文的基线定位规则取得调用路径和带行号的源码窗口。探索任务在该对象的行号写入任务书之后才派发。清单缺口仍阻断最终冻结。索引和探索派发前运行 `python3 <argus>/scripts/dispatch.py <runConfigPath> generation`，只传它打印的非 null 参数。generation 绑定为宿主已发现的快速模型，effort 取该模型关闭思考的档位；目录里没有关闭档时用它列出的最低档。不在任务书里另写模型名。已派发的 worker 保持原模型。
+索引只依赖 PRD 原文里的对象、方法和契约名，不等来源提取与清单核对结束。索引墙钟 3 分钟，到点交出已命中的 `文件:行号` 和未命中符号。按下文的基线定位规则取得调用路径和带行号的源码窗口。`deep` 模式的探索任务在该对象的行号写入任务书之后才派发。索引和探索派发前运行 `python3 <argus>/scripts/dispatch.py <runConfigPath> generation`，只传它打印的非 null 参数。generation 绑定为宿主已发现的快速模型，effort 取该模型关闭思考的档位；目录里没有关闭档时用它列出的最低档。不在任务书里另写模型名。已派发的 worker 保持原模型。
 
 ### 基线内代码定位
 
@@ -118,9 +122,9 @@ PRD 快照冻结后，来源清单和代码索引并行。代码事实探索默�
 python3 <prd-to-cases>/scripts/generation.py packet --task <taskId> --plan <plan.json> --baseline <基线工作树> --run <runDir> --prd <相对 PRD> --source-id <ID> --out cases/exploration/packets/<taskId>.json
 ```
 
-packet 从 `assemble_baseline.py` 与 `merge_impact_candidates.py` 的同一份常量写出必填字段、ID 规则、`evidenceRef` 的分号字符串形状、`emptyFields`（含 reviewRef、approvalRef 留空的理由）、`copyVerbatim.sources`、窗口原文和一份最小回执。run 里已有 `cases/acs.json` 时，包里带 `acCatalog`；预期已明的义务在这份回执里写 `acIds`，不要等合并后再回填。worker 把回执写到 `packet.output`，然后原样运行 `packet.checkCommand`。失败只改这份回执。`emptyFields` 已冻结，除 `acCatalog` 要求填写的 acIds 外，留空合法，不再询问主 Agent。`windows[].text` 是必要范围的原文，`evidenceRef` 使用其中的字面量，sourceUnits 按实际业务义务组织。全部 worker 返回后运行 `python3 <prd-to-cases>/scripts/merge_impact_candidates.py --stat --plan <plan.json> --run <runDir>`。缺失或 0 字节用同一 packet 重派，再运行合并命令。在途探索任务按「当前独立就绪任务数、宿主实际可用 Agent 槽位、冻结预算允许并发数、显式配置上限（如有）」取最小值，不设固定 2 个上限；三个代码事实 lane 仅是默认分组，业务对象更多时可继续拆分，但同一对象和调用链不得重复派发。计划就绪后接入共享持久队列：
+packet 从 `assemble_baseline.py` 与 `merge_impact_candidates.py` 的同一份常量写出必填字段、ID 规则、`evidenceRef` 的分号字符串形状、`emptyFields`（含 reviewRef、approvalRef 留空的理由）、`copyVerbatim.sources`、窗口原文和一份最小回执。run 里已有 `cases/acs.json` 时，包里带 `acCatalog`；预期已明的义务在这份回执里写 `acIds`，不要等合并后再回填。worker 把回执写到 `packet.output`，然后原样运行 `packet.checkCommand`。失败只改这份回执。`emptyFields` 已冻结，除 `acCatalog` 要求填写的 acIds 外，留空合法，不再询问主 Agent。`windows[].text` 是必要范围的原文，`evidenceRef` 使用其中的字面量，sourceUnits 按实际业务义务组织。全部 worker 返回后运行 `python3 <prd-to-cases>/scripts/merge_impact_candidates.py --stat --plan <plan.json> --run <runDir>`。缺失或 0 字节用同一 packet 重派，再运行合并命令。在途探索任务按「当前独立就绪任务数、宿主实际可用 Agent 槽位、冻结预算允许并发数、显式配置上限（如有）」取最小值，不设固定 2 个上限；同一对象和调用链不得重复派发。计划就绪后接入共享持久队列：
 
-前置探索合并完成后，协调者运行 `merge_source_evidence.py <explorationDir> --out <explorationDir>/evidence-bundle.json`（`explore_parallel.py merge` 会自动执行）。该包绑定 `inputHash`、可选 `baselineSha`，保留冲突、partial、unknown 和未闭合路径；它是影响分析的只读证据索引，不是最终结论。影响分析完成后运行 `impact_coverage.py <runDir> --out <runDir>/cases/exploration/impact-coverage.json`，六维空格、未消费证据和缺少具体理由的 N/A 必须进入补查或待确认事项。旧产物可继续读取，但没有证据包时结果必须标记 `mode: legacy-full-exploration`，不得伪装为复用流程。
+未闭合的跨模块 `handoffs`（`receiver` 为空且含 `question`）必须在 `cases/notes.json` 中以 `impact-analysis.json:<handoffId>` 登记为可展示的待确认事项，由 `notes_check.py` 强制核验闭环。
 
 ```text
 python3 <argus>/scripts/scheduler.py <runDir>/cases/exploration/queue/plan.json <runDir>/cases/exploration/queue/state.json prepare --leases <机器级leases> --source <runDir>/cases/exploration/plan.json --run-id <runId> --host-slots <实际可用槽位> --budget-concurrency <冻结预算允许数>

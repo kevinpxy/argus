@@ -74,16 +74,12 @@ class SliceInputsTest(unittest.TestCase):
 
     def prepared_generation(self):
         sys.path.insert(0, str(SCRIPT.parent))
-        import slice_inputs, merge_source_evidence
-        data = {
-            "frontend-evidence.json": [{"businessObject": "申请", "pageRef": "Page.vue:1", "action": "提交", "handlerRef": "Page.vue:2", "apiRef": "Page.vue:3", "observableRef": "Page.vue:4", "status": "confirmed"}],
-            "backend-evidence.json": [{"api": "POST /apply", "controllerRef": "Controller.java:1", "requestType": "Request", "serviceRef": "Service.java:1", "stateChange": "已提交", "observableRef": "Service.java:2", "status": "confirmed"}],
-            "path-matrix.json": [{"capability": "提交", "variant": "正常", "frontendRefs": ["Page.vue:3"], "backendRefs": ["Controller.java:1"], "status": "confirmed"}],
-            "evidence-scope.json": {"scenarios": [{"scenarioId": "S1", "requiredEvidence": ["frontend", "backend", "path"], "notApplicable": []}]},
-            "decision-table.json": {"schemaVersion": 1, "variables": [{"name": "入口", "values": ["默认"]}], "rows": [{"when": {"入口": "默认"}, "disposition": "covered", "scenarios": ["S1"]}]},
-        }
-        for name, value in data.items(): write(self.root / "cases" / name, value)
-        merge_source_evidence.freeze(self.root, baseline_sha="b" * 64, input_hash="a" * 64)
+        import slice_inputs
+        write(self.root / "cases/decision-table.json", {
+            "schemaVersion": 1,
+            "variables": [{"name": "入口", "values": ["默认"]}],
+            "rows": [{"when": {"入口": "默认"}, "disposition": "covered", "scenarios": ["S1"]}],
+        })
         plan = self.root / "cases/generation/plan.json"
         write(plan, {"schemaVersion": 1, "runId": "run", "phase": "cases", "inputHash": "a" * 64,
                      "baselineHash": "b" * 64, "scenarioIds": ["S1"], "tasks": [{"taskId": "G1",
@@ -92,36 +88,26 @@ class SliceInputsTest(unittest.TestCase):
         report = slice_inputs.build(self.root, plan)
         return plan, report
 
-    def test_generation_packet_freezes_evidence_and_matching_plan_state(self):
+    def test_generation_packet_freezes_plan_state_without_code_evidence_gate(self):
         plan_path, report = self.prepared_generation()
         import generation, slice_inputs
         plan = json.loads(plan_path.read_text()); state_path = plan_path.parent / "state.json"
         state = json.loads(state_path.read_text())
         self.assertEqual(state["planHash"], generation.digest(plan))
         self.assertEqual(report["planHash"], state["planHash"])
-        self.assertIn("frozen/evidence-freeze.json", plan["inputArtifacts"])
+        self.assertIn("frozen/decision-table.json", plan["inputArtifacts"])
         text = (plan_path.parent / "inputs/G1.md").read_text()
-        self.assertIn("Page.vue:3", text)
         self.assertIn("expected≤10", text)
         self.assertEqual(slice_inputs.build(self.root, plan_path)["planHash"], report["planHash"])
         worker = plan_path.parent / "G1/1"; worker.mkdir(parents=True)
         case = {"schemaVersion": 1, "caseId": "C1", "scenarioIds": ["S1"], "title": "提交申请",
                 "suite": "ui", "priority": "P0", "fixtures": [], "reviewStatus": "draft",
-                "steps": [{"id": "s1", "action": "提交申请", "evidenceRefs": ["Page.vue:3", "Controller.java:1"]}],
-                "assertions": [{"stepId": "s1", "expected": "申请已提交"}]}
-        write(worker / "cases.json", [case])
-        with self.assertRaisesRegex(ValueError, "evidence blocked"):
-            generation.seal(plan, state, plan_path.parent, "G1", [])
-        self.assertFalse((worker / "result.json").exists())
-        case["assertions"][0].update(status="not_applicable", reason="文案仅由需求定义，无代码定位")
+                "steps": [{"id": "s1", "action": "提交申请", "evidenceRefs": ["prd.md:1-2"]}],
+                "assertions": [{"stepId": "s1", "expected": "申请已提交", "evidenceRefs": ["prd.md:1-2"]}]}
         write(worker / "cases.json", [case])
         generation.seal(plan, state, plan_path.parent, "G1", [])
         self.assertEqual(generation.evaluate(plan, state, plan_path.parent)["status"], "PASSED")
-        receipt = json.loads((worker / "result.json").read_text())
-        self.assertEqual(receipt["evidenceCheck"], {"status": "PASSED", "gaps": []})
-        source = self.root / "cases/frontend-evidence.json"; source.write_text(source.read_text() + " ")
-        with self.assertRaisesRegex(ValueError, "evidence freeze"):
-            generation.evaluate(plan, state, plan_path.parent)
+        self.assertTrue((worker / "result.json").is_file())
 
     def test_packet_retry_rejects_changed_files_and_stale_state(self):
         plan_path, _ = self.prepared_generation()
@@ -170,7 +156,7 @@ class SliceInputsTest(unittest.TestCase):
         self.assertIn('"group": "填写业务分组"', skeleton_section)
         self.assertNotIn('"group": ""', skeleton_section)
 
-    def test_generation_refuses_missing_obligations_decision_table_or_freeze(self):
+    def test_generation_refuses_missing_obligations_or_decision_table(self):
         import slice_inputs
         plan = self.root / "cases/generation/plan.json"
         write(plan, {"schemaVersion": 1, "runId": "run", "inputHash": "a" * 64, "baselineHash": "b" * 64,
@@ -179,15 +165,21 @@ class SliceInputsTest(unittest.TestCase):
         # 1. Missing decision-table.json
         with self.assertRaisesRegex(ValueError, "decision-table.json"):
             slice_inputs.build(self.root, plan)
-        # 2. Missing evidence freeze/bundle
+        # 2. Empty obligations
         write(self.root / "cases/decision-table.json", {"schemaVersion": 1, "variables": [{"name": "x", "values": ["1"]}], "rows": [{"when": {"x": "1"}, "disposition": "covered", "scenarios": ["S1"]}]})
-        with self.assertRaisesRegex(ValueError, "evidence-freeze.json"):
-            slice_inputs.build(self.root, plan)
-        # 3. Empty obligations
-        write(self.root / "cases/evidence-freeze.json", {"schemaVersion": 1})
         write(self.root / "cases/impact-analysis.json", {"obligations": [], "sourceUnits": [], "checks": []})
         with self.assertRaisesRegex(ValueError, "obligations"):
             slice_inputs.build(self.root, plan)
+
+    def test_notes_markdown_includes_open_handoffs(self):
+        import slice_inputs
+        write(self.root / "cases/impact-analysis.json", {
+            "obligations": [],
+            "handoffs": [{"handoffId": "H1", "receiver": "", "path": "CRM状态展示", "question": "CRM驳回状态是否同步展示？"}],
+        })
+        md = slice_inputs.notes_markdown(self.root, "")
+        self.assertIn("未闭合跨模块探索交接", md)
+        self.assertIn("H1", md)
 
 
 if __name__ == "__main__":

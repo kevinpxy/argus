@@ -61,6 +61,7 @@ THIN = Side(style='thin', color='BFBFBF')
 BORDER = Border(left=THIN, right=THIN, top=THIN, bottom=THIN)
 HEAD_FILL = PatternFill('solid', fgColor='1F3864')
 SLICE_CAP = 4
+GROUP_MAX_WIDTH = 24
 # 条数硬上限之外的内容预算：四条短用例仍是一片；步骤和断言多的用例提前换片。
 SLICE_WEIGHT = 24
 # 评审密度独立于 Excel 的 409 pt 容量；超预算需来源支持的逐字段例外。
@@ -105,8 +106,15 @@ def presentation_issues(content, source, require_group=True):
     for row in content['cases']:
         if require_group:
             group = row.get('group')
+            title = str(row.get('title') or '').strip()
             if not isinstance(group, str) or not group.strip() or group.strip() == '填写业务分组':
                 issues.append(f"{row['caseId']} group: 场景名称不能为空")
+            else:
+                g = group.strip()
+                if title and g == title:
+                    issues.append(f"{row['caseId']} group: 场景名称不能直接照抄用例标题，请归入简短业务模块大类（如「模型开关」「驳回弹窗」「继续审批」）")
+                elif display_width(g) > GROUP_MAX_WIDTH:
+                    issues.append(f"{row['caseId']} group: 场景名称过长（超过 12 个汉字宽度），请压缩为简短业务模块大类以便同组纵向合并")
         density = row.get('densityExceptions') or {}
         if not isinstance(density, dict):
             issues.append(f"{row['caseId']}: densityExceptions 必须按字段记录")
@@ -408,13 +416,16 @@ def normalize(content, source, errors):
     return units
 
 
+def display_width(text):
+    return sum(2 if unicodedata.east_asian_width(ch) in 'WF' else 1 for ch in str(text or ''))
+
+
 def numbered(items):
     return '\n'.join(f'{i}. {text}' for i, text in enumerate(items, 1))
 
 
 def wrapped_lines(text, width):
-    return sum(max(1, ceil(sum(2 if unicodedata.east_asian_width(ch) in 'WF' else 1
-                              for ch in seg) / max(width - 2, 8)))
+    return sum(max(1, ceil(display_width(seg) / max(width - 2, 8)))
                for seg in str(text or '').split('\n'))
 
 
@@ -739,6 +750,9 @@ def main():
     wb = Workbook()
     sheet_rows = render_main(wb, units, source)
     pending = [note for note in notes if disposition(note) in PENDING_DISPOSITIONS]
+    if notes and not pending:
+        print(f'WARNING: 全部 {len(notes)} 条 notes 均为 assumption/resolved_by_code，Excel「待确认事项」工作表为空；'
+              '若需业务确认请改为 needs_confirmation 或 decision')
     render_notes(wb, pending)
     xlsx = out_dir / 'cases.xlsx'
     wb.save(xlsx)

@@ -454,6 +454,7 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(gate.gaps, [])
 
     def test_dispatch_requires_index_windows_per_object(self):
+        self.manifest["explorationMode"] = "deep"
         self.manifest["generation"] = {"planRef": "cases/generation/plan.json"}
         self.write("manifest.json", self.manifest)
         (self.run / "cases/exploration.md").write_text("exploration")
@@ -474,6 +475,22 @@ class LifecycleTests(unittest.TestCase):
         gate = Gate(self.run)
         gate.dispatch()
         self.assertFalse([gap for gap in gate.gaps if "探索计划缺索引窗口" in gap], gate.gaps)
+
+    def test_dispatch_light_and_none_modes_skip_deep_matrix_and_windows(self):
+        self.manifest["explorationMode"] = "light"
+        self.manifest["generation"] = {"planRef": "cases/generation/plan.json"}
+        self.write("manifest.json", self.manifest)
+        (self.run / "cases/exploration.md").write_text("light exploration")
+        self.write("cases/impact-analysis.json", {"schemaVersion": 1, "explorationMode": "light", "obligations": [{"obligationId": "OB1"}]})
+        gate = Gate(self.run)
+        gate._impact_completeness()
+        self.assertEqual(gate.gaps, [])
+        self.manifest["explorationMode"] = "none"
+        self.write("manifest.json", self.manifest)
+        (self.run / "cases/exploration.md").unlink()
+        gate = Gate(self.run)
+        gate._impact_completeness()
+        self.assertEqual(gate.gaps, [])
 
     def test_cases_gate_requires_full_matrix_and_verified_evidence(self):
         self.approve()
@@ -522,6 +539,8 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse([gap for gap in gate.gaps if "六维" in gap or "impact-gaps" in gap], gate.gaps)
 
     def test_presentation_gate_carries_matrix_and_evidence_gaps(self):
+        self.manifest["explorationMode"] = "deep"
+        self.write("manifest.json", self.manifest)
         self.write("cases/impact-analysis.json", {"schemaVersion": 1,
                                                   "objects": [{"objectId": "OBJ-01"}], "checks": []})
         gate = Gate(self.run)
@@ -535,6 +554,8 @@ class LifecycleTests(unittest.TestCase):
         self.assertFalse([gap for gap in gate.gaps if "六维" in gap or "evidence-check" in gap], gate.gaps)
 
     def test_matrix_dimensions_cannot_shrink_below_base(self):
+        self.manifest["explorationMode"] = "deep"
+        self.write("manifest.json", self.manifest)
         self.write("cases/impact-analysis.json", {"schemaVersion": 1, "dimensions": ["data", "permission"],
                                                   "objects": [], "checks": []})
         gate = Gate(self.run)

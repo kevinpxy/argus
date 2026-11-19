@@ -21,6 +21,7 @@ ACCEPTED = {'covered', 'not_applicable', 'out_of_scope', 'unknown', 'gap'}
 SETTLED = {'covered', 'not_applicable', 'out_of_scope'}
 RULE_DISPOSITIONS = {'covered_elsewhere', 'duplicate', 'not_applicable', 'out_of_scope'}
 HARD_CELLS = 400
+MAX_ACS_PER_SCENARIO = 3
 ALLOW_LARGE_FLAG = '--allow-large-matrix'
 
 DEFAULT_THRESHOLDS = {'ruleCoverage': 0.9, 'matrixCoverage': 0.9, 'baselineCoverage': 0.9,
@@ -116,6 +117,104 @@ def expand_cells(data, names):
     return cells, problems
 
 
+def _feature_key(name):
+    text = Path(str(name or '')).stem
+    text = re.sub(r'[(（]V[^)）]*[)）]$', '', text)
+    text = re.sub(r'用例$', '', text)
+    return re.sub(r'\s+', '', text)
+
+
+def _source_hashes(impact):
+    if not isinstance(impact, dict):
+        return set()
+    return {
+        str(src.get('sourceHash')).strip()
+        for src in impact.get('sources') or []
+        if isinstance(src, dict) and str(src.get('sourceHash') or '').strip()
+    }
+
+
+def scenario_granularity_gaps(scenarios, cases=None):
+    """防止把多条互不依赖的 AC 打包进同一场景或用例。"""
+    gaps = []
+    scen_acs = {}
+    oversized_scenarios = set()
+    for scenario in scenarios or []:
+        if not isinstance(scenario, dict):
+            continue
+        sid = scenario.get('scenarioId') or '<no-id>'
+        unique_acs = list(dict.fromkeys(scenario.get('acIds') or []))
+        scen_acs[sid] = unique_acs
+        if len(unique_acs) > MAX_ACS_PER_SCENARIO:
+            oversized_scenarios.add(sid)
+            gaps.append(
+                f'场景 {sid} 打包了 {len(unique_acs)} 条验收标准（上限 {MAX_ACS_PER_SCENARIO}），'
+                '请按「一个标题只回答一个结果」拆分为独立场景与用例')
+    for case in cases or []:
+        if not isinstance(case, dict):
+            continue
+        sids = list(dict.fromkeys(case.get('scenarioIds') or []))
+        if len(sids) <= 1 and any(sid in oversized_scenarios for sid in sids):
+            continue
+        case_acs = list(dict.fromkeys(ac for sid in sids for ac in scen_acs.get(sid, [])))
+        if len(case_acs) > MAX_ACS_PER_SCENARIO:
+            gaps.append(
+                f'用例 {case.get("caseId") or "<no-id>"} 合并了 {len(case_acs)} 条验收标准（上限 {MAX_ACS_PER_SCENARIO}），'
+                '请按「一个标题只回答一个结果」拆分为独立用例')
+    return gaps
+
+
+def resolve_previous(run, previous=None, impact=None):
+    """解析历史评审表：显式参数 > manifest.cases.historyBaseline > 同项目 runs/ 下同源或同名交付件。"""
+    if previous:
+        return Path(previous), 'explicit'
+    manifest = load(run / 'manifest.json', 'manifest.json', required=False) or {}
+    recorded = ((manifest.get('cases') or {}).get('historyBaseline')
+                if isinstance(manifest, dict) else None)
+    if isinstance(recorded, str) and recorded.strip():
+        candidate = Path(recorded.strip())
+        if not candidate.is_absolute():
+            candidate = run / candidate
+        if candidate.is_file():
+            return candidate, 'manifest'
+    if run.parent.name != 'runs':
+        return None, None
+    current_hashes = _source_hashes(impact)
+    feature_keys = {_feature_key(p.name) for p in (run / 'deliverables').glob('*.xlsx')} if (run / 'deliverables').is_dir() else set()
+    for content_path in (run / 'cases/presentation').glob('*/content.json') if (run / 'cases/presentation').is_dir() else []:
+        content = load(content_path, content_path.name, required=False)
+        if isinstance(content, dict) and content.get('title'):
+            feature_keys.add(_feature_key(content['title']))
+    feature_keys.discard('')
+    if not current_hashes and not feature_keys:
+        return None, None
+    current_resolved = run.resolve()
+    candidates = []
+    for sibling in run.parent.iterdir():
+        if not sibling.is_dir() or sibling.resolve() == current_resolved:
+            continue
+        deliv_dir = sibling / 'deliverables'
+        if not deliv_dir.is_dir():
+            continue
+        xlsx_files = sorted(deliv_dir.glob('*.xlsx'))
+        if not xlsx_files:
+            continue
+        matched = False
+        if current_hashes:
+            sib_impact = load(sibling / 'cases/impact-analysis.json', 'impact-analysis.json', required=False)
+            if current_hashes & _source_hashes(sib_impact):
+                matched = True
+        if not matched and feature_keys:
+            matched = any(_feature_key(p.name) in feature_keys for p in xlsx_files)
+        if matched:
+            for xlsx in xlsx_files:
+                if not feature_keys or _feature_key(xlsx.name) in feature_keys or current_hashes:
+                    candidates.append((xlsx.stat().st_mtime, xlsx))
+    if not candidates:
+        return None, None
+    return max(candidates, key=lambda item: item[0])[1], 'auto'
+
+
 def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=False, *, for_review=False):
     cases_dir = run / 'cases'
     acs = load(cases_dir / 'acs.json', 'acs.json')
@@ -144,6 +243,7 @@ def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=Fals
         for sid in case.get('scenarioIds') or []:
             if sid not in scenario_ids:
                 gaps.append(f'{case["caseId"]} 引用未知场景：{sid}')
+    gaps.extend(scenario_granularity_gaps(scenarios, cases))
 
     rule_notes = (load(cases_dir / 'rule-coverage.json', 'cases/rule-coverage.json', required=False) or {}).get('lines') or {}
     for line, note in rule_notes.items():
@@ -194,11 +294,14 @@ def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=Fals
 
     diff_note = None
     baseline_ratio = None
-    if previous:
+    resolved_prev, prev_source = resolve_previous(run, previous, impact)
+    if resolved_prev:
+        if prev_source == 'auto':
+            warnings.append(f'未显式传入 --previous，已自动关联同项目历史评审表：{resolved_prev}')
         try:
-            old = {title_key(t) for t in review_titles(Path(previous))}
+            old = {title_key(t) for t in review_titles(resolved_prev)}
         except Exception as exc:  # noqa: BLE001 - 缺文件、缺表名、格式异常都按读取失败处理
-            gaps.append(f'无法读取历史评审表 {previous}：{exc}')
+            gaps.append(f'无法读取历史评审表 {resolved_prev}：{exc}')
             old = set()
         if old:
             new = {title_key(c['title']) for c in cases}

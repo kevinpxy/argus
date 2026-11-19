@@ -81,6 +81,39 @@ def missing_combination_refs(run_dir, notes):
     return [item['sourceRef'] for item in pending_combinations(run_dir) if item['sourceRef'] not in refs]
 
 
+def open_handoffs(run_dir):
+    impact = read_json(run_dir / 'cases' / 'impact-analysis.json')
+    if not isinstance(impact, dict):
+        return []
+    found = []
+    for row in impact.get('handoffs') or []:
+        if not isinstance(row, dict):
+            continue
+        hid = str(row.get('handoffId') or '').strip()
+        receiver = str(row.get('receiver') or '').strip()
+        question = str(row.get('question') or '').strip()
+        if hid and not receiver and question:
+            found.append({'handoffId': hid, 'question': question})
+    return found
+
+
+def missing_handoff_refs(run_dir, notes):
+    refs = set()
+    for note in notes:
+        if not isinstance(note, dict) or (note.get('disposition') or 'decision') not in PENDING_DISPOSITIONS:
+            continue
+        source_refs = note.get('sourceRefs')
+        if isinstance(source_refs, list):
+            refs.update(ref for ref in source_refs if isinstance(ref, str))
+    missing = []
+    for item in open_handoffs(run_dir):
+        hid = item['handoffId']
+        accepted = {hid, f'impact-analysis.json:{hid}', f'cases/impact-analysis.json:{hid}'}
+        if not (refs & accepted):
+            missing.append(item)
+    return missing
+
+
 def check(run_dir: Path, baseline=None, strict=None) -> dict:
     run_dir = Path(run_dir)
     notes, label, structured = locate(run_dir)
@@ -89,13 +122,18 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
               'notes': len(notes), 'counts': {}, 'gaps': [], 'warnings': []}
     result['gaps'].extend(f'组合未知项必须写进待确认事项：{ref}'
                           for ref in missing_combination_refs(run_dir, notes if structured else []))
+    result['gaps'].extend(
+        f'未闭合跨模块探索交接项必须写进待确认事项：{item["handoffId"]}（{item["question"]}）'
+        for item in missing_handoff_refs(run_dir, notes if structured else [])
+    )
     manifest = read_json(run_dir / 'manifest.json')
     if formal_blocked(manifest) and (
             not structured or not any(is_formal_pending(note) for note in notes)):
         result['gaps'].append('形式化路由 BLOCKED 未进入待确认事项')
+    missing_inputs = ((manifest or {}).get('inputs') or {}).get('missing') or []
+    has_missing_inputs = isinstance(missing_inputs, list) and bool(missing_inputs)
     if not notes:
-        missing_inputs = ((manifest or {}).get('inputs') or {}).get('missing') or []
-        if isinstance(missing_inputs, list) and missing_inputs:
+        if has_missing_inputs:
             result['gaps'].append('manifest.inputs.missing 存在缺失来源但待确认事项为空')
         has_design_flow = ((run_dir / 'cases' / 'generation' / 'plan.json').is_file()
                            or (run_dir / 'cases' / 'presentation').is_dir())
@@ -110,6 +148,7 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
     if isinstance(cases, dict):
         cases = cases.get('cases') or []
     case_ids = {case.get('caseId') for case in cases if isinstance(case, dict)}
+    pending_count = 0
     for index, note in enumerate(notes, 1):
         if not isinstance(note, dict):
             result['gaps'].append(f'notes[{index}]: 不是对象')
@@ -117,6 +156,11 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
         label_text = str(note.get('category') or f'#{index}')
         disposition = note.get('disposition') or 'decision'
         result['counts'][disposition] = result['counts'].get(disposition, 0) + 1
+        if disposition in PENDING_DISPOSITIONS:
+            pending_count += 1
+        if disposition == 'assumption' and (note.get('affectsAcceptance') is True or note.get('blocking') is True):
+            result['gaps'].append(
+                f'{label_text}: 会影响验收或阻塞的事项不能标为 assumption（不进待确认表），请改为 needs_confirmation 或 decision')
         if not str(note.get('question') or note.get('conclusion') or '').strip():
             result['gaps'].append(f'{label_text}: 缺少业务疑问 question')
         evidence = (note.get('evidence') or note.get('evidenceRef') or
@@ -135,6 +179,13 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
                 unknown = [cid for cid in impacted if cid not in case_ids]
                 if unknown:
                     result['gaps'].append(f'{label_text}: impactCaseIds 引用未知用例 {unknown}')
+    if has_missing_inputs and pending_count == 0:
+        result['gaps'].append(
+            'manifest.inputs.missing 存在缺失来源但待确认事项工作表为空（请将对应条目改为 needs_confirmation 或 decision）')
+    elif pending_count == 0:
+        result['warnings'].append(
+            f'全部 {len(notes)} 条记录均标为 assumption/resolved_by_code，Excel「待确认事项」工作表将为空；'
+            '若需业务确认请改为 needs_confirmation 或 decision')
     return result
 
 

@@ -405,6 +405,67 @@ class CoverageCheckTest(unittest.TestCase):
             self.assertEqual(done.returncode, 2)
             self.assertIn("coverage-matrix.json", done.stdout)
 
+    def test_blocks_when_scenario_packs_more_than_three_acs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            extra = [
+                {"acId": f"AC-1-0{i}", "requirementId": "REQ-1", "sourceRef": "cases/sources/prd.md:1", "text": f"规则{i}"}
+                for i in (2, 3, 4)
+            ]
+            build(tmp, extra_ac=extra)
+            write(tmp, "scenarios.json", [{
+                "scenarioId": "SCN-01",
+                "title": "大杂烩场景",
+                "acIds": ["AC-1-01", "AC-1-02", "AC-1-03", "AC-1-04"],
+            }])
+            done = run(tmp)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("打包了 4 条验收标准（上限 3）", done.stdout)
+
+    def test_blocks_when_case_aggregates_more_than_three_acs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            extra = [
+                {"acId": f"AC-1-0{i}", "requirementId": "REQ-1", "sourceRef": "cases/sources/prd.md:1", "text": f"规则{i}"}
+                for i in (2, 3, 4)
+            ]
+            build(tmp, extra_ac=extra)
+            write(tmp, "scenarios.json", [
+                {"scenarioId": "SCN-01", "title": "场景一", "acIds": ["AC-1-01", "AC-1-02"]},
+                {"scenarioId": "SCN-02", "title": "场景二", "acIds": ["AC-1-03", "AC-1-04"]},
+            ])
+            write(tmp, "cases.json", [{
+                "caseId": "CASE-01", "title": "合并用例", "scenarioIds": ["SCN-01", "SCN-02"],
+                "steps": [{"id": "s1", "action": "执行", "kind": "action"}],
+                "assertions": [{"stepId": "s1", "expected": "通过"}],
+            }])
+            done = run(tmp)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("合并了 4 条验收标准（上限 3）", done.stdout)
+
+    def test_auto_resolves_sibling_previous_workbook_by_source_hash(self):
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = Path(tmp) / "runs"
+            prev_run = runs_dir / "run-old"
+            curr_run = runs_dir / "run-new"
+            (prev_run / "deliverables").mkdir(parents=True)
+            build(prev_run)
+            build(curr_run)
+            for target in (prev_run, curr_run):
+                imp = json.loads((target / "cases/impact-analysis.json").read_text(encoding="utf-8"))
+                imp["sources"] = [{"sourceId": "PRD-1", "sourceHash": "same-sha-123"}]
+                write(target, "impact-analysis.json", imp)
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "用例主表"
+            ws.append(["场景名称", "用例标题"])
+            ws.append(["配置", "开关默认关闭"])
+            ws.append(["弹窗", "历史独有用例"])
+            wb.save(prev_run / "deliverables/审批用例(V0.3).xlsx")
+            done = run(curr_run)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("已自动关联同项目历史评审表", done.stdout)
+            self.assertIn("与历史评审表存在差异", done.stdout)
+
 
 class PhaseGateWiringTest(unittest.TestCase):
     """覆盖自检必须由 cases 门禁强制执行，不能只靠 agent 记得跑脚本。"""

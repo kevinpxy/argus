@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from phase_gate import read_json, verify_design_proof
+from phase_gate import read_json, resolve_exploration_mode, verify_design_proof
 
 
 def _non_empty_json_list(path: Path) -> bool:
@@ -90,27 +90,40 @@ def inspect_run(run_dir: Path) -> dict:
         )
     completed.append("acs_extraction")
 
-    if not (run_dir / "cases/exploration.md").is_file() or not (
-        (run_dir / "cases/exploration/evidence-bundle.json").is_file()
-        or (run_dir / "cases/evidence-freeze.json").is_file()
+    mode = resolve_exploration_mode(run_dir, manifest)
+    if mode == "light" and not (run_dir / "cases/exploration.md").is_file():
+        return step(
+            "exploration",
+            f"轻量定向摸底（1~2 分钟）：确认 PRD 提及的既有规则现状与跨模块影响，写入 {run_dir}/cases/exploration.md（纯新增无源码可在 manifest.json 设 explorationMode=none 跳过）",
+            "skills/prd-to-cases/references/impact-exploration.md",
+            ["cases/exploration.md"],
+        )
+    if mode == "deep" and (
+        not (run_dir / "cases/exploration.md").is_file()
+        or not (run_dir / "cases/exploration/evidence-check.json").is_file()
     ):
         missing = []
         if not (run_dir / "cases/exploration.md").is_file():
             missing.append("cases/exploration.md")
-        if not ((run_dir / "cases/exploration/evidence-bundle.json").is_file() or (run_dir / "cases/evidence-freeze.json").is_file()):
-            missing.append("cases/exploration/evidence-bundle.json 或 cases/evidence-freeze.json")
+        if not (run_dir / "cases/exploration/evidence-check.json").is_file():
+            missing.append("cases/exploration/evidence-check.json")
         return step(
             "exploration",
-            f"python3 <prd-to-cases>/scripts/explore_parallel.py plan {run_dir}/baseline --out {run_dir}/cases/exploration --workers 3",
+            f"深度六维探索：python3 <prd-to-cases>/scripts/generation.py packet ... && python3 <prd-to-cases>/scripts/verify_evidence.py {run_dir}/cases/exploration/merged.json --baseline {run_dir}/baseline --run {run_dir}",
             "skills/prd-to-cases/references/impact-exploration.md",
             missing,
         )
     completed.append("exploration")
 
     if not _has_obligations(run_dir / "cases/impact-analysis.json"):
+        cmd = (
+            f"python3 <prd-to-cases>/scripts/assemble_baseline.py impact --run {run_dir} --prd <相对路径> --source-id <ID> --candidates cases/exploration/merged.json"
+            if mode == "deep"
+            else f"汇总来源义务与跨模块 handoffs 写入 {run_dir}/cases/impact-analysis.json（含 explorationMode={mode} 与非空 obligations）"
+        )
         return step(
             "impact_analysis",
-            f"python3 <prd-to-cases>/scripts/assemble_baseline.py impact --run {run_dir} --prd <相对路径> --source-id <ID> --candidates cases/exploration/merged.json",
+            cmd,
             "skills/prd-to-cases/references/impact-analysis.md",
             ["cases/impact-analysis.json (需包含非空 obligations)"],
         )

@@ -105,6 +105,25 @@ class VerifyAllTest(unittest.TestCase):
             self.assertFalse(any("evidence span" in gap for gap in gaps))
             self.assertTrue(any("当场写 acIds" in gap for gap in gaps))
 
+    def test_draft_blocks_oversized_scenario(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = root / "cases"
+            cases.mkdir()
+            (cases / "acs.json").write_text(json.dumps([
+                {"acId": f"AC-{i}", "text": f"规则{i}"} for i in range(1, 5)
+            ]), encoding="utf-8")
+            (cases / "scenarios.json").write_text(json.dumps([
+                {"scenarioId": "SCN-BIG", "acIds": ["AC-1", "AC-2", "AC-3", "AC-4"]}
+            ]), encoding="utf-8")
+            (cases / "impact-analysis.json").write_text(json.dumps({"sources": [], "obligations": []}), encoding="utf-8")
+            (cases / "decision-table.json").write_text("{}", encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), str(root), "--draft"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            gaps = json.loads(result.stdout)["gaps"]
+            self.assertTrue(any("打包了 4 条验收标准" in gap for gap in gaps), gaps)
+
 
 if __name__ == "__main__":
     unittest.main()
