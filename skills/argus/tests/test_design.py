@@ -93,3 +93,48 @@ class DesignCompletionTest(unittest.TestCase):
             self.assertEqual(saved["state"], "design_completed")
             self.assertEqual(saved["runId"], "r")
             self.assertEqual(saved["gates"]["design"]["status"], "PASSED")
+
+    def test_on_demand_formal_gate_skips_when_unused_and_enforces_real_evidence_when_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp).resolve()
+            (run / "manifest.json").write_text(json.dumps({"runId": "r1", "gates": {}}))
+            gate = phase_gate.Gate(run)
+            gate._formal_verification()
+            self.assertEqual(gate.gaps, [])
+
+            # Fake PASSED without formal/results.json is blocked
+            (run / "manifest.json").write_text(json.dumps({
+                "runId": "r1",
+                "gates": {"formalVerification": {"status": "PASSED", "evidenceRef": "formal/results.json"}},
+            }))
+            gate = phase_gate.Gate(run)
+            gate._formal_verification()
+            self.assertTrue(any("formal/results.json" in g for g in gate.gaps), gate.gaps)
+
+            # Real formal/results.json + pending counterexample is blocked until synced to real cases
+            (run / "formal").mkdir()
+            (run / "formal/results.json").write_text(json.dumps({
+                "schemaVersion": 1,
+                "checks": [{"checkId": "c1", "status": "COUNTEREXAMPLE", "tlcExitCode": 12,
+                            "specHash": "abc", "statesDistinct": 6}],
+            }))
+            (run / "cases/formal").mkdir(parents=True)
+            (run / "cases/formal/findings.json").write_text(json.dumps({
+                "schemaVersion": 1,
+                "findings": [{"findingId": "FV-c1", "checkId": "c1", "status": "COUNTEREXAMPLE",
+                              "disposition": "pending_case", "coveredByCaseIds": []}],
+            }))
+            gate = phase_gate.Gate(run)
+            gate._formal_verification()
+            self.assertTrue(any("FV-c1" in g for g in gate.gaps), gate.gaps)
+
+            # Once synced to a real case in cases.json, gate passes
+            (run / "cases/cases.json").write_text(json.dumps([{"caseId": "C-FV-1"}]))
+            (run / "cases/formal/findings.json").write_text(json.dumps({
+                "schemaVersion": 1,
+                "findings": [{"findingId": "FV-c1", "checkId": "c1", "status": "COUNTEREXAMPLE",
+                              "disposition": "new_case_added", "coveredByCaseIds": ["C-FV-1"]}],
+            }))
+            gate = phase_gate.Gate(run)
+            gate._formal_verification()
+            self.assertEqual(gate.gaps, [])

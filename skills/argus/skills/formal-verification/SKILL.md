@@ -1,49 +1,69 @@
 ---
 name: argus-formal-verification
-description: Argus 子技能。按决策路由对事件交错、并发、重试、幂等和状态机执行 TLA+ 模型检查，将反例转换为真实回归用例；不代替真实业务执行。
+description: Argus 按需子技能。在深度代码探索遇到多事件交错、并发、重试、回调或状态机难题时，使用真实 Java+TLC（tlc_runner.py）执行 TLA+ 模型检查，并将反例或未验证结论落地到测试用例与待确认事项。
 ---
 
-# 形式化验证与边界用例
+# 形式化验证与边界用例（按需执行）
 
-先读 [共享契约](../../references/contracts.md) 和 [形式化路由](../../../decision-router/references/formal-routing.md)。由 Argus 或 prd-to-cases 调用，复用冻结角色与预算，不新增模型角色。输入为影响分析中的关联对象、在途状态、已确认义务，以及 AC、候选场景、源码或协议证据、版本和本 run 的 workspacePath。
+先读 [共享契约](../../references/contracts.md) 和 [形式化按需触发准则](../../../decision-router/references/formal-routing.md)。由 Argus 或 prd-to-cases **按需**调用，复用冻结角色与预算。模型、配置、TLC 输出与反例报告全部写本 run 的 `formal/`，项目源码只读。
 
-reasoning 负责性质与边界分析，generation 生成模型和用例，bug_analysis 核查模型偏差与反例归因；按 setup 的冻结角色映射调用，不由主会话冒充缺失角色。
+## 1. 检查并准备真实 TLC 环境
 
-## 1. 确定检查范围
+每次运行前先探测本机 Java 11+ 与 `tla2tools.jar`（纯 Python + Java 独立运行，不依赖第三方插件或 `mise`）：
 
-- 按当前宿主技能目录定位并读取 `pstack:create-formal-verification-skill`，已有模型还读 `pstack:maintain-formal-verification-skill`；TLA+ 结果通过 `pstack:statechart` 解读。按技能名定位当前安装版本，不保存插件缓存绝对路径，不复制其命令或实现。所选依赖缺失标 BLOCKED，保留未覆盖义务。
-- 采用 pstack 的源码映射、故障变体、反例回放和模型漂移检查。Argus 的资产位置与授权优先：模型、配置、故障副本和 harness 全部写本 run 的 `formal/`，项目源码、依赖及项目技能只读。无需为每次验收再安装项目技能。
-- 为每个检查建立稳定 checkId，绑定 acIds、scenarioIds、来源定位及哈希。写一句业务性质和违反后的损害。只选择当前授权范围，不能为了建模扩展业务要求。
-- 有源码时逐个核对状态写入者、事务、锁、读写和外部调用的真实原子边界。无源码时标为需求或协议模型，记录未知实现假设，结论只针对该模型。模型与实现不一致先修正模型，不削弱已确认性质来消除失败。
+```sh
+python3 <本目录>/scripts/tlc_runner.py doctor
+```
 
-## 2. 建模并核对边界
+- 若返回 `NOT_INSTALLED`（缺 `tla2tools.jar`）且允许联网，先安装到 Argus 全局工具缓存目录（约 5MB，跨项目复用，不污染业务仓库）：
+  ```sh
+  python3 <本目录>/scripts/tlc_runner.py install
+  ```
+- 若仍缺 Java 11+、无网络或工具不可用，继续执行下方 `tlc_runner.py run`：脚本会诚实将检查记为 `UNVERIFIED`、`manifest.gates.formalVerification = BLOCKED`，并自动写入 `cases/notes.json` 标明**「形式化未验证」**，禁止假装通过或悄悄改回 `N/A`。
 
-- 写 Init、按真实原子操作拆分的 Next、TypeOK、安全 INVARIANT。按适用性纳入竞争者、请求标识、重复和乱序消息、超时后成功、崩溃恢复、取消与提交交错。不能把业务的检查与写入擅自合成一个原子动作。
-- 活性要求使用 PROPERTY，并记录调度与环境公平性假设，不能把“最终完成”写成某个状态的安全断言。活性检查禁用 SYMMETRY。参考 [TLC 配置](https://github.com/tlaplus/vscode-tlaplus/blob/master/resources/knowledgebase/tlc-config-files.md) 和 [对称性限制](https://dl.tlapl.us/tlatoolbox/doc/model/model-values.html)。
-- 有限常量覆盖 0、1、多个主体或容量的适用边界；记录每个配置、约束、状态上限、时间和内存预算。范围缩小要保留原结果并披露，不能把截断当穷尽。合法终态使用仅在终态启用的停留动作，保持其他状态的死锁检查。
-- 使用已有模型前比较源码及本地改动哈希、PRD、配置、性质与上次同步依据；漂移时按 maintain 技能重建映射，不能直接复用旧通过结论。
+## 2. 编写贴近源码/协议的 TLA+ 模型
 
-## 3. 检查模型并校准性质
+在 `<runDir>/formal/` 下写入 `<checkId>.tla` 与 `<checkId>.cfg`：
 
-- 基线冻结前允许在仓库外运行不接触业务目标的 TLC，作为用例设计分析。运行真实应用、API、数据库以及真实代码的故障回放仍须人工用例评审门禁。直接调用本技能同样受此限制。
-- 读取当前 statechart 技能后执行其真实命令，记录解析后的技能位置、工具版本、完整命令、配置与模型哈希、退出码、原始 TLC 输出及完成状态。图用于理解，不以图是否生成或包装脚本退出 0 判断性质通过。
-- 每项性质分别记录 passed、failed、error 或 blocked。只有指定有限模型完整检查、没有未检查性质、没有反例且模型映射与校准有效，才记 passed。超时、状态截断、缺依赖或未运行保持 blocked；语法和工具执行错误记 error。发现反例即 failed，即使其他性质未完成也保留该反例。
-- 在隔离模型副本移除相关保护或拆开错误的原子步骤，确认每项性质能检出对应故障；标明这是模型校准。正常模型也失败时保留发现，不要求把它改成通过。真实代码变体校准仅在已批准的隔离 harness 中运行，不修改项目。无法校准则性质保持 blocked，不能宣称验证有效。
+- `Init`、按真实原子边界拆分的 `Next`（用具名动作的析取 `ActionA \/ ActionB`，便于反例步进可读）、`TypeOK` 与业务安全 `INVARIANT`（不得把「先查后写」或「两次外部调用」擅自合并成单一原子动作）。
+- 活性要求用 `PROPERTY` 并禁用 `SYMMETRY`；合法终态加 `Done == ... /\ UNCHANGED vars` 避免误报死锁。
+- 建议同时在 `<runDir>/formal/<checkId>_fault.tla` 写一份故意去掉防护（如移除幂等锁/状态校验）的故障副本做校准，证明所写 INVARIANT 确实能抓到问题。
 
-## 4. 把结果转成可执行用例
+## 3. 运行真实 SANY + TLC 检查并提取反例
 
-- 将每条反例写成业务操作序列，记录 action 到源码或协议的映射、初始数据、调度屏障、期望与最终副作用。安全反例记录到违规状态的路径；活性反例保留前缀和循环，有限回放不能独自证明无限活性。
-- 交回 [prd-to-cases](../../../prd-to-cases/SKILL.md) 生成稳定场景与 caseId。即使未发现反例，也从已建模的边界、竞争次序和恢复路径导出适用的真实测试义务，逐项记录已有用例或缺口。模型状态数与路径条数不作为场景分母。
-- 正常冻结与人工评审后，按原 web/mobile/API 路径回放。断言业务结果、持久状态和副作用次数；不能用随机 sleep 声称控制了交错。目标无法控制交错时标 blocked 并记录无法验证的路径。
-- 不能在实现中重现时先核对模型原子性、前置条件和可达性，标为模型偏差或待确认，不能直接发布已确认产品 Bug。真实重现后按 bug-reporter 分类、去重与交付。
-- 冻结后发现新义务，保留原基线指标与结果，按输入变化规则新建 run、更新基线与评审材料并重新评审；不能悄悄改变已批准用例。缺陷回归仍保留原 Bug 和原用例关联。
+在基线冻结或用例生成前，在仓库外运行：
 
-## 5. 留存与汇总
+```sh
+python3 <本目录>/scripts/tlc_runner.py run <runDir> \
+  --spec <runDir>/formal/<checkId>.tla \
+  --config <runDir>/formal/<checkId>.cfg \
+  --check-id <checkId> \
+  --ac-ids AC-1,AC-2 \
+  --scenario-ids SCN-FV-1 \
+  [--fault-spec <runDir>/formal/<checkId>_fault.tla]
+```
 
-将 `formal/results.json` 作为形式化事实来源，外层 `schemaVersion: 1`，含 runId、inputHash、路由记录引用、checks。每项检查记录 checkId、acIds、scenarioIds、caseIds、来源和同步哈希、模型与配置哈希、性质、界限与假设、命令与工具版本、各性质状态、完成证据、故障校准证据、反例引用、真实回放结果引用和未覆盖义务。无法取得的值写 unknown 或明确缺口，不伪造。
+脚本完全自包含完成：
+1. 调用 `tla2sany.SANY` 做语法与语义校验；
+2. 调用 `tlc2.TLC -tool -workers 1 -fp 0 -lncheck final` 穷举状态空间，保存原始输出 `formal/<checkId>/tlc.out`；
+3. 解析 `-tool` 结构化消息，提取真实 `statesDistinct`、`statesGenerated`、违规性质与时序反例轨迹，生成操作步骤说明 `formal/<checkId>/counterexample.md`、`formal/results.json` 与 `cases/formal/findings.json`。
 
-在 `manifest.gates.formalVerification` 记 status、reason 和 evidenceRef 指向 results.json。路由明确不适用为 N/A；未决路由、所选检查未完成、模型反例未解决或回放义务未满足为 BLOCKED。全部所选性质与真实回放义务有通过证据才为 PASSED。用例设计期间可以交付待评审材料，不能提前标最终门禁通过。
+## 4. 把 TLC 结果真正补充到测试用例中
 
-冻结 inputHash 时纳入形式化路由题目版本、所选模型和配置哈希、性质与界限，以及来源映射。这些输入变化时使旧缓存及审批绑定失效，按共享契约新建 run，不修改旧快照。
-
-业务执行结果来自 runner 与 results.json。模型结果不写成业务 attempts，也不新增 formal suite。报告分别列模型界限内结论、真实回放和剩余缺口；形式化门禁 BLOCKED 时全量验收不能通过。
+1. 若检出反例（`COUNTEREXAMPLE`），在生成计划冻结前先同步候选场景，使 `slice_inputs.py` 把反例轨迹自动注入生成任务包 `inputs/<taskId>.md`：
+   ```sh
+   python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --emit-scenarios
+   ```
+2. 生成或复用用例后（`cases/cases.json` 已落地真实步骤与断言），运行：
+   ```sh
+   python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --auto-match
+   # 或显式指定新增/复用：
+   # python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --mark-covered FV-refund-race=CASE-12
+   # python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --reused FV-refund-race=CASE-05
+   ```
+3. 核对结果：
+   - 新增用例：标为 `new_case_added`，反例逐步操作顺序与最终持久化/副作用断言写入 `cases.json` 与评审表；
+   - 已有用例已覆盖：标为 `reused_existing`，记录 `coveredByCaseIds` 不造重复用例；
+   - 未跑起来（`UNVERIFIED` / `ERROR`）：运行 `--emit-notes` 确保在 `cases/notes.json` 与评审表「待确认事项」清晰标明「形式化未验证」。
+4. `phase_gate.py --phase design` 会核对：`formal/results.json` 必须有真实 TLC 退出码与去重状态数，且所有 `COUNTEREXAMPLE` 必须绑定到 `cases/cases.json` 中真实存在的用例，杜绝空壳过关。
+5. 真实应用/API/数据库回放仍须通过第 4.1 人工用例评审门禁后在第 5 阶段执行，不能用随机 `sleep` 替代交错控制。

@@ -33,7 +33,7 @@ Web 与移动端目标配置按 [私有工作区](../setup-argus/references/stor
 
 ## 缺陷修复回归
 
-涉及状态、并发、重试或已有模型的 Bug，先按 [形式化路由](../decision-router/references/formal-routing.md) 核对修复版本与模型漂移。新发现的边界义务按输入变更新建基线并评审，保留原 Bug、原用例和原基线指标；未授权扩展的关联场景报告为范围外缺口。
+涉及并发交错、已有 TLA+ 模型或人工推演难定触发顺序的状态 Bug，按 [按需形式化准则](../decision-router/references/formal-routing.md) 用 `tlc_runner.py` 核对修复版本与模型反例；普通状态 Bug 直接按需求与代码走回归。新发现的边界义务按输入变更新建基线并评审，保留原 Bug、原用例和原基线指标；未授权扩展的关联场景报告为范围外缺口。
 
 1. 读取原 Bug 表、原 run 的 manifest、冻结 PRD/场景/用例、执行结果和证据。确定用户指定的 Bug；未指定时收集本次待回归范围。逐条关联原 Bug ID 或稳定指纹、原 run、caseIds、复现步骤、预期结果及首次失败证据；缺少关键关联或断言时标记该问题 blocked，说明缺口。
 2. 记录修复后的实际应用/服务或代码版本、环境及目标，按 [新 run 复用入口](../setup-argus/SKILL.md#新-run-复用入口) 创建新 runId 并冻结配置和输入指纹，保留原 run。原 PRD、影响分析及全部来源指纹和场景未变时复用原冻结基线与用例；旧 run 缺少影响分析时先补分析，按输入变化处理；输入变化按现行规则重新冻结并保留原始关联。冻结本次选中的 Bug、关联用例和必需矩阵；额外关联场景仅按用户指定范围加入。
@@ -63,7 +63,7 @@ Web 与移动端目标配置按 [私有工作区](../setup-argus/references/stor
 - 此阶段只设计和生成用例，不判断或执行 MySQL 核验；在执行每条用例前再判断是否需要数据库配合。页面地图和 runner discovery 在第 4.2 阶段生成；设计阶段仅记录自动化意图，不为评审交付提前构造地图、安装 runner 或执行目标探测。
 - 用例与脚本按 [共享调度](references/scheduling.md) 规划任务并动态领取，分两阶段、不混批：本阶段**只生成用例**（按 prd-to-cases 的分组契约分配场景，worker 用步骤 TSV 经 emit_cases.py 产出 cases.json，另写 notes.md），脚本等人工评审批准后按批准用例分批生成（见 4.2）。主 Agent 负责依赖核查、宿主调度、失败重派和最终合并；子 Agent 写完分片文件后运行 `generation.py --seal` 生成 result.json。生成失败重派必须先定位范围：只重派失败任务组；若能定位到具体 caseId，worker 只生成失败用例，seal 从上一 attempt 携带已通过用例，禁止整组重跑。生成完整性未通过时交付缺口，全部生成任务完成后才能进入评审表。
 - 调度证据是产物的一部分：代码探索按 [探索分级路由](../prd-to-cases/references/impact-exploration.md#2-决定探索方式) 选择 `none` / `light`（默认）/ `deep`，`light` 与 `deep` 写 `cases/exploration.md`（未闭合的跨模块 `handoffs` 须同步进入 `cases/notes.json`）；生成写 `cases/generation/plan.json`、`state.json` 和每个任务 `result.json`。主会话直接写出 `cases.json` 而无任何任务回执时，产物无效，按 [门禁二](references/gates.md#门禁二并行调度阶段-3进入阶段-4-前必须-passed) BLOCKED。宿主无子 Agent 能力或冻结角色不可调用时保持 BLOCKED，主会话不能冒充。
-- 基线冻结前按 [形式化路由](../decision-router/references/formal-routing.md) 完成路由判定并写入 `acs.json`（必须在 `slice_inputs.py` 冻结生成计划之前，避免冻结后修改触发 `frozenInputDrift`），按需调用 [TLA+ 子技能](skills/formal-verification/SKILL.md)，把模型反例和边界义务交回 prd-to-cases。形式化检查是用例设计分析，真实回放仍走第 4.1 与第 5 阶段。子 Agent 派发后通过完成事件或状态检查接管，禁止使用 `sleep` 轮询空转。
+- **按需形式化验证（非默认必经步骤）**：保留三级代码探索为主链路；仅当 `deep` 探索遇到多事件交错/并发/重试难题且人工推演难定触发顺序，或用户明确要求时，按 [按需形式化准则](../decision-router/references/formal-routing.md) 在 `slice_inputs.py` 冻结生成计划前调用 [TLA+ 子技能](skills/formal-verification/SKILL.md)（运行 `tlc_runner.py run` 与 `sync-cases`），将真实反例轨迹补充到生成用例或标为复用；未跑起来时在 `cases/notes.json` 标明「未验证」。普通需求跳过本步，不强写 `formalRoute` 或空壳 `formal-routing.md`。子 Agent 派发后通过完成事件或状态检查接管，禁止使用 `sleep` 轮询空转。
 - 合并后按 prd-to-cases 第 5 节对照原文补上已明确的遗漏用例及断言。然后按 [评审表生成契约](../prd-to-cases/references/review-table.md) 出评审表并运行 `phase_gate.py --phase presentation`。主表一句一个结论，句式用该契约的扫读例句：前置写当前状态，步骤写谁做什么，路径写「从哪开始、按照哪条链」，记录写成短列表。申请单号、造数标签、读回、第几条、版本号、接口和请求体留在 cases.json。展示检查拒绝这些字样。缺陷探测型用例按 PRD 写断言，不按实测行为写。
 - 按 [待确认事项契约](../prd-to-cases/references/pending-items.md) 登记范围内未决的验收预期、影响分析缺口和未授权关联范围。风险用于评审排序。评审表照常交付，原义务及覆盖分母照常保留。待确认事项影响本轮验收时，解决后才完成冻结并放行全量执行。
 
@@ -114,7 +114,7 @@ Web 与移动端目标配置按 [私有工作区](../setup-argus/references/stor
 
 - 先跑 `phase_gate.py --phase execution`，按下文报告要求交付。`manifest.timing` 用 `timing.py` 在各阶段开始和结束时写入，见 [门禁五](references/gates.md#门禁五计时与报告)，然后运行 `--phase report`。按 [人工用例评审门禁](references/contracts.md#人工用例评审门禁) 在独立结果表同步执行结果，保留冻结的评审材料。
 - 完成并核对交付后，清理本 run 已确认不再使用的临时浏览器 profile、认证状态和缓存；先停止相关进程，保留报告、恢复材料、表格引用的证据及正式交付物。使用 [产物生命周期](references/lifecycle.md) 的清理入口并记录结果；源 spec、回执与已发布文件均为恢复材料，不清理。
-- 汇总 `manifest.gates.formalVerification` 与独立模型结果；所选形式化检查或真实回放未闭环时保持 BLOCKED，业务覆盖达标不能覆盖该缺口。
+- 若本轮按需启用了形式化验证，汇总 `manifest.gates.formalVerification` 与 `formal/results.json`；存在 `UNVERIFIED`、未绑定用例的反例或未闭合回放时保持 BLOCKED，业务覆盖达标不能覆盖该缺口。未启用的普通需求不阻断。
 - 有源码仓库时核对 Git 无本次新增改动，并核对清理结果及表格读回。online/local/both 的完成条件沿用 bug-reporter，未满足接受范围保持部分完成。
 
 ## 恢复
@@ -135,7 +135,7 @@ report.md 从同一 JSON 事实生成，包含：
 - 页面探索、地图复用、失败诊断和脚本修复的预算、次数及耗时；未采集的指标标 unknown。
 - 可用表格路径/链接、测试结论及分别的本地/在线状态；附件必须存在。
 - 人工用例评审开关、门禁状态、审批依据及绑定的输入指纹；等待评审时交付用例，不报告验证完成。
-- 形式化路由依据与概率、门禁状态、模型来源与界限、性质检查和故障校准证据、反例、关联真实用例及回放缺口；未采用时说明理由，模型状态数不计入业务覆盖。
+- 若本轮按需启用了形式化验证，说明触发原因、模型边界、真实 TLC 状态数、反例与新增/复用用例映射或「未验证」状态；未启用时注明「按需未启用（三级探索已明确路径与预期）」，模型状态数不计入业务覆盖。
 - 用例 JSON、人工评审 Excel 与追踪 Markdown 的路径；复用原冻结用例时也在本次 run 生成或复制并核对对应的评审表。执行结果表另列路径及同步状态。
 - AC 覆盖及未覆盖 ID、已确认业务规则、候选路径逐条处置与证据、待确认/未知及受影响用例、代码探索 Agent 数量/范围/失败重派、数据库是否触发及其目标/限量查询摘要/脱敏边界；抽象流程、节点、角色和匿名数据显式标识。
 

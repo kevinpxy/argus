@@ -609,6 +609,9 @@ def main():
                     }
         stage = "report-generation"
         delivery_status = publication_status(config)
+        tla_env = os.environ.get("TLA2TOOLS")
+        tla_default = Path(sources["stateRoot"]) / "tools" / "tla2tools.jar"
+        tla_jar = Path(tla_env).expanduser() if tla_env and Path(tla_env).expanduser().is_file() else (tla_default if tla_default.is_file() else None)
         report = {"schemaVersion": 1, "host": args.host, "testedAt": datetime.now(timezone.utc).isoformat(),
                   "configuredSources": records,
                   "configuredDefault": resolve_declared(records) if args.config and records else {"status": "candidate", "reason": "host must resolve managed/project/env/session precedence", "candidates": records},
@@ -621,7 +624,8 @@ def main():
                   "runConfigHash": hashlib.sha256(snapshot.read_bytes()).hexdigest() if snapshot else None,
                   "roles": {k: {"mode": v.get("mode"), "inherit": v.get("inherit"), "model": public(v.get("model")),
                                 "provider": public(v.get("provider")), "status": "requires-host-verification"} for k, v in config["roles"].items()},
-                  "executables": {k: {"path": shutil.which(k), "status": "found-not-verified" if shutil.which(k) else "not-found"} for k in ["node", "npx", "k6", "sysbench", "docker"]},
+                  "executables": {k: {"path": shutil.which(k), "status": "found-not-verified" if shutil.which(k) else "not-found"} for k in ["node", "npx", "java", "k6", "sysbench", "docker"]},
+                  "formalTools": {"tla2tools": {"path": str(tla_jar) if tla_jar else str(tla_default), "status": "found-not-verified" if tla_jar else "not-found"}},
                   "integrationStatus": "NOT_VERIFIED", "configWritten": str(runtime_path) if args.init and not reused else None,
                   "sessionRunReused": reused}
         if auto_pruned is not None:
