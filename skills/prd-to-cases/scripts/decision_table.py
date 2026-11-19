@@ -140,6 +140,8 @@ def row_errors(row, names, index):
             errors.append(f"{label} 标 covered 但没有场景")
         if not (row.get("expected") or "").strip():
             errors.append(f"{label} 标 covered 但没有 expected：组合的判定结果必须可观察")
+        if "sameOutcome" in row and not explained(row.get("sameOutcome")):
+            errors.append(f"{label} sameOutcome 理由不足（写清为什么省略的无关轴不影响该分支结果）")
     elif not explained(row.get("reason")):
         errors.append(f"{label} {status} 理由不足（写清为什么该组合不受影响）")
     errors.extend(unknown_errors(row, label))
@@ -167,7 +169,7 @@ def default_errors(default, names, index):
     return errors + unknown_errors(default, f"默认口径第 {index + 1} 条")
 
 
-def table_errors(table, cases=None):
+def table_errors(table, cases=None, require_subtype=False):
     errors = axis_errors(table)
     names = names_of(table)
     if errors:
@@ -201,7 +203,7 @@ def table_errors(table, cases=None):
                           f"{[item.get('values') for item in tied]}；补一条更具体的行")
         else:
             errors.append(f"决策表组合未裁定：{combo}；写一行，或用 defaults 给维度级口径")
-    errors.extend(expansion_errors(table, cases))
+    errors.extend(expansion_errors(table, cases, require_subtype=require_subtype))
     errors.extend(borrowed_coverage(table))
     covered = scenarios_of(table)
     if cases is not None:
@@ -299,14 +301,17 @@ def value_homes(table):
     return homes
 
 
-def expansion_errors(table, cases=None):
-    """检查实际声明的展开项；未声明类别不要求补充。"""
+def expansion_errors(table, cases=None, require_subtype=False):
+    """检查实际声明的展开项；启用代码探索时强制要求至少一条 subtype 核查记录。"""
     entries = table.get("expansions")
     if entries is None:
+        if require_subtype:
+            return ["已启用代码探索（存在 cases/exploration.md），decision-table.json 的 expansions 必须包含 subtype 记录（核查存量对象/操作/状态在源码中的枚举或实现子类型）"]
         return []
     if not isinstance(entries, list):
         return ["expansions 必须是数组"]
-    by_kind, errors = {}, []
+    seen_keys, valid_entries, errors = set(), [], []
+    has_subtype = False
     for index, entry in enumerate(entries):
         if not isinstance(entry, dict):
             errors.append(f"展开项第 {index + 1} 条不是对象")
@@ -315,17 +320,25 @@ def expansion_errors(table, cases=None):
         if kind not in EXPANSIONS:
             errors.append(f"展开项第 {index + 1} 条 kind 非法：{kind}（可用：{'、'.join(EXPANSIONS)}）")
             continue
-        if kind in by_kind:
-            errors.append(f"展开项重复：{kind}")
+        if kind == "subtype":
+            has_subtype = True
+        subject = (entry.get("parent") or entry.get("object") or entry.get("target")
+                   or f"{entry.get('choice')}:{entry.get('cause')}" if not entry.get("waiver") else "")
+        dedup_key = (kind, str(subject).strip())
+        if dedup_key in seen_keys:
+            errors.append(f"展开项重复：{kind}" + (f"（{dedup_key[1]}）" if dedup_key[1] else ""))
             continue
-        by_kind[kind] = entry
+        seen_keys.add(dedup_key)
+        valid_entries.append((kind, entry))
+    if require_subtype and not has_subtype:
+        errors.append("已启用代码探索（存在 cases/exploration.md），decision-table.json 的 expansions 必须包含 subtype 记录（核查存量对象/操作/状态在源码中的枚举或实现子类型）")
     homes = value_homes(table)
     known = scenario_ids(cases) if cases is not None else None
     checkers = {"surface": lambda entry: surface_errors(entry, known),
                 "subtype": lambda entry: subtype_errors(entry, homes),
                 "both-arms": lambda entry: both_arms_errors(entry, table),
                 "identity": lambda entry: identity_errors(entry, homes)}
-    for kind, entry in by_kind.items():
+    for kind, entry in valid_entries:
         waiver = entry.get("waiver")
         if explained(waiver):
             continue
@@ -431,25 +444,33 @@ def identity_errors(entry, homes):
 
 
 def borrowed_coverage(table):
-    """一个场景不能同时证明同轴的互斥取值，覆盖必须对应实际测试条件。"""
+    """一个场景不能无依据同时顶替同轴的互斥取值；仅当显式声明 sameOutcome 收敛无关轴时放行该被省略轴。"""
     cells, _ = cells_of(table)
     candidates = list(table.get("rows") or []) + list(table.get("defaults") or [])
     by_scenario = {}
+    exempt_axes = {}
     for cell in cells:
         if cell.get("status") != "covered":
             continue
         source = pick(cell["values"], candidates) or {}
+        omitted = set(names_of(table)) - set((source.get("values") or {}).keys())
+        allow_omitted = explained(source.get("sameOutcome"))
         for scenario_id in source.get("scenarios") or []:
             by_scenario.setdefault(scenario_id, []).append(cell["values"])
+            if allow_omitted and omitted:
+                exempt_axes.setdefault(scenario_id, set()).update(omitted)
     errors = []
     for scenario_id, combos in sorted(by_scenario.items()):
+        allowed = exempt_axes.get(scenario_id, set())
         for name in names_of(table):
+            if name in allowed:
+                continue
             present = sorted({combo.get(name) for combo in combos if combo.get(name) is not None})
             if len(present) <= 1:
                 continue
             errors.append(
                 f"场景 {scenario_id} 同时覆盖互斥取值 {name}={'、'.join(present)}；"
-                f"每个取值单独写场景，用例里要做这个取值对应的操作和结果")
+                f"每个取值单独写场景，或在该行声明 sameOutcome 说明为什么轴「{name}」不影响该分支结果")
             break
     return errors
 
@@ -506,11 +527,17 @@ def matrix(table, mapping):
 
 def blocking(table, run=None):
     cases = None
-    path = Path(run) / "cases/cases.json" if run else None
-    if path is not None and path.is_file():
-        data = json.loads(path.read_text(encoding="utf-8"))
-        cases = data.get("cases") if isinstance(data, dict) else data
-    return table_errors(table, cases)
+    require_subtype = False
+    if run:
+        run_path = Path(run)
+        path = run_path / "cases/cases.json"
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            cases = data.get("cases") if isinstance(data, dict) else data
+        manifest = load(run_path, "manifest.json", required=False) or {}
+        if (run_path / "cases/exploration.md").is_file() and manifest.get("explorationMode") != "none":
+            require_subtype = True
+    return table_errors(table, cases, require_subtype=require_subtype)
 
 
 def command_check(run):

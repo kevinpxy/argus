@@ -49,6 +49,7 @@ from math import ceil
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.worksheet.datavalidation import DataValidation
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from notes_check import PENDING_DISPOSITIONS
 
 RESULTS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
@@ -66,7 +67,7 @@ GROUP_MAX_WIDTH = 24
 SLICE_WEIGHT = 24
 # 评审密度独立于 Excel 的 409 pt 容量；超预算需来源支持的逐字段例外。
 # 行数上限取自人工评审能扫读的标准表：前置 4 行、步骤 5 行、预期 10 行
-# （预期含「从哪开始 + 流转记录」列表）。再长就拆用例，不靠例外堆进一行。
+# （预期含「结果结论 + 状态/记录短列表」）。再长就拆用例，不靠例外堆进一行。
 REVIEW_LINE_BUDGET = {
     'title': (WIDTH_MAIN[1], 2), 'fixtures': (WIDTH_MAIN[2], 4),
     'steps': (WIDTH_MAIN[3], 5), 'expected': (WIDTH_MAIN[4], 10),
@@ -112,7 +113,7 @@ def presentation_issues(content, source, require_group=True):
             else:
                 g = group.strip()
                 if title and g == title:
-                    issues.append(f"{row['caseId']} group: 场景名称不能直接照抄用例标题，请归入简短业务模块大类（如「模型开关」「驳回弹窗」「继续审批」）")
+                    issues.append(f"{row['caseId']} group: 场景名称不能直接照抄用例标题，请归入简短业务模块大类（如「配置开关」「表单校验」「状态流转」）")
                 elif display_width(g) > GROUP_MAX_WIDTH:
                     issues.append(f"{row['caseId']} group: 场景名称过长（超过 12 个汉字宽度），请压缩为简短业务模块大类以便同组纵向合并")
         density = row.get('densityExceptions') or {}

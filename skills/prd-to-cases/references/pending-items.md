@@ -13,7 +13,7 @@
 最小示例：
 
 ```json
-{"question":"转办后待办归谁？", "evidence":"已查转办契约，未规定再次提交的归属", "impact":"决定再次提交后待办归属断言"}
+{"question":"任务转派后再次提交的待办归谁？", "evidence":"已查既有规则文档，未规定转派后再次提交的归属", "impact":"决定再次提交后任务归属断言"}
 ```
 
 现有 `sourceRefs`、`searchedRefs`、`evidenceRef` 可继续作为证据；`action`、`conclusion`、`basis`、`impactCaseIds` 可继续说明影响。`disposition` 决定是否展示在 Excel「待确认事项」工作表：

@@ -94,7 +94,7 @@ def inspect_run(run_dir: Path) -> dict:
     if mode == "light" and not (run_dir / "cases/exploration.md").is_file():
         return step(
             "exploration",
-            f"轻量定向摸底（1~2 分钟）：确认 PRD 提及的既有规则现状与跨模块影响，写入 {run_dir}/cases/exploration.md（纯新增无源码可在 manifest.json 设 explorationMode=none 跳过）",
+            f"轻量定向摸底（1~2 分钟回答三问：① PRD 提及的既有规则现状；② PRD 存量对象/动作/状态在源码中的枚举或子类型，后续须记入 decision-table.json 的 expansions[kind=subtype]；③ 跨模块消费者 handoffs），写入 {run_dir}/cases/exploration.md（纯新增无源码可在 manifest.json 设 explorationMode=none 跳过）",
             "skills/prd-to-cases/references/impact-exploration.md",
             ["cases/exploration.md"],
         )

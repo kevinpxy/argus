@@ -352,6 +352,45 @@ class CheckTest(unittest.TestCase):
         result = run(self.root)
         self.assertEqual(result.returncode, 0, result.stdout)
 
+    def test_exploration_run_requires_subtype_in_expansions_and_allows_multiple_subtypes(self):
+        data = _closed()
+        data["expansions"] = [{"kind": "surface", "waiver": "无界面展开"}]
+        write(self.root, "decision-table.json", data)
+        (Path(self.root) / "cases/exploration.md").write_text("# 轻量探索\n", encoding="utf-8")
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertTrue(any("必须包含 subtype 记录" in e for e in json.loads(blocked.stdout)["errors"]))
+
+        # Multiple subtype entries for different parent concepts can coexist
+        data["expansions"].extend([
+            {"kind": "subtype", "parent": "原审批人", "evidence": "检索无命中：原审批人无细分枚举"},
+            {"kind": "subtype", "parent": "转办接手人", "evidence": "检索无命中：转办无细分枚举"},
+        ])
+        write(self.root, "decision-table.json", data)
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
+    def test_same_outcome_converges_irrelevant_axis_on_covered_row(self):
+        write(self.root, "decision-table.json", {
+            "schemaVersion": 1,
+            "dimensions": [
+                {"name": "方式", "values": ["重新发起", "继续审批"]},
+                {"name": "路径", "values": ["经过原节点", "不经过原节点"]},
+            ],
+            "rows": [
+                {"values": {"方式": "重新发起"}, "status": "covered",
+                 "scenarios": ["SCN-RESTART"], "expected": "从流程起点重新审批",
+                 "sameOutcome": "选择重新发起时固定从流程起点重新审批，结果与预测路径是否经过原节点无关"},
+                {"values": {"方式": "继续审批", "路径": "经过原节点"}, "status": "covered",
+                 "scenarios": ["SCN-CONT-PASS"], "expected": "从当前驳回节点继续审批"},
+                {"values": {"方式": "继续审批", "路径": "不经过原节点"}, "status": "covered",
+                 "scenarios": ["SCN-CONT-MISS"], "expected": "提示并从流程起点重新审批"},
+            ],
+        })
+        res = run(self.root)
+        self.assertEqual(res.returncode, 0, res.stdout)
+        self.assertEqual(json.loads(res.stdout)["counts"]["covered"], 4)
+
 
 def _closed():
     return table([row("原审批人", "重新发起", scenarios=["SCN-01"], expected="出现两种方式"),
