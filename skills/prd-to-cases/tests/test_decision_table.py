@@ -391,6 +391,267 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout)
         self.assertEqual(json.loads(res.stdout)["counts"]["covered"], 4)
 
+    def test_subtype_with_code_evidence_must_enumerate_values_even_with_same_outcome(self):
+        data = _closed()
+        data["expansions"] = [
+            {"kind": "subtype", "parent": "执行方式", "evidence": "Handler.java:18",
+             "sameOutcome": "本需求下行为一致"},
+        ]
+        write(self.root, "decision-table.json", data)
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertTrue(any("必须至少列出 2 个子类型 values" in e for e in json.loads(blocked.stdout)["errors"]))
+
+        data["expansions"][0]["values"] = ["模式一", "模式二"]
+        write(self.root, "decision-table.json", data)
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
+    def test_same_outcome_must_justify_every_omitted_axis(self):
+        base = {
+            "schemaVersion": 1,
+            "dimensions": [
+                {"name": "触发方式", "values": ["自动", "手动"]},
+                {"name": "网络条件", "values": ["正常", "弱网"]},
+                {"name": "主体类型", "values": ["个人", "企业"]},
+            ],
+            "rows": [
+                {"values": {"触发方式": "自动"}, "status": "covered",
+                 "scenarios": ["SCN-AUTO"], "expected": "按默认配置触发",
+                 "sameOutcome": "自动触发时固定按默认配置执行，与网络条件无关"},
+                {"values": {"触发方式": "手动"}, "status": "covered",
+                 "scenarios": ["SCN-MAN"], "expected": "由操作人手工确认",
+                 "sameOutcome": {"网络条件": "本地校验不依赖网络", "主体类型": "同一入口无主体分支"}},
+            ],
+        }
+        write(self.root, "decision-table.json", base)
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertTrue(any("主体类型" in e for e in json.loads(blocked.stdout)["errors"]))
+
+        base["rows"][0]["sameOutcome"] = {
+            "网络条件": "自动触发前已完成同步，不依赖网络条件",
+            "主体类型": "系统调度不区分主体类型",
+        }
+        write(self.root, "decision-table.json", base)
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
+    def test_subtypes_json_reconciles_and_forbids_collapsing_flow_subtypes(self):
+        write(self.root, "exploration/subtypes.json", {
+            "schemaVersion": 1,
+            "subtypes": [
+                {"parent": "执行模式", "values": ["模式A", "模式B"], "evidence": "ModeEnum.java:10", "differsIn": "flow_or_state"}
+            ],
+        })
+        data = {
+            "schemaVersion": 1,
+            "dimensions": [{"name": "开关", "values": ["开", "关"]}],
+            "rows": [
+                {"values": {"开关": "开"}, "status": "covered", "scenarios": ["SCN-1"], "expected": "按开处理"},
+                {"values": {"开关": "关"}, "status": "covered", "scenarios": ["SCN-2"], "expected": "按关处理"},
+            ],
+            "expansions": [],
+        }
+        write(self.root, "decision-table.json", data)
+        missing_res = run(self.root)
+        self.assertEqual(missing_res.returncode, 2, missing_res.stdout)
+        self.assertIn("未在 decision-table.json", missing_res.stdout)
+
+        # Trying to dismiss flow_or_state subtype with sameOutcome blocks
+        data["expansions"] = [
+            {"kind": "subtype", "parent": "执行模式", "values": ["模式A", "模式B"],
+             "evidence": "ModeEnum.java:10", "sameOutcome": "强行忽略差异"},
+        ]
+        write(self.root, "decision-table.json", data)
+        hidden_res = run(self.root)
+        self.assertEqual(hidden_res.returncode, 2, hidden_res.stdout)
+        self.assertIn("禁止在 subtype 中用 sameOutcome 隐藏", hidden_res.stdout)
+
+        # Expanding into dimensions passes
+        data["dimensions"].append({"name": "执行模式", "values": ["模式A", "模式B"]})
+        data["expansions"][0].pop("sameOutcome")
+        data["rows"] = [
+            {"values": {"开关": "开", "执行模式": "模式A"}, "status": "covered", "scenarios": ["SCN-1A"], "expected": "按模式A流转"},
+            {"values": {"开关": "开", "执行模式": "模式B"}, "status": "covered", "scenarios": ["SCN-1B"], "expected": "按模式B流转"},
+            {"values": {"开关": "关"}, "status": "covered", "scenarios": ["SCN-2"], "expected": "按关处理",
+             "guardBranch": True, "sameOutcome": {"执行模式": "开关关闭时不进入执行模式选择"}},
+        ]
+        write(self.root, "decision-table.json", data)
+        ok_res = run(self.root)
+        self.assertEqual(ok_res.returncode, 0, ok_res.stdout)
+
+    def test_subject_axis_cannot_be_collapsed_without_guard_branch(self):
+        table_data = {
+            "schemaVersion": 1,
+            "dimensions": [
+                {"name": "开关", "values": ["开", "关"]},
+                {"name": "操作主体", "family": "subject", "values": ["主角色", "代理角色"]},
+            ],
+            "rows": [
+                {"values": {"开关": "关"}, "status": "covered", "scenarios": ["SCN-OFF"], "expected": "关闭态统一处理",
+                 "guardBranch": True, "sameOutcome": {"操作主体": "功能未启用前不区分主体"}},
+                {"values": {"开关": "开"}, "status": "covered", "scenarios": ["SCN-ON"], "expected": "开启态处理",
+                 "sameOutcome": {"操作主体": "试图吞掉代理角色"}},
+            ],
+        }
+        write(self.root, "decision-table.json", table_data)
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn("未标 guardBranch=true", blocked.stdout)
+
+        table_data["rows"] = [
+            table_data["rows"][0],
+            {"values": {"开关": "开", "操作主体": "主角色"}, "status": "covered", "scenarios": ["SCN-ON-1"], "expected": "主角色处理并留痕"},
+            {"values": {"开关": "开", "操作主体": "代理角色"}, "status": "covered", "scenarios": ["SCN-ON-2"], "expected": "代理角色处理并留痕"},
+        ]
+        write(self.root, "decision-table.json", table_data)
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
+    def test_subtype_value_map_forbids_many_to_one_collapse_and_locks_parent_axis(self):
+        write(self.root, "exploration/subtypes.json", {
+            "schemaVersion": 1,
+            "subtypes": [
+                {"parent": "TaskSignMode", "values": ["BEFORE", "AFTER"],
+                 "evidence": "SignMode.java:10", "differsIn": "flow_or_state"}
+            ],
+        })
+        # 1. Many-to-one collapse via valueMap (both codes mapped to same single value) -> BLOCKED
+        bad = {
+            "schemaVersion": 1,
+            "dimensions": [
+                {"name": "开关", "values": ["关", "开"]},
+                {"name": "操作主体", "values": ["主审批人", "子任务处理人"]},
+            ],
+            "rows": [
+                {"values": {"开关": "关"}, "status": "covered", "scenarios": ["SCN-OFF"], "expected": "关闭态统一处理",
+                 "guardBranch": True, "sameOutcome": {"操作主体": "开关关闭前不涉及操作主体"}},
+                {"values": {"开关": "开", "操作主体": "主审批人"}, "status": "covered", "scenarios": ["SCN-1"], "expected": "主审批人结果"},
+                {"values": {"开关": "开", "操作主体": "子任务处理人"}, "status": "covered", "scenarios": ["SCN-2"], "expected": "子任务结果"},
+            ],
+            "expansions": [
+                {"kind": "subtype", "parent": "TaskSignMode", "values": ["BEFORE", "AFTER"],
+                 "evidence": "SignMode.java:10", "valueMap": {"BEFORE": "子任务处理人", "AFTER": "子任务处理人"}},
+            ],
+        }
+        write(self.root, "decision-table.json", bad)
+        collapsed = run(self.root)
+        self.assertEqual(collapsed.returncode, 2, collapsed.stdout)
+        self.assertIn("mapped_values<2", collapsed.stdout)
+
+        # 1b. Three codes collapsed onto only two dimension values -> BLOCKED with 多对一折叠
+        write(self.root, "exploration/subtypes.json", {
+            "schemaVersion": 1,
+            "subtypes": [
+                {"parent": "TaskSignMode", "values": ["BEFORE", "AFTER", "MIXED"],
+                 "evidence": "SignMode.java:10", "differsIn": "flow_or_state"}
+            ],
+        })
+        bad_partial = {
+            "schemaVersion": 1,
+            "dimensions": [
+                {"name": "开关", "values": ["关", "开"]},
+                {"name": "操作主体", "values": ["主审批人", "前序子任务", "后序子任务"]},
+            ],
+            "rows": [
+                {"values": {"开关": "关"}, "status": "covered", "scenarios": ["SCN-OFF"], "expected": "关闭态统一处理",
+                 "guardBranch": True, "sameOutcome": {"操作主体": "开关关闭前不涉及操作主体"}},
+                {"values": {"开关": "开", "操作主体": "主审批人"}, "status": "covered", "scenarios": ["SCN-1"], "expected": "主审批人结果"},
+                {"values": {"开关": "开", "操作主体": "前序子任务"}, "status": "covered", "scenarios": ["SCN-2"], "expected": "前序子任务结果"},
+                {"values": {"开关": "开", "操作主体": "后序子任务"}, "status": "covered", "scenarios": ["SCN-3"], "expected": "后序子任务结果"},
+            ],
+            "expansions": [
+                {"kind": "subtype", "parent": "TaskSignMode", "values": ["BEFORE", "AFTER", "MIXED"],
+                 "evidence": "SignMode.java:10", "valueMap": {"BEFORE": "前序子任务", "AFTER": "后序子任务", "MIXED": "后序子任务"}},
+            ],
+        }
+        write(self.root, "decision-table.json", bad_partial)
+        partial_collapsed = run(self.root)
+        self.assertEqual(partial_collapsed.returncode, 2, partial_collapsed.stdout)
+        self.assertIn("多对一折叠", partial_collapsed.stdout)
+
+        write(self.root, "exploration/subtypes.json", {
+            "schemaVersion": 1,
+            "subtypes": [
+                {"parent": "TaskSignMode", "values": ["BEFORE", "AFTER"],
+                 "evidence": "SignMode.java:10", "differsIn": "flow_or_state"}
+            ],
+        })
+
+        # 2. Proper 1-to-1 refinement into parent dimension + attempt to swallow via sameOutcome -> BLOCKED
+        refined = {
+            "schemaVersion": 1,
+            "dimensions": [
+                {"name": "开关", "values": ["关", "开"]},
+                {"name": "操作主体", "values": ["主审批人", "前序子任务", "后序子任务"]},
+            ],
+            "rows": [
+                {"values": {"开关": "关"}, "status": "covered", "scenarios": ["SCN-OFF"], "expected": "关闭态统一处理",
+                 "sameOutcome": {"操作主体": "漏标 guardBranch 尝试吞并子类型轴"}},
+                {"values": {"开关": "开", "操作主体": "主审批人"}, "status": "covered", "scenarios": ["SCN-1"], "expected": "主审批人结果"},
+                {"values": {"开关": "开", "操作主体": "前序子任务"}, "status": "covered", "scenarios": ["SCN-2"], "expected": "前序子任务结果"},
+                {"values": {"开关": "开", "操作主体": "后序子任务"}, "status": "covered", "scenarios": ["SCN-3"], "expected": "后序子任务结果"},
+            ],
+            "expansions": [
+                {"kind": "subtype", "parent": "TaskSignMode", "values": ["BEFORE", "AFTER"],
+                 "evidence": "SignMode.java:10", "valueMap": {"BEFORE": "前序子任务", "AFTER": "后序子任务"}},
+            ],
+        }
+        write(self.root, "decision-table.json", refined)
+        swallowed = run(self.root)
+        self.assertEqual(swallowed.returncode, 2, swallowed.stdout)
+        self.assertIn("未标 guardBranch=true", swallowed.stdout)
+
+        # 3. Marking true guardBranch passes
+        refined["rows"][0]["guardBranch"] = True
+        write(self.root, "decision-table.json", refined)
+        ok = run(self.root)
+        self.assertEqual(ok.returncode, 0, ok.stdout)
+
+    def test_decision_table_blocks_same_flow_subtypes_when_baseline_branches_exist(self):
+        baseline = Path(self.root) / "baseline"
+        (baseline / "enums").mkdir(parents=True)
+        (baseline / "svc").mkdir(parents=True)
+        (baseline / "enums/RouteModeEnum.java").write_text(
+            "public enum RouteModeEnum {\n  DIRECT,\n  REROUTE\n}\n", encoding="utf-8"
+        )
+        (baseline / "svc/RouteService.java").write_text(
+            "public class RouteService {\n"
+            "  void handle(RouteModeEnum m) {\n"
+            "    if (m == RouteModeEnum.DIRECT) {\n      go();\n    } else if (m == RouteModeEnum.REROUTE) {\n      reroute();\n    }\n"
+            "  }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (Path(self.root) / "cases").mkdir(parents=True, exist_ok=True)
+        (Path(self.root) / "cases/exploration.md").write_text("检查 svc/RouteService.java:2-6\n", encoding="utf-8")
+        write(self.root, "exploration/subtypes.json", {
+            "schemaVersion": 1,
+            "subtypes": [{
+                "parent": "RouteModeEnum", "values": ["DIRECT", "REROUTE"],
+                "evidence": "enums/RouteModeEnum.java:1",
+                "usageSites": ["svc/RouteService.java:3"],
+                "differsIn": "same_flow",
+                "sameFlowReason": "试图声称两条路径完全等价无需展开",
+            }],
+        })
+        write(self.root, "decision-table.json", {
+            "schemaVersion": 1,
+            "dimensions": [{"name": "开关", "values": ["开", "关"]}],
+            "rows": [
+                {"values": {"开关": "开"}, "status": "covered", "scenarios": ["S1"], "expected": "开结果"},
+                {"values": {"开关": "关"}, "status": "covered", "scenarios": ["S2"], "expected": "关结果"},
+            ],
+            "expansions": [
+                {"kind": "subtype", "parent": "RouteModeEnum", "values": ["DIRECT", "REROUTE"],
+                 "evidence": "enums/RouteModeEnum.java:1", "sameOutcome": "强行忽略分支"},
+            ],
+        })
+        res = run(self.root)
+        self.assertEqual(res.returncode, 2, res.stdout)
+        self.assertIn("存在控制流/状态分支", res.stdout)
+
 
 def _closed():
     return table([row("原审批人", "重新发起", scenarios=["SCN-01"], expected="出现两种方式"),

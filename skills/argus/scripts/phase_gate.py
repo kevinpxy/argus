@@ -33,9 +33,12 @@ DESIGN_PROOF_ARTIFACTS = (
     "cases/impact-analysis.json",
     "cases/decision-table.json",
     "cases/coverage-matrix.json",
+    "cases/exploration/subtypes.json",
     "cases/exploration/evidence-check.json",
     "cases/generation/plan.json",
     "cases/generation/state.json",
+    "formal/results.json",
+    "cases/formal/findings.json",
 )
 
 
@@ -163,13 +166,7 @@ class Gate:
         for name, result in case_gates(self.run_dir, None).items():
             self.gaps.extend(f"{name}: {gap}" for gap in result["gaps"])
         self.presentation_delivery()
-        formal = (self.manifest or {}).get("gates", {}).get("formalVerification", {})
-        self.need(formal.get("status") in {"PASSED", "N/A"}, "形式化路由未完成")
-        refs = formal.get("evidenceRef") or []
-        refs = [refs] if isinstance(refs, str) else refs
-        self.need(bool(refs), "缺少形式化路由证据")
-        for ref in refs:
-            self.need_file(ref, "形式化路由证据不存在")
+        self._formal_verification()
         from datetime import datetime
         from timing import gaps as timing_gaps
         for gap in timing_gaps(self.run_dir, self.manifest or {})[0]:
@@ -367,6 +364,23 @@ class Gate:
         if not isinstance(impact, dict):
             self.gaps.append("缺少 cases/impact-analysis.json（影响分析未冻结）")
             return
+        if mode == "light":
+            from subtype_probe import verify_subtypes
+            subtypes_path = next(
+                (self.run_dir / rel for rel in ("cases/exploration/subtypes.json", "cases/exploration/subtype-findings.json")
+                 if (self.run_dir / rel).is_file()),
+                None,
+            )
+            if not self.need(subtypes_path is not None, "缺少 cases/exploration/subtypes.json（light 探索必须落盘存量代码枚举/子类型清单以便与决策表对账）"):
+                return
+            try:
+                subtypes_doc = read_json(subtypes_path)
+            except ValueError as exc:
+                self.gaps.append(str(exc))
+                return
+            rows = (subtypes_doc.get("subtypes") if isinstance(subtypes_doc, dict) else None) or []
+            for err in verify_subtypes(self.run_dir, rows):
+                self.gaps.append("存量枚举核验：" + err)
         if mode != "deep":
             return
         objects = [row.get("objectId") for row in impact.get("objects") or [] if isinstance(row, dict)]
@@ -411,6 +425,51 @@ class Gate:
             return
         for gap in check(self.run_dir)["gaps"]:
             self.gaps.append("待确认事项未收口：" + gap)
+
+    def _formal_verification(self) -> None:
+        """按需形式化门禁：未启用直接放行；启用时必须有真实 TLC 运行记录且反例已落到用例。"""
+        formal = (self.manifest or {}).get("gates", {}).get("formalVerification") or {}
+        has_results = (self.run_dir / "formal/results.json").is_file()
+        has_findings = (self.run_dir / "cases/formal/findings.json").is_file()
+        if not formal and not has_results and not has_findings:
+            return
+        status = formal.get("status")
+        refs = formal.get("evidenceRef") or []
+        refs = [refs] if isinstance(refs, str) else list(refs)
+        if status == "N/A" and not has_results and not has_findings:
+            for ref in refs:
+                self.need_file(ref, "形式化证据不存在")
+            return
+        self.need(status == "PASSED", "形式化验证未完成或未通过（若 TLC 未运行请保持 BLOCKED 并在待确认事项标明「未验证」）")
+        for ref in refs:
+            self.need_file(ref, "形式化证据不存在")
+        results = read_json(self.run_dir / "formal/results.json")
+        if not self.need(isinstance(results, dict) and bool(results.get("checks")),
+                         "缺少 formal/results.json 或 checks 为空（禁止无真实 TLC 运行的空壳 PASSED）"):
+            return
+        for chk in results["checks"]:
+            cid = chk.get("checkId") or "<unknown>"
+            if chk.get("status") in ("UNVERIFIED", "ERROR"):
+                self.gaps.append(f"形式化检查 {cid} 处于 {chk.get('status')}（未验证），不能标为 PASSED")
+            self.need(isinstance(chk.get("tlcExitCode"), int) and bool(chk.get("specHash")),
+                      f"形式化检查 {cid} 缺少真实 TLC 退出码或 specHash")
+            self.need(isinstance(chk.get("statesDistinct"), int) and chk["statesDistinct"] >= 1,
+                      f"形式化检查 {cid} 缺少有效去重状态数")
+        findings_doc = read_json(self.run_dir / "cases/formal/findings.json") or {}
+        findings = findings_doc.get("findings") or []
+        if findings:
+            cases = self._generated_cases()
+            known_case_ids = {c.get("caseId") for c in cases if isinstance(c, dict)}
+            for item in findings:
+                if item.get("status") != "COUNTEREXAMPLE":
+                    continue
+                fid = item.get("findingId") or "<unknown>"
+                disp = item.get("disposition")
+                covered = item.get("coveredByCaseIds") or []
+                self.need(disp in ("new_case_added", "reused_existing") and bool(covered),
+                          f"TLC 反例 {fid} 尚未合入测试用例或标记复用（请运行 tlc_runner.py sync-cases）")
+                missing = [cid for cid in covered if cid not in known_case_ids]
+                self.need(not missing, f"TLC 反例 {fid} 关联的用例不存在于 cases.json：{missing}")
 
     def _generated_cases(self) -> list:
         """空壳运行不查断言与待确认，与覆盖门禁的空壳回退一致。"""

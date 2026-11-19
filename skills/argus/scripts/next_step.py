@@ -91,12 +91,18 @@ def inspect_run(run_dir: Path) -> dict:
     completed.append("acs_extraction")
 
     mode = resolve_exploration_mode(run_dir, manifest)
-    if mode == "light" and not (run_dir / "cases/exploration.md").is_file():
+    has_subtypes = (run_dir / "cases/exploration/subtypes.json").is_file() or (run_dir / "cases/exploration/subtype-findings.json").is_file()
+    if mode == "light" and (not (run_dir / "cases/exploration.md").is_file() or not has_subtypes):
+        missing = []
+        if not (run_dir / "cases/exploration.md").is_file():
+            missing.append("cases/exploration.md")
+        if not has_subtypes:
+            missing.append("cases/exploration/subtypes.json")
         return step(
             "exploration",
-            f"轻量定向摸底（1~2 分钟回答三问：① PRD 提及的既有规则现状；② PRD 存量对象/动作/状态在源码中的枚举或子类型，后续须记入 decision-table.json 的 expansions[kind=subtype]；③ 跨模块消费者 handoffs），写入 {run_dir}/cases/exploration.md（纯新增无源码可在 manifest.json 设 explorationMode=none 跳过）",
+            f"轻量定向摸底（1~2 分钟回答三问：① PRD 提及的既有规则现状；② PRD 存量对象/动作/状态在源码中的枚举或子类型写入 {run_dir}/cases/exploration/subtypes.json——写出 {run_dir}/cases/exploration.md 后立即运行 python3 <prd-to-cases>/scripts/subtype_probe.py {run_dir} --scan 与 --verify，凡基线存在控制流/状态分支的枚举必须标 differsIn=flow_or_state 并附非定义 usageSites，不得自标 same_flow 跳过；③ 跨模块消费者 handoffs），纯新增无源码可在 manifest.json 设 explorationMode=none 跳过",
             "skills/prd-to-cases/references/impact-exploration.md",
-            ["cases/exploration.md"],
+            missing,
         )
     if mode == "deep" and (
         not (run_dir / "cases/exploration.md").is_file()
@@ -137,7 +143,7 @@ def inspect_run(run_dir: Path) -> dict:
             missing.append("cases/scenarios.json")
         return step(
             "decision_and_scenarios",
-            f"python3 <prd-to-cases>/scripts/decision_table.py check {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --draft",
+            f"构建 {run_dir}/cases/decision-table.json 与 cases/scenarios.json（将 flow_or_state 枚举按 valueMap / equivalenceClasses 细化落入对应决策表维度、操作主体轴标 family=subject、禁止多对一折叠与无依据 sameOutcome），并运行 python3 <prd-to-cases>/scripts/decision_table.py check {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --draft",
             "skills/prd-to-cases/references/impact-exploration.md",
             missing,
         )

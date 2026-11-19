@@ -36,6 +36,60 @@ class ReviewTableTest(unittest.TestCase):
         text = module.numbered(['从 C 开始，按照 C>D 流转', '流转记录：\n- C 驳回\n- B 通过'])
         self.assertEqual(text.split('\n'), ['1. 从 C 开始，按照 C>D 流转', '2. 流转记录：', '- C 驳回', '- B 通过'])
 
+    def test_render_main_groups_non_adjacent_same_group_and_keeps_mapping_accurate(self):
+        spec = importlib.util.spec_from_file_location("render", SCRIPT)
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        from openpyxl import Workbook
+        wb = Workbook()
+        units = [
+            {'case': {'caseId': 'C1', 'steps': [{'id': 's1'}], 'assertions': [{'stepId': 's1'}]},
+             'row': {'group': '核心流转', 'title': '流转1', 'fixtures': ['前'], 'steps': ['步1'], 'expected': ['结1']},
+             'stepSources': [['s1']], 'expectedSources': [[0]], 'stepExemptions': {}, 'assertionExemptions': {}},
+            {'case': {'caseId': 'C2', 'steps': [{'id': 's1'}], 'assertions': [{'stepId': 's1'}]},
+             'row': {'group': '操作记录', 'title': '记录1', 'fixtures': ['前'], 'steps': ['步2'], 'expected': ['结2']},
+             'stepSources': [['s1']], 'expectedSources': [[0]], 'stepExemptions': {}, 'assertionExemptions': {}},
+            {'case': {'caseId': 'C3', 'steps': [{'id': 's1'}], 'assertions': [{'stepId': 's1'}]},
+             'row': {'group': '核心流转', 'title': '流转2', 'fixtures': ['前'], 'steps': ['步3'], 'expected': ['结3']},
+             'stepSources': [['s1']], 'expectedSources': [[0]], 'stepExemptions': {}, 'assertionExemptions': {}},
+        ]
+        sheet_rows = module.render_main(wb, units, {'cases': [u['case'] for u in units]})
+        ws = wb['用例主表']
+        self.assertEqual([ws.cell(r, 7).value for r in (2, 3, 4)], ['C1', 'C3', 'C2'])
+        self.assertEqual(sheet_rows, [2, 4, 3])
+        self.assertEqual([str(m) for m in ws.merged_cells.ranges], ['A2:A3'])
+
+    def test_expected_rejects_backtick_inline_lists_glued_blocks_and_mixed_record_terms(self):
+        spec = importlib.util.spec_from_file_location("render", SCRIPT)
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        source = {'cases': [{'caseId': 'C1', 'assertions': [{'expected': '流转记录展示新旧动作'}]}]}
+
+        # 1. Inline backtick concatenation
+        bad1 = {'cases': [{'caseId': 'C1', 'group': '状态流转', 'title': '验证流转记录',
+                           'fixtures': ['已启用'], 'steps': ['提交'],
+                           'expected': ['流转记录：`B（当前）`、`- B新处理`、`- B旧记录`']}]}
+        issues1 = module.presentation_issues(bad1, source)
+        self.assertTrue(any('反引号' in i for i in issues1), issues1)
+
+        # 2. Glued record list attached after conclusion sentence
+        bad2 = {'cases': [{'caseId': 'C1', 'group': '状态流转', 'title': '验证流转记录',
+                           'fixtures': ['已启用'], 'steps': ['提交'],
+                           'expected': ['页面提示生效。流转记录：\n- 本轮从 A 追加\n- C 驳回']}]}
+        issues2 = module.presentation_issues(bad2, source)
+        self.assertTrue(any('拼接在上一句' in i for i in issues2), issues2)
+
+        # 3. Term not in source ("操作记录" when source only says "流转记录")
+        bad3 = {'cases': [{'caseId': 'C1', 'group': '状态流转', 'title': '验证流转记录',
+                           'fixtures': ['已启用'], 'steps': ['提交'],
+                           'expected': ['操作记录：\n- B（当前节点）\n- B新处理']}]}
+        issues3 = module.presentation_issues(bad3, source)
+        self.assertTrue(any('统一使用输入中的名称' in i for i in issues3), issues3)
+
+        # 4. Clean standalone newline list matching source terminology passes
+        good = {'cases': [{'caseId': 'C1', 'group': '状态流转', 'title': '验证流转记录',
+                           'fixtures': ['已启用'], 'steps': ['提交'],
+                           'expected': ['页面提示生效', '流转记录：\n- 本轮从 A 追加\n- C 驳回']}]}
+        self.assertEqual(module.presentation_issues(good, source), [])
+
     def test_fully_mapped_source_cannot_also_be_exempt(self):
         spec = importlib.util.spec_from_file_location("render", SCRIPT)
         module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)

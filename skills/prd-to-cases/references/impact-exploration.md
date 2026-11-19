@@ -12,7 +12,7 @@
 - `dimensions[].values` 是该变量在本轮范围内的离散取值或等价类，至少两个且不重复。同一轴使用同一判定口径，取值互斥并覆盖来源规定的范围；数值与时间按规则边界划分。父类别和其子类型不并列成互斥取值。缺失、空值或异常值仅在会影响规则时加入。
 - 固定前置放进 fixture；操作结果写进 `expected`；不影响决策的界面检查单独写场景。三者都不作为额外轴参与相乘。存在不同快照时点或先后顺序时，把条件中的时点写清。
 - `family` 和 `axes` 是可选分类与引用元数据，不增加组合，也不要求逐族声明或补豁免。真正参与相乘的只有 `dimensions` 中的变量及其 `values`。
-- 仅合并有证据表明条件、结果及副作用等价的取值。业务耦合条件分别保留并交叉检查；取值之间有约束时，先保留组合，再按约束裁定，不能把依赖关系当成独立性证明。**无关轴收敛**：当某个分支的结果与另一条轴完全无关时，对该分支在决策表用通配行加 `sameOutcome` 收口为代表用例，避免机械相乘产出高度雷同用例；相反，会改变业务链路、状态或副作用的关键子类型应显式展开。
+- 仅合并有证据表明条件、结果及副作用等价的取值。业务耦合条件分别保留并交叉检查；取值之间有约束时，先保留组合，再按约束裁定，不能把依赖关系当成独立性证明。**谨慎收敛无关轴**：只有当省略某条轴后**前置条件、触发角色、执行流转链及持久化记录均完全无差异**时，才允许在决策表用通配行加 `sameOutcome` 收口为代表用例；**严禁**用 `sameOutcome` 折叠不同操作主体/角色差异，或折叠源码中已有不同执行链路/阶段的子类型。
 
 ### 组合和裁定
 
@@ -38,11 +38,11 @@
 
 - 每格裁定 `covered`、`not_applicable`、`out_of_scope` 或 `unknown`。规则已明确的拒绝、校验失败和非法转换也需要场景，可标 `covered`；只有来源约束证明组合不可达或规则不适用时才标 `not_applicable`。来源缺失用 `unknown`，范围外用 `out_of_scope`，两者不能互换。
 - 同一条件片有共同依据时可写进 `defaults`。`rows` 与 `defaults` 共同参与匹配，限定轴最多的规则优先；显式行不天然优先于默认规则。两条同样具体的规则命中同一格时阻断，不按书写顺序选择。
-- `not_applicable`、`out_of_scope`、`unknown` 可少写轴，未写的轴表示匹配该轴全部取值。`covered` 建议写全坐标，为不同有效组合分别绑定场景；同一场景实际落到同轴多个互斥取值时阻断（例如 CSV 的成功导入场景不能替代 JSON 的成功导入场景）。**非对称展开与无关轴收敛**：当某条 `covered` 分支的结果与某条轴完全无关时，可在该 `covered` 行省略该无关轴并填写 `sameOutcome`（说明为什么省略的轴不影响该分支结果），即可由 1 个代表场景合法覆盖该片格子，把省下的用例额度留给真正改变业务结果的子类型。
+- `not_applicable`、`out_of_scope`、`unknown` 可少写轴，未写的轴表示匹配该轴全部取值。`covered` 建议写全坐标，为不同有效组合分别绑定场景；同一场景实际落到同轴多个互斥取值时阻断（例如 CSV 的成功导入场景不能替代 JSON 的成功导入场景）。**非对称展开约束**：仅当某条 `covered` 分支下被省略的轴**不改变前置状态、操作主体、执行路径与任何持久化/展示副作用**时，才可在该 `covered` 行省略该轴并在 `sameOutcome` 中**逐轴点名**说明不受影响；对于**操作主体轴**（`family: "subject"` / `collapsible: false`）或**影响流转/状态的 `subtype` 轴**，仅在开关关闭或前置校验拦截分支（标 `guardBranch: true`）允许省略，其余正常主流程分支**禁止**用 `sameOutcome` 吞掉不同主体或子类型。
 - 适用证据仍无法确定规则时，在 `rows` 或 `defaults` 写 `status: unknown`、`risk` 和 `reason`。会改变验收判定填 `affectsAcceptance: true`，影响无法确定时可省略该字段。已有证据表明不影响判定时填 `affectsAcceptance: false`，在 `reason` 说明依据并写 `assumption`，由 `expand` 落进 `cases/assumptions.md`。其余未知项按 [待确认事项契约](pending-items.md) 处理，含历史未声明 `affectsAcceptance` 的未知项。
 - `covered` 必填 `scenarios`（一条以上）和 `expected`（可通过页面、接口响应、数据或事件核验的结果）；其他状态写清来源约束、范围依据或未规定原因。关键副作用、不应变化的对象和禁止转移分别写在 `sideEffects`、`notExpectedToChange`、`illegalTransitions`。
 - `expansions` 按 [展开四类](#展开四类) 记录实际发现，无关类别可省略；不是固定业务对象清单。
-- 检查完整组合，不用二维抽样替代多条件耦合分支。`not_applicable` 从覆盖率分母扣除，`out_of_scope` 与 `unknown` 保留为未覆盖；越界签署沿用覆盖检查的 `reviewer` 与 `approvalRef` 要求。当前决策表门禁最多 400 格；超出时先按有依据的等价类收敛，不能删掉影响结果的变量，也不能用覆盖检查的 `--allow-large-matrix` 绕过此门禁。
+- 检查完整组合，不用二维抽样替代多条件耦合分支。`not_applicable` 从覆盖率分母扣除，`out_of_scope` 与 `unknown` 保留为未覆盖；越界签署沿用覆盖检查的 `reviewer` 与 `approvalRef` 要求。当前决策表门禁最多 1200 格；超出时先按有依据的等价类收敛或将子类型直接细化并入所属父维度取值（`valueMap`），不能删掉影响结果的变量，也不能用覆盖检查的 `--allow-large-matrix` 绕过此门禁。
 
 派发前跑一次分母门禁，不通过就不派发：
 
@@ -63,7 +63,7 @@ python3 <prd-to-cases>/scripts/decision_table.py expand <runDir>
 `expansions` 记录界面、子类型、选择分支及对象标识的展开依据。**启用代码探索（`light` 或 `deep`，即存在 `cases/exploration.md`）时，`expansions` 必须包含至少一条 `kind: "subtype"` 核查记录**（支持多条不同 `parent` 的 `subtype`），否则 `decision_table.py check` 与 `verify_all.py --draft` 直接阻断。其余无关类别可以省略。
 
 - `surface`：来源点名的页面、弹窗、表单上，每一条可见文案、随选项变化的说明、可填字段、字数上限、按钮各占一个场景。`object` 写这个界面的名字。这些项不作为轴去乘角色。
-- `subtype`（**有代码探索时必填**）：对 PRD 中作为条件轴出现的存量业务概念（对象/动作/角色/状态），在源码中定点检索枚举/常量定义。代码将其拆成几种会改变链路、状态或记录的做法时，必须用子类型替换父取值写进决策表维度，`evidence` 写 `文件:行号`。检索后确无拆分，`evidence` 以 `检索无命中` 开头并写检索范围，轴上保留父取值；代码拆了但结果完全相同，写 `sameOutcome`；整表所有维度均为原子取值时写 `waiver` 说明已核查范围。
+- `subtype`（**有代码探索时必填**）：对 PRD 中作为条件轴出现的存量业务概念（对象/动作/角色/状态），在源码中定点检索枚举/常量定义及其真实调用分支。`light` 模式写出 `cases/exploration.md` 后运行 `python3 <prd-to-cases>/scripts/subtype_probe.py <runDir> --scan`，将存量枚举写入 `cases/exploration/subtypes.json`（每条含 `parent`、`values`、`evidence`、`usageSites`、`differsIn: "flow_or_state" | "same_flow" | "display_only" | "out_of_scope"`；非 `flow_or_state` 需写 `sameFlowReason` 并提供非定义 `usageSites`，`out_of_scope` 另附 `outOfScopeRef`）。`decision_table.py check` 与 `phase_gate.py` 会直接对照 `<runDir>/baseline` 源码核验：凡基线逻辑代码中按取值产生控制流/状态分支的子类型**严禁自标 `same_flow` 或 `display_only` 跳过**，且在 `expansions[kind=subtype]` 中必须通过原生 `values`、`valueMap`（如 `{"CODE": "业务维度取值"}`）或同分支等价类 `equivalenceClasses`（至少保留 2 类）一对一映射并展开到 `dimensions`（推荐直接细化并入原所属维度取值，避免无意义新增正交轴造成组合爆炸；禁止多对一合并折叠）。检索后确无拆分，`evidence` 以 `检索无命中` 开头并写检索范围；整表所有维度均为原子取值时写 `waiver` 说明已核查范围。
 - `both-arms`：每个用户选择都要和每个会改结果的原因交叉。`choice` 是选择所在的轴名，`arms` 是该轴上的取值，`cause` 是另一条轴上的取值。原因单独成一个取值。
 - `identity`：规则依赖对象标识定位时，按来源定义会改变结果的定位状态，至少两个取值。例如存在与不存在；改名、替换或过期只有在来源区分其结果时才单列。无定位分支时省略此项，固定对象放进前置。
 
@@ -85,7 +85,7 @@ python3 <prd-to-cases>/scripts/decision_table.py expand <runDir>
 | 模式 | 适用场景 | 产物与门禁 |
 |---|---|---|
 | `none`（纯 PRD） | 无源码项目、纯新增独立功能且 PRD 已含完整 AC、或仅需快速出评审表 | 跳过基线 worktree 与代码检索，直接基于 PRD 产出 `impact-analysis.json`（含 `obligations`）与决策表；不要求 `exploration.md` 与 `timing.exploration` |
-| `light`（轻量摸底，默认推荐） | 有源码仓库的常规新需求或局部改动 | 1~2 分钟定向检索回答**三件事**：① PRD 提及的“沿用现有规则”现状是什么；② **PRD 涉及的存量业务对象/动作/状态在源码中有哪些枚举或实现子类型**，并在 `decision-table.json` 的 `expansions` 登记 `subtype`；③ 有哪些跨模块调用方/消费者可能受影响（未闭合线索写入 `handoffs` 并经 `notes_check.py` 强制进入待确认事项）。写简明 `cases/exploration.md` 即可，不强制六维全矩阵与队列计时 |
+| `light`（轻量摸底，默认推荐） | 有源码仓库的常规新需求或局部改动 | 1~2 分钟定向检索回答**三件事**：① PRD 提及的“沿用现有规则”现状是什么（**注：`main` 基线尚未实现本期新需求属于正常预期，严禁以“基线代码没有新字段/新枚举/新流程”或“旧实现与新 PRD 不同”为由向需求方提伪业务疑问**）；② **PRD 涉及的存量业务对象/动作/状态在源码中有哪些枚举或实现子类型**，运行 `subtype_probe.py <runDir> --scan` 辅助核查并写入 `cases/exploration/subtypes.json`（含 `usageSites` 与 `differsIn`），由基线源码校验与 `decision-table.json` 的 `expansions[kind=subtype]`（支持 `valueMap` / `equivalenceClasses`）对账；③ 有哪些跨模块调用方/消费者可能受影响（仅把真正的跨模块范围或存量风险写进 `handoffs`，无论 `receiver` 是否填模块名，设计阶段未闭环的 `handoffs` 均经 `notes_check.py` 强制进入待确认事项）。同时写出简明 `cases/exploration.md`，不强制六维全矩阵与队列计时 |
 | `deep`（深度六维 + 隐式状态机） | 存量核心链路改造、跨模块共享状态/并发/重试/回调/定时任务、资金账务，或 PRD 规则高度缺失冲突 | 冻结 `main@SHA` detached worktree，按对象×六维矩阵 + 隐式状态机扫描执行完整探索、运行 `verify_evidence.py` 与 `assemble_baseline.py impact`，并走 `scheduler.py` 队列计时 |
 
 `light` 与 `deep` 均按 [生产基线规则](impact-analysis.md#冻结生产稳定业务基线) 只读 `main@SHA` detached worktree，禁止修改源码或切分支；回执、计划与产物写入 `runDir` 独占目录。页面地图与接口路径定位统一后移至第 4.2 阶段（人工评审通过后的脚本生成前），不在设计阶段强制产出前后端证据包或要求用例每步绑定旧代码行号。

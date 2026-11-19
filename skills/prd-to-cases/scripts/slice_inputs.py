@@ -125,13 +125,16 @@ def business_markdown(title, check, cases, scenarios, acs, obligations, units, e
 
 
 def notes_markdown(run, check):
+    from notes_check import open_handoffs as _open_handoffs
     notes_file = load_json(run / "cases/notes.json") or {"notes": []}
     gaps = load_json(run / "cases/exploration/impact-gaps.json") or {"gaps": []}
-    impact = load_json(run / "cases/impact-analysis.json") or {}
-    open_handoffs = [
-        row for row in (impact.get("handoffs") or [])
-        if isinstance(row, dict) and not str(row.get("receiver") or "").strip() and row.get("handoffId")
-    ]
+    open_handoffs = _open_handoffs(run)
+    source_questions = []
+    collection = run / "cases/source-collection"
+    if collection.is_dir():
+        for path in sorted(collection.glob("*/questions.json")):
+            data = load_json(path) or {}
+            source_questions.extend(row for row in (data.get("questions") or []) if isinstance(row, dict))
     parts = [
         "# 待确认事项",
         "",
@@ -145,7 +148,31 @@ def notes_markdown(run, check):
               "## 已登记缺口", "", "```json", dump(gaps), "```", ""]
     if open_handoffs:
         parts += ["## 未闭合跨模块探索交接（必须转入待确认事项）", "", "```json", dump(open_handoffs), "```", ""]
+    if source_questions:
+        parts += ["## 来源提取发现的疑问与冲突（须全部在待确认事项或处置中留痕）", "", "```json", dump(source_questions), "```", ""]
     return "\n".join(parts)
+
+
+def _matching_formal_findings(run, task, acs, scenarios):
+    findings_doc = load_json(run / "cases/formal/findings.json")
+    if not isinstance(findings_doc, dict):
+        return []
+    wanted_acs = set(task.get("acIds") or []) | {row.get("acId") for row in acs if isinstance(row, dict)}
+    wanted_scns = set(task.get("scenarioIds") or []) | {row.get("scenarioId") for row in scenarios if isinstance(row, dict)}
+    wanted_fids = set(task.get("findingIds") or [])
+    matched = []
+    for row in findings_doc.get("findings") or []:
+        if not isinstance(row, dict):
+            continue
+        f_acs = set(row.get("acIds") or [])
+        f_scns = set(row.get("scenarioIds") or [])
+        if (
+            (row.get("findingId") in wanted_fids)
+            or (wanted_acs and (wanted_acs & f_acs))
+            or (wanted_scns and (wanted_scns & f_scns))
+        ):
+            matched.append(row)
+    return matched
 
 
 def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
@@ -154,6 +181,11 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
     quality = (root / "assertion-quality.md").read_text(encoding="utf-8").strip()
     body = business_markdown(
         f"生成任务 {task['taskId']}", "", cases, scenarios, acs, obligations, units)
+    formal_findings = _matching_formal_findings(run, task, acs, scenarios)
+    if formal_findings:
+        body += "\n## 形式化验证反例与交错约束\n\n"
+        body += "以下由 TLC 模型检查真实跑出的反例/交错约束：若尚未被已有用例覆盖，必须将逐步操作顺序、交错条件与最终持久化/副作用断言写入本片用例，并在 `evidence` 中引用对应 `formal/<checkId>/counterexample.md`；若已有用例覆盖，请在 `notes.md` 标明复用关系。\n\n"
+        body += "```json\n" + dump(formal_findings) + "\n```\n\n"
     pending = "按本文件的场景、验收条件和义务写分配的 caseId，不要加任务以外的用例。"
     if not cases:
         pending = "用例还没写。" + pending
@@ -240,10 +272,10 @@ def generation_plan(run, plan, plan_path):
     original_hash = digest(plan)
     inputs = dict(plan.get("inputArtifacts") or {})
     frozen = {}
-    for name in ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json"):
+    for name in ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json", "formal/findings.json"):
         path = run / "cases" / name
         if path.is_file():
-            frozen["frozen/" + name] = path.read_bytes()
+            frozen["frozen/" + name.replace("/", "-")] = path.read_bytes()
     frozen["frozen/shared-contract.md"] = (Path(__file__).resolve().parents[1] / "references/shared-contract.md").read_bytes()
     packets = {}
     for task in tasks:

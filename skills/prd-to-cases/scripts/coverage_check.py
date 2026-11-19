@@ -20,7 +20,7 @@ REF = re.compile(r'^(.{1,300}?):(\d+)(?:-(\d+))?$')
 ACCEPTED = {'covered', 'not_applicable', 'out_of_scope', 'unknown', 'gap'}
 SETTLED = {'covered', 'not_applicable', 'out_of_scope'}
 RULE_DISPOSITIONS = {'covered_elsewhere', 'duplicate', 'not_applicable', 'out_of_scope'}
-HARD_CELLS = 400
+HARD_CELLS = 1200
 MAX_ACS_PER_SCENARIO = 3
 ALLOW_LARGE_FLAG = '--allow-large-matrix'
 
@@ -207,9 +207,15 @@ def resolve_previous(run, previous=None, impact=None):
         if not matched and feature_keys:
             matched = any(_feature_key(p.name) in feature_keys for p in xlsx_files)
         if matched:
+            sib_manifest = load(sibling / 'manifest.json', 'manifest.json', required=False) or {}
+            approved = 1 if ((sib_manifest.get('gates') or {}).get('humanCaseReview') or {}).get('status') == 'PASSED' else 0
             for xlsx in xlsx_files:
                 if not feature_keys or _feature_key(xlsx.name) in feature_keys or current_hashes:
-                    candidates.append((xlsx.stat().st_mtime, xlsx))
+                    try:
+                        count = len(review_titles(xlsx))
+                    except Exception:
+                        count = 0
+                    candidates.append(((approved, count, xlsx.stat().st_mtime), xlsx))
     if not candidates:
         return None, None
     return max(candidates, key=lambda item: item[0])[1], 'auto'
@@ -311,6 +317,13 @@ def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=Fals
                 gaps.append(f'与历史评审表存在差异（仅历史 {len(old - new)} 条 / 仅当前 {len(new - old)} 条），'
                             f'需记录到 cases/history-diff.md 并分类缺失/粒度/多余/冲突')
             baseline_ratio = baseline_coverage(diff_note, note)
+            if len(old) >= 5 and len(cases) < len(old) * 0.75:
+                diff_text = note.read_text(encoding='utf-8', errors='ignore') if note.is_file() else ''
+                if '减量确认：' not in diff_text and '等价收敛确认：' not in diff_text:
+                    gaps.append(
+                        f'用例数相对历史评审表大幅缩水（{len(cases)}/{len(old)}，低于 75%）：'
+                        '请拆分不同操作主体、不同源码子类型与独立边界 AC，勿用 sameOutcome 过度吞并；'
+                        '确属冗余去重时须在 cases/history-diff.md 写明「减量确认：<具体原因>」')
     else:
         warnings.append('未提供 --previous 历史评审表：外部基线锤点缺失，覆盖率只由内部分母计算')
 

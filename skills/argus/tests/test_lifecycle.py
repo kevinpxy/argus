@@ -484,6 +484,10 @@ class LifecycleTests(unittest.TestCase):
         self.write("cases/impact-analysis.json", {"schemaVersion": 1, "explorationMode": "light", "obligations": [{"obligationId": "OB1"}]})
         gate = Gate(self.run)
         gate._impact_completeness()
+        self.assertTrue(any("subtypes.json" in gap for gap in gate.gaps), gate.gaps)
+        self.write("cases/exploration/subtypes.json", {"schemaVersion": 1, "subtypes": []})
+        gate = Gate(self.run)
+        gate._impact_completeness()
         self.assertEqual(gate.gaps, [])
         self.manifest["explorationMode"] = "none"
         self.write("manifest.json", self.manifest)

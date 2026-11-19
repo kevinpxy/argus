@@ -85,11 +85,11 @@ class NextStepAndProofTest(unittest.TestCase):
         none_rep = next_step.inspect_run(self.run_dir)
         self.assertEqual(none_rep["currentStage"], "impact_analysis")
 
-        # light mode (default) asks only for exploration.md
+        # light mode (default) asks for exploration.md and subtypes.json
         write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1", "explorationMode": "light"})
         light_rep = next_step.inspect_run(self.run_dir)
         self.assertEqual(light_rep["currentStage"], "exploration")
-        self.assertEqual(light_rep["missing"], ["cases/exploration.md"])
+        self.assertEqual(light_rep["missing"], ["cases/exploration.md", "cases/exploration/subtypes.json"])
 
         # deep mode requires both exploration.md and evidence-check.json
         write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1", "explorationMode": "deep"})

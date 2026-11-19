@@ -77,6 +77,10 @@ FATIGUE = re.compile(
     r"读回|版本号|记下|流程实例编号|配置接口|接口返回|请求体|观察请求|"
     r"第\s*\d+\s*条|\d+\s*条|待测模型|尚未创建"
 )
+# 禁止在评审表单元格内用 Markdown 反引号拼接多条列表项，或把记录清单附着在其他结论句尾
+INLINE_BACKTICK_LIST = re.compile(r'`[^`\n]*`(?:\s*[、,，]\s*`[^`\n]*`)+|`\s*-\s*[^`\n]+`')
+GLUED_LIST_BLOCK = re.compile(r'[。；]\s*[^\n：:]{2,16}[：:]\s*(?:\n\s*-|[^\n]{0,80}[、])')
+RECORD_HEADING_RE = re.compile(r'(?:^|\n)\s*([^\s\n：:]{2,8}(?:记录|日志|明细|轨迹))[：:]\s*(?:\n\s*-|$)')
 NOTE_FATIGUE = re.compile(r"\b(?:null|false|true)\b|字段名|接口|请求体|YFXT\d|caseId", re.I)
 
 # 人员评审表里一律不出现的执行细节；technicalExceptions 不能放行。
@@ -97,13 +101,18 @@ TECHNICAL = re.compile(
 )
 
 
-def presentation_issues(content, source, require_group=True):
-    """检查评审密度和疑似技术泄漏；业务必要性由主 Agent 对照来源复核。
+def _source_text_corpus(source):
+    if not isinstance(source, dict):
+        return ''
+    parts = [json.dumps(source.get(k), ensure_ascii=False) for k in ('cases', 'scenarios', 'acs') if source.get(k)]
+    return '\n'.join(parts)
 
-    source 保留给调用方传入的冻结用例；主表不因 suite 放行接口细节。
-    """
-    del source
+
+def presentation_issues(content, source, require_group=True):
+    """检查评审密度、列表换行规范、术语一致性与疑似技术泄漏。"""
+    source_corpus = _source_text_corpus(source)
     issues = []
+    seen_record_headings = {}
     for row in content['cases']:
         if require_group:
             group = row.get('group')
@@ -142,6 +151,17 @@ def presentation_issues(content, source, require_group=True):
             values = values if isinstance(values, list) else [values]
             for index, value in enumerate(values, 1):
                 text = str(value)
+                if field == 'expected':
+                    if INLINE_BACKTICK_LIST.search(text):
+                        issues.append(
+                            f"{row['caseId']} expected[{index}]: 禁止使用反引号加顿号拼接记录清单，请改为独立一条预期并用换行 `- 条目` 列出"
+                        )
+                    elif GLUED_LIST_BLOCK.search(text):
+                        issues.append(
+                            f"{row['caseId']} expected[{index}]: 禁止把「xx记录：」清单拼接在上一句结果末尾，请拆为独立一条 expected 并用换行 `- 条目` 展示"
+                        )
+                    for m in RECORD_HEADING_RE.finditer(text):
+                        seen_record_headings.setdefault(m.group(1), []).append((row['caseId'], index))
                 for match in FATIGUE.finditer(text):
                     issues.append(f"{row['caseId']} {field}[{index}]: 评审表不写「{match.group()}」，改成业务短句")
                 for match in ALWAYS_HIDDEN.finditer(text):
@@ -154,6 +174,23 @@ def presentation_issues(content, source, require_group=True):
                                   for e in exceptions if isinstance(e, dict))
                     if not allowed:
                         issues.append(f"{row['caseId']} {field}[{index}]: {token}")
+    if seen_record_headings:
+        # 检查同一工作簿或对比输入源中是否存在记录标题混用（如源为「流转记录」，却出现不在源内的「操作记录」）
+        source_headings = {h for h in RECORD_HEADING_RE.findall(source_corpus)} if source_corpus else set()
+        if source_corpus:
+            canonical = [h for h in ('流转记录', '审批记录', '操作记录', '操作日志', '审核记录', '变更记录')
+                         if h in source_corpus]
+            for heading, locs in sorted(seen_record_headings.items()):
+                if heading not in source_corpus and (canonical or source_headings or len(seen_record_headings) > 1):
+                    target_hint = '、'.join(canonical or sorted(source_headings or set(seen_record_headings) - {heading}))
+                    for cid, idx in locs:
+                        issues.append(
+                            f"{cid} expected[{idx}]: 记录名称「{heading}」未在输入源中出现，请全表统一使用输入中的名称（{target_hint}）"
+                        )
+        elif len(seen_record_headings) > 1:
+            issues.append(
+                f"expected: 同一评审表混用了多个记录清单标题 {sorted(seen_record_headings)}，请全表统一用语并用独立换行 `- 条目` 列出"
+            )
     for index, note in enumerate(content.get('notes') or [], 1):
         for field in ('category', 'question', 'action'):
             text = str(note.get(field, ''))
@@ -467,14 +504,24 @@ def render_main(wb, units, source):
     ws.title = '用例主表'
     ws.append(HEAD_MAIN)
     style_head(ws, WIDTH_MAIN)
-    rows = []
+    # 按场景名称(group)首次出现顺序聚合同一大类，避免主表出现多段重复断开的同名场景
+    grouped_units = []
+    by_group = {}
     for unit in units:
+        g = unit['row']['group']
+        by_group.setdefault(g, []).append(unit)
+    for group_rows in by_group.values():
+        grouped_units.extend(group_rows)
+
+    row_by_case_id = {}
+    for unit in grouped_units:
         row = unit['row']
         row_no = body(ws, [row['group'], row['title'], numbered(row['fixtures']),
                               numbered(row['steps']), numbered(row['expected']), '未测试'],
                          WIDTH_MAIN, center=(1, 6))
-        ws.cell(row_no, 7, unit['case']['caseId'])
-        rows.append(row_no)
+        cid = unit['case']['caseId']
+        ws.cell(row_no, 7, cid)
+        row_by_case_id[cid] = row_no
     ws.cell(1, 7, '内部用例ID')
     ws.column_dimensions['G'].hidden = True
     dv = DataValidation(type='list', formula1='"' + ','.join(RESULTS) + '"', allow_blank=False,
@@ -483,20 +530,20 @@ def render_main(wb, units, source):
     ws.add_data_validation(dv)
     dv.add(f'F2:F{ws.max_row}')
     start = 2
-    for idx, unit in enumerate(units, 1):
+    for idx, unit in enumerate(grouped_units, 1):
         row = idx + 1
-        if idx > 1 and unit['row']['group'] != units[idx - 2]['row']['group']:
+        if idx > 1 and unit['row']['group'] != grouped_units[idx - 2]['row']['group']:
             if row - 1 > start:
                 ws.merge_cells(start_row=start, start_column=1, end_row=row - 1, end_column=1)
                 ws.cell(start, 1).alignment = Alignment(horizontal='center', vertical='center',
                                                         wrap_text=True)
             start = row
-    last = len(units) + 1
+    last = len(grouped_units) + 1
     if last > start:
         ws.merge_cells(start_row=start, start_column=1, end_row=last, end_column=1)
         ws.cell(start, 1).alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
     ws.auto_filter.ref = f'A1:F{ws.max_row}'
-    return rows
+    return [row_by_case_id[unit['case']['caseId']] for unit in units]
 
 
 def render_notes(wb, notes):

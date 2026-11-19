@@ -56,7 +56,15 @@ def is_formal_pending(note):
     if isinstance(refs, str):
         refs = [refs]
     return '形式化' in str(note.get('category', '')) or (
-        isinstance(refs, list) and any(isinstance(ref, str) and 'formal-routing' in ref for ref in refs))
+        isinstance(refs, list) and any(
+            isinstance(ref, str) and (
+                'formal-routing' in ref
+                or 'formal/results.json' in ref
+                or 'cases/formal/findings.json' in ref
+            )
+            for ref in refs
+        )
+    )
 
 
 def formal_note_visible(mapping):
@@ -70,14 +78,21 @@ def pending_combinations(run_dir):
     return pending_review(table) if table else []
 
 
-def missing_combination_refs(run_dir, notes):
+def _note_refs(notes, dispositions=PENDING_DISPOSITIONS):
     refs = set()
     for note in notes:
-        if not isinstance(note, dict) or (note.get('disposition') or 'decision') not in PENDING_DISPOSITIONS:
+        if not isinstance(note, dict):
+            continue
+        if dispositions is not None and (note.get('disposition') or 'decision') not in dispositions:
             continue
         source_refs = note.get('sourceRefs')
         if isinstance(source_refs, list):
             refs.update(ref for ref in source_refs if isinstance(ref, str))
+    return refs
+
+
+def missing_combination_refs(run_dir, notes):
+    refs = _note_refs(notes)
     return [item['sourceRef'] for item in pending_combinations(run_dir) if item['sourceRef'] not in refs]
 
 
@@ -85,30 +100,75 @@ def open_handoffs(run_dir):
     impact = read_json(run_dir / 'cases' / 'impact-analysis.json')
     if not isinstance(impact, dict):
         return []
+    exp_plan = read_json(run_dir / 'cases' / 'exploration' / 'plan.json') or {}
+    task_ids = {
+        str(t.get('taskId') or '').strip()
+        for t in (exp_plan.get('tasks') or [])
+        if isinstance(t, dict) and str(t.get('taskId') or '').strip()
+    }
     found = []
     for row in impact.get('handoffs') or []:
         if not isinstance(row, dict):
             continue
         hid = str(row.get('handoffId') or '').strip()
         receiver = str(row.get('receiver') or '').strip()
+        status = str(row.get('status') or '').strip().lower()
         question = str(row.get('question') or '').strip()
-        if hid and not receiver and question:
-            found.append({'handoffId': hid, 'question': question})
+        if not (hid and question):
+            continue
+        if status in ('closed', 'resolved'):
+            continue
+        if receiver and receiver in task_ids:
+            continue
+        found.append({'handoffId': hid, 'question': question, 'receiver': receiver})
     return found
 
 
 def missing_handoff_refs(run_dir, notes):
-    refs = set()
-    for note in notes:
-        if not isinstance(note, dict) or (note.get('disposition') or 'decision') not in PENDING_DISPOSITIONS:
-            continue
-        source_refs = note.get('sourceRefs')
-        if isinstance(source_refs, list):
-            refs.update(ref for ref in source_refs if isinstance(ref, str))
+    refs = _note_refs(notes)
     missing = []
     for item in open_handoffs(run_dir):
         hid = item['handoffId']
         accepted = {hid, f'impact-analysis.json:{hid}', f'cases/impact-analysis.json:{hid}'}
+        if not (refs & accepted):
+            missing.append(item)
+    return missing
+
+
+def source_questions(run_dir):
+    collection = run_dir / 'cases' / 'source-collection'
+    if not collection.is_dir():
+        return []
+    found = []
+    for path in sorted(collection.glob('*/questions.json')):
+        data = read_json(path)
+        if not isinstance(data, dict):
+            continue
+        src_id = str(data.get('sourceId') or path.parent.name).strip()
+        for row in data.get('questions') or []:
+            if not isinstance(row, dict):
+                continue
+            qid = str(row.get('questionId') or '').strip()
+            question = str(row.get('question') or '').strip()
+            evs = [str(e).strip() for e in (row.get('evidenceRefs') or []) if isinstance(e, str) and e.strip()]
+            if qid and question:
+                found.append({'sourceId': src_id, 'questionId': qid, 'question': question, 'evidenceRefs': evs})
+    return found
+
+
+def missing_source_question_refs(run_dir, notes):
+    refs = _note_refs(notes, dispositions=None)
+    missing = []
+    for item in source_questions(run_dir):
+        qid = item['questionId']
+        src_id = item['sourceId']
+        accepted = {
+            qid,
+            f'questions.json:{qid}',
+            f'{src_id}/questions.json:{qid}',
+            f'cases/source-collection/{src_id}/questions.json:{qid}',
+            *item['evidenceRefs'],
+        }
         if not (refs & accepted):
             missing.append(item)
     return missing
@@ -120,11 +180,16 @@ def check(run_dir: Path, baseline=None, strict=None) -> dict:
     strict = structured if strict is None else strict
     result = {'source': label, 'structured': structured, 'strict': strict,
               'notes': len(notes), 'counts': {}, 'gaps': [], 'warnings': []}
+    active_notes = notes if structured else []
     result['gaps'].extend(f'组合未知项必须写进待确认事项：{ref}'
-                          for ref in missing_combination_refs(run_dir, notes if structured else []))
+                          for ref in missing_combination_refs(run_dir, active_notes))
     result['gaps'].extend(
         f'未闭合跨模块探索交接项必须写进待确认事项：{item["handoffId"]}（{item["question"]}）'
-        for item in missing_handoff_refs(run_dir, notes if structured else [])
+        for item in missing_handoff_refs(run_dir, active_notes)
+    )
+    result['gaps'].extend(
+        f'来源提取疑问必须写进待确认事项或记录处置：{item["questionId"]}（{item["question"]}）'
+        for item in missing_source_question_refs(run_dir, active_notes)
     )
     manifest = read_json(run_dir / 'manifest.json')
     if formal_blocked(manifest) and (

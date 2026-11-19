@@ -51,6 +51,6 @@ worker 只读取本片 packet，按 `resultContract` 为每个 blockId 填写 di
 python3 <本技能>/scripts/source_inputs.py merge --out-dir <runDir>/cases/source-collection/<ID> --run <runDir>
 ```
 
-工具拒绝未选中来源、缺片、重复/越界块、空处置理由及过期输入指纹，精确核对全部非空内容块都有处置。输出 `units.json` 和 `extraction.json` 是待核对候选；READY_FOR_REVIEW 只表示结构、全文块覆盖及引用可定位，不代表业务义务已批准。协调者按原文检查边界、合并等价义务并保留全部引用，给 units 的 obligationIds 补上最终义务映射；冲突、未知和无法读取的适用内容保持可见。
+工具拒绝未选中来源、缺片、重复/越界块、空处置理由及过期输入指纹，精确核对全部非空内容块都有处置。输出 `units.json`、`extraction.json` 和 `questions.json`（自动去重汇总各来源片提取的 `questions` 及来源行号，由下游 `notes_check.py` 强制核验均已在 `cases/notes.json` 留痕）；READY_FOR_REVIEW 只表示结构、全文块覆盖及引用可定位，不代表业务义务已批准。协调者按原文检查边界、合并等价义务并保留全部引用，给 units 的 obligationIds 补上最终义务映射；冲突、未知和无法读取的适用内容保持可见。
 
 来源中已有 AC 时关联原 AC；没有 AC 时来源条款直接形成测试义务，输入阶段不强制生成 AC 编号。现有基线需要的 RequirementAC 在义务核对后统一派生并绑定原文，供后续 AC→场景→用例校验；不把无 AC 文档退回手写 AC 表行绑定。`assemble_baseline.py rows/ac` 仅用于已有表行绑定的快捷路径，通用文档沿用上述候选和现有基线 schema 装配。最终仍通过原有来源覆盖、影响分析和人工用例评审门禁。

@@ -219,7 +219,7 @@ class CoverageCheckTest(unittest.TestCase):
 
     def test_hard_cell_cap_blocks_and_can_be_allowed(self):
         with tempfile.TemporaryDirectory() as tmp:
-            dims = [{"name": f"d{i}", "values": ["a", "b"]} for i in range(9)]
+            dims = [{"name": f"d{i}", "values": ["a", "b"]} for i in range(11)]
             build(tmp, matrix_data={"dimensions": dims, "axes": axes(subject="d0"),
                                     "coveredBy": [{"caseIds": ["CASE-01"], "values": {}}]})
             done = run(tmp)
@@ -465,6 +465,72 @@ class CoverageCheckTest(unittest.TestCase):
             self.assertEqual(done.returncode, 2, done.stdout)
             self.assertIn("已自动关联同项目历史评审表", done.stdout)
             self.assertIn("与历史评审表存在差异", done.stdout)
+
+    def test_blocks_severe_case_count_shrinkage_against_previous_without_confirmation(self):
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = Path(tmp) / "runs"
+            prev_run = runs_dir / "run-old"
+            curr_run = runs_dir / "run-new"
+            (prev_run / "deliverables").mkdir(parents=True)
+            build(prev_run)
+            build(curr_run)
+            for target in (prev_run, curr_run):
+                imp = json.loads((target / "cases/impact-analysis.json").read_text(encoding="utf-8"))
+                imp["sources"] = [{"sourceId": "PRD-1", "sourceHash": "same-sha-999"}]
+                write(target, "impact-analysis.json", imp)
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "用例主表"
+            ws.append(["场景名称", "用例标题"])
+            old_titles = [f"旧用例{i}" for i in range(1, 7)]
+            for t in old_titles:
+                ws.append(["模块", t])
+            wb.save(prev_run / "deliverables/通用功能用例(V1.0).xlsx")
+            (curr_run / "cases/history-diff.md").write_text(
+                "\n".join(f"- {t}: 粒度" for t in old_titles), encoding="utf-8"
+            )
+            blocked = run(curr_run)
+            self.assertEqual(blocked.returncode, 2, blocked.stdout)
+            self.assertIn("大幅缩水", blocked.stdout)
+
+            (curr_run / "cases/history-diff.md").write_text(
+                "\n".join(f"- {t}: 粒度" for t in old_titles) + "\n\n减量确认：旧用例属于重复输入等价合并。\n",
+                encoding="utf-8",
+            )
+            passed = run(curr_run)
+            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
+
+    def test_resolve_previous_prefers_approved_or_richer_baseline_over_shrunken_draft(self):
+        from openpyxl import Workbook
+        with tempfile.TemporaryDirectory() as tmp:
+            runs_dir = Path(tmp) / "runs"
+            rich_run = runs_dir / "run-rich"
+            bad_run = runs_dir / "run-shrunken"
+            curr_run = runs_dir / "run-curr"
+            for target in (rich_run, bad_run, curr_run):
+                (target / "deliverables").mkdir(parents=True, exist_ok=True)
+                build(target)
+                imp = json.loads((target / "cases/impact-analysis.json").read_text(encoding="utf-8"))
+                imp["sources"] = [{"sourceId": "PRD-1", "sourceHash": "same-sha-777"}]
+                write(target, "impact-analysis.json", imp)
+
+            def write_wb(path, titles):
+                wb = Workbook()
+                ws = wb.active
+                ws.title = "用例主表"
+                ws.append(["场景名称", "用例标题"])
+                for t in titles:
+                    ws.append(["模块", t])
+                wb.save(path)
+
+            write_wb(rich_run / "deliverables/通用功能用例(V1.0).xlsx", [f"标准用例{i}" for i in range(1, 9)])
+            write_wb(bad_run / "deliverables/通用功能用例(V1.0).xlsx", ["缩水用例1", "缩水用例2"])
+            # Even if bad_run has a newer mtime, rich_run (8 cases > 2 cases) wins
+            import coverage_check
+            picked, source = coverage_check.resolve_previous(curr_run, None, {"sources": [{"sourceHash": "same-sha-777"}]})
+            self.assertEqual(source, "auto")
+            self.assertEqual(picked.parent.parent.name, "run-rich")
 
 
 class PhaseGateWiringTest(unittest.TestCase):

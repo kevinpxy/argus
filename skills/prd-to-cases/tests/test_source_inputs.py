@@ -33,6 +33,8 @@ class SourceInputTests(unittest.TestCase):
             result = packet['resultContract']
             for row in result['assessments']:
                 row.update(disposition='covered', reason='原文业务约束', rules=['对应规则'])
+            if result['assessments']:
+                result['assessments'][0]['questions'] = ['配置冲突时以哪条为准？']
             mod.store(self.root / task['result'], result)
         return plan
 
@@ -40,7 +42,12 @@ class SourceInputTests(unittest.TestCase):
         self.assertEqual(self.prepare()['tasks'], 2)
         self.assertEqual(self.prepare()['blocks'], 4)
         plan = self.receipts()
-        self.assertEqual(mod.merge(self.root, self.run)['blocks'], 4)
+        merged = mod.merge(self.root, self.run)
+        self.assertEqual(merged['blocks'], 4)
+        self.assertEqual(merged['questionCount'], 1)
+        questions = json.loads((self.root / 'questions.json').read_text())
+        self.assertEqual(questions['questions'][0]['questionId'], 'PRD-Q001')
+        self.assertEqual(questions['questions'][0]['question'], '配置冲突时以哪条为准？')
         units = json.loads((self.root / 'units.json').read_text())
         self.assertEqual(units[-1]['originalLocator'], {'line': 5})
         self.assertEqual(units[-1]['sourceExcerpt'], '失败时保留原值')

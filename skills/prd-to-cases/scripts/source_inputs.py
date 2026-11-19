@@ -194,6 +194,11 @@ def prepare(source, source_id, out, max_chars):
     for task, group in zip(tasks, slices):
         packet = {key: plan[key] for key in ('schemaVersion', 'sourceId', 'sourceHash', 'normalizedHash', 'planHash')}
         packet.update(taskId=task['taskId'], blocks=group, context=context_for(blocks, group),
+                      extractionChecklist=[
+                          '核对同文档前后条款/表格对同一规则、分配策略、数量或提示是否存在冲突或歧义，发现即写入 questions',
+                          '核对正文明确引用但本轮未提供的附件、交互原型或外部契约，发现即写入 questions',
+                          '核对未写明的默认值、边界、异常或并发处置，发现即写入 questions（不得全部留空）',
+                      ],
                       resultContract={'taskId': task['taskId'], 'sourceHash': plan['sourceHash'],
                                       'normalizedHash': plan['normalizedHash'], 'planHash': plan['planHash'],
                                       'assessments': [{'blockId': block['blockId'], 'disposition': 'unknown',
@@ -261,11 +266,34 @@ def merge(root, run, task_id=None):
         return {'status': 'PASSED', 'taskId': task_id, 'blocks': len(seen)}
     if seen != set(blocks):
         raise ValueError('全文来源块覆盖不完整')
+    questions_map = {}
+    for item in candidates:
+        ev = item.get('evidenceRef')
+        bid = item.get('blockId')
+        for q in item.get('questions') or []:
+            key = q.strip()
+            entry = questions_map.setdefault(key, {
+                'question': key,
+                'blockIds': [],
+                'evidenceRefs': [],
+            })
+            if bid and bid not in entry['blockIds']:
+                entry['blockIds'].append(bid)
+            if ev and ev not in entry['evidenceRefs']:
+                entry['evidenceRefs'].append(ev)
+    source_id = plan['sourceId']
+    questions = [
+        {'questionId': f'{source_id}-Q{idx:03d}', **row}
+        for idx, row in enumerate(questions_map.values(), 1)
+    ]
     store(root / 'units.json', units)
-    store(root / 'extraction.json', {'schemaVersion': 1, 'sourceId': plan['sourceId'],
+    store(root / 'extraction.json', {'schemaVersion': 1, 'sourceId': source_id,
                                     'sourceHash': plan['sourceHash'], 'candidates': candidates})
+    store(root / 'questions.json', {'schemaVersion': 1, 'sourceId': source_id,
+                                    'sourceHash': plan['sourceHash'], 'questions': questions})
     return {'status': 'READY_FOR_REVIEW', 'blocks': len(seen), 'units': str(root / 'units.json'),
-            'candidates': str(root / 'extraction.json')}
+            'candidates': str(root / 'extraction.json'), 'questions': str(root / 'questions.json'),
+            'questionCount': len(questions)}
 
 
 def main():

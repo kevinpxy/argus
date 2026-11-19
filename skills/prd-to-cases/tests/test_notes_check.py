@@ -149,20 +149,48 @@ class NotesCheckTest(unittest.TestCase):
         self.assertIn('Excel「待确认事项」工作表将为空', result.stdout)
 
     def test_open_handoffs_must_enter_pending_notes(self):
+        # Module-named receiver without a real exploration task is still unclosed and must enter notes
         (self.root / 'cases/impact-analysis.json').write_text(json.dumps({
             'handoffs': [
-                {'handoffId': 'EXP-H1', 'receiver': '', 'question': 'CRM 驳回状态文案是否调整？'},
-                {'handoffId': 'EXP-H2', 'receiver': 'T2', 'question': '已接收交接项不强制进待确认'},
+                {'handoffId': 'EXP-H1', 'receiver': '', 'question': '下游模块状态文案是否调整？'},
+                {'handoffId': 'EXP-H2', 'receiver': 'OMS', 'question': '监听事件在非终态下如何同步？'},
+                {'handoffId': 'EXP-H3', 'receiver': 'T2', 'status': 'resolved', 'question': '已闭环交接项不强制进待确认'},
             ]
         }, ensure_ascii=False), encoding='utf-8')
         self.write([dict(self.base)])
         blocked = run(self.root)
         self.assertEqual(blocked.returncode, 2, blocked.stdout)
         self.assertIn('EXP-H1', blocked.stdout)
-        self.assertNotIn('EXP-H2', blocked.stdout)
+        self.assertIn('EXP-H2', blocked.stdout)
+        self.assertNotIn('EXP-H3', blocked.stdout)
+
+        self.write([
+            dict(self.base, disposition='needs_confirmation', sourceRefs=['impact-analysis.json:EXP-H1']),
+            dict(self.base, category='跨模块同步', disposition='needs_confirmation',
+                 sourceRefs=['impact-analysis.json:EXP-H2']),
+        ])
+        passed = run(self.root)
+        self.assertEqual(passed.returncode, 0, passed.stdout)
+
+    def test_source_questions_must_be_accounted_for_in_notes(self):
+        qdir = self.root / 'cases/source-collection/PRD-PDF'
+        qdir.mkdir(parents=True)
+        (qdir / 'questions.json').write_text(json.dumps({
+            'schemaVersion': 1,
+            'sourceId': 'PRD-PDF',
+            'questions': [{
+                'questionId': 'PRD-PDF-Q001',
+                'question': '规则 3.1 与 6.2 对多角色分配策略不一致，按哪条执行？',
+                'evidenceRefs': ['run://cases/source-collection/PRD-PDF/normalized.txt:30-30'],
+            }],
+        }, ensure_ascii=False), encoding='utf-8')
+        self.write([dict(self.base)])
+        blocked = run(self.root)
+        self.assertEqual(blocked.returncode, 2, blocked.stdout)
+        self.assertIn('PRD-PDF-Q001', blocked.stdout)
 
         self.write([dict(self.base, disposition='needs_confirmation',
-                         sourceRefs=['impact-analysis.json:EXP-H1'])])
+                         sourceRefs=['questions.json:PRD-PDF-Q001'])])
         passed = run(self.root)
         self.assertEqual(passed.returncode, 0, passed.stdout)
 

@@ -181,6 +181,27 @@ class SliceInputsTest(unittest.TestCase):
         self.assertIn("未闭合跨模块探索交接", md)
         self.assertIn("H1", md)
 
+    def test_generation_packet_injects_matching_formal_findings(self):
+        import slice_inputs
+        write(self.root / "cases/formal/findings.json", {
+            "schemaVersion": 1,
+            "findings": [
+                {"findingId": "FV-1", "checkId": "refund-race", "acIds": ["AC-1"],
+                 "scenarioIds": ["S1"], "violatedRule": "NoDoubleRefund",
+                 "summary": "重试与回调交错导致重复退款"},
+                {"findingId": "FV-2", "checkId": "other", "acIds": ["AC-99"],
+                 "scenarioIds": ["S99"], "summary": "无关发现"},
+            ],
+        })
+        plan_path, _ = self.prepared_generation()
+        plan = json.loads(plan_path.read_text())
+        self.assertIn("frozen/formal-findings.json", plan["inputArtifacts"])
+        text = (plan_path.parent / "inputs/G1.md").read_text(encoding="utf-8")
+        self.assertIn("形式化验证反例与交错约束", text)
+        self.assertIn("FV-1", text)
+        self.assertIn("NoDoubleRefund", text)
+        self.assertNotIn("FV-2", text)
+
 
 if __name__ == "__main__":
     unittest.main()

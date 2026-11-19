@@ -38,13 +38,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge_impact_candidates import explained  # noqa: E402
+from subtype_probe import SPLIT_DIFFERS, verify_subtypes  # noqa: E402
 
 DIMENSIONS = "dimensions"
 TABLE = "cases/decision-table.json"
+SUBTYPES_FILES = ("cases/exploration/subtypes.json", "cases/exploration/subtype-findings.json")
 MATRIX = "cases/coverage-matrix.json"
 ASSUMPTIONS = "cases/assumptions.md"
 STATUSES = ("covered", "not_applicable", "out_of_scope", "unknown")
-MAX_CELLS = 400
+MAX_CELLS = 1200
 RISKS = ("high", "medium", "low")
 # 组合级字段：covered 行必须能独立判定，负面含义的字段允许留空。
 JUDGEMENT = ("sideEffects", "notExpectedToChange", "illegalTransitions")
@@ -140,8 +142,14 @@ def row_errors(row, names, index):
             errors.append(f"{label} 标 covered 但没有场景")
         if not (row.get("expected") or "").strip():
             errors.append(f"{label} 标 covered 但没有 expected：组合的判定结果必须可观察")
-        if "sameOutcome" in row and not explained(row.get("sameOutcome")):
-            errors.append(f"{label} sameOutcome 理由不足（写清为什么省略的无关轴不影响该分支结果）")
+        if "sameOutcome" in row:
+            so = row.get("sameOutcome")
+            if isinstance(so, dict):
+                bad = [k for k, v in so.items() if not explained(v)]
+                if not so or bad:
+                    errors.append(f"{label} sameOutcome 字典中缺少充分理由：{bad or '空对象'}")
+            elif not explained(so):
+                errors.append(f"{label} sameOutcome 理由不足（写清为什么省略的无关轴不影响该分支结果）")
     elif not explained(row.get("reason")):
         errors.append(f"{label} {status} 理由不足（写清为什么该组合不受影响）")
     errors.extend(unknown_errors(row, label))
@@ -169,7 +177,162 @@ def default_errors(default, names, index):
     return errors + unknown_errors(default, f"默认口径第 {index + 1} 条")
 
 
-def table_errors(table, cases=None, require_subtype=False):
+def discovered_subtypes(run):
+    if not run:
+        return []
+    run_path = Path(run)
+    for rel in SUBTYPES_FILES:
+        data = load(run_path, rel, required=False)
+        if not isinstance(data, dict):
+            continue
+        rows = data.get("subtypes") if isinstance(data.get("subtypes"), list) else data.get("findings")
+        if isinstance(rows, list):
+            return [row for row in rows if isinstance(row, dict) and str(row.get("parent") or "").strip()]
+    return []
+
+
+def _raw_code(val):
+    if isinstance(val, dict):
+        return str(val.get("code") or val.get("label") or val.get("value") or "").strip()
+    return str(val or "").strip()
+
+
+def _subtype_mapped_values(entry, fallback_values=None):
+    """解析 expansions[kind=subtype] 中的子类型取值及到决策表维度值的映射。"""
+    raw_list = list((entry or {}).get("values") or fallback_values or [])
+    raw_codes = [_raw_code(v) for v in raw_list if _raw_code(v)]
+    value_map = (entry or {}).get("valueMap") if isinstance((entry or {}).get("valueMap"), dict) else {}
+    equiv = (entry or {}).get("equivalenceClasses")
+    if isinstance(equiv, list) and equiv:
+        target_by_code = {}
+        mapped_targets = []
+        for cls in equiv:
+            if not isinstance(cls, dict):
+                continue
+            label = str(cls.get("label") or cls.get("dimensionValue") or "").strip()
+            codes = [_raw_code(c) for c in (cls.get("codes") or []) if _raw_code(c)]
+            if label:
+                mapped_targets.append(label)
+                for code in codes:
+                    target_by_code[code] = label
+        if not raw_codes:
+            raw_codes = list(target_by_code.keys())
+        return raw_codes, mapped_targets, target_by_code, True
+
+    target_by_code = {}
+    mapped_targets = []
+    for item in raw_list:
+        if isinstance(item, dict):
+            code = _raw_code(item)
+            dim_val = str(item.get("dimensionValue") or value_map.get(code) or item.get("label") or code).strip()
+        else:
+            code = _raw_code(item)
+            dim_val = str(value_map.get(code) or code).strip()
+        if code and dim_val:
+            target_by_code[code] = dim_val
+            mapped_targets.append(dim_val)
+    return raw_codes, mapped_targets, target_by_code, False
+
+
+def _match_subtype_entry(item, declared):
+    parent = str(item.get("parent") or "").strip()
+    concept_key = str(item.get("conceptKey") or "").strip()
+    aliases = {str(a).strip() for a in (item.get("aliases") or []) if str(a).strip()}
+    candidates = [k for k in (parent, concept_key, *sorted(aliases)) if k]
+    return next((declared[k] for k in candidates if k in declared), None)
+
+
+def subtype_reconcile_errors(table, subtypes):
+    if not subtypes:
+        return []
+    entries = table.get("expansions") or []
+    declared = {}
+    for entry in entries:
+        if isinstance(entry, dict) and entry.get("kind") == "subtype":
+            parent = str(entry.get("parent") or "").strip()
+            if parent:
+                declared[parent] = entry
+    homes = value_homes(table)
+    explicit_row_vals = {
+        val
+        for row in list(table.get("rows") or []) + list(table.get("defaults") or [])
+        for val in (row.get("values") or {}).values()
+    }
+    covered_or_unknown_vals = {
+        val
+        for row in (table.get("rows") or [])
+        if row.get("status") in ("covered", "unknown")
+        for val in (row.get("values") or {}).values()
+    }
+    errors = []
+    for item in subtypes:
+        parent = str(item.get("parent") or "").strip()
+        matched = _match_subtype_entry(item, declared)
+        if matched is None:
+            errors.append(
+                f"探索发现的存量概念「{parent}」未在 decision-table.json 的 expansions[kind=subtype] 登记处理"
+            )
+            continue
+        differs = str(item.get("differsIn") or "").strip().lower()
+        must_split = bool(item.get("requiresSplit")) or differs in SPLIT_DIFFERS
+        if must_split:
+            if explained(matched.get("waiver")):
+                errors.append(
+                    f"存量概念「{parent}」在探索阶段已标为影响链路/状态（differsIn={item.get('differsIn') or 'flow_or_state'}），"
+                    "禁止在 subtype 中用 waiver 跳过，必须把子类型写入决策表维度展开"
+                )
+                continue
+            if explained(matched.get("sameOutcome")):
+                errors.append(
+                    f"存量概念「{parent}」在探索阶段已标为影响链路/状态（differsIn={item.get('differsIn') or 'flow_or_state'}），"
+                    "禁止在 subtype 中用 sameOutcome 隐藏，必须把子类型写入决策表维度展开"
+                )
+                continue
+            raw_codes, mapped_targets, target_by_code, uses_equiv = _subtype_mapped_values(
+                matched, item.get("values")
+            )
+            item_codes = [_raw_code(v) for v in (item.get("values") or []) if _raw_code(v)]
+            uncovered_codes = [c for c in item_codes if c not in target_by_code and c not in homes]
+            if uncovered_codes:
+                errors.append(
+                    f"存量概念「{parent}」子类型尚未全部映射处理（未映射取值：{uncovered_codes}）"
+                )
+                continue
+            unique_targets = list(dict.fromkeys(mapped_targets))
+            missing = [v for v in unique_targets if v not in homes]
+            if len(unique_targets) < 2 or missing:
+                errors.append(
+                    f"存量概念「{parent}」子类型尚未完整展开到决策表轴（missing={missing or 'mapped_values<2'}）"
+                )
+                continue
+            if not uses_equiv and len(set(raw_codes)) >= 2 and len(unique_targets) < len(set(raw_codes)):
+                errors.append(
+                    f"存量概念「{parent}」禁止把多个代码子类型多对一折叠为较少维度值"
+                    f"（codes={raw_codes} -> dimensions={unique_targets}）；若确实同行为等价类，请用 equivalenceClasses 且保留不少于 2 类"
+                )
+                continue
+            unjudged = [v for v in unique_targets if v not in explicit_row_vals]
+            if unjudged:
+                errors.append(
+                    f"存量概念「{parent}」映射取值 {unjudged} 在决策表 rows/defaults 中没有任何显式裁定行"
+                )
+            elif len([v for v in unique_targets if v in covered_or_unknown_vals]) < 2 and len(unique_targets) >= 2:
+                # 至少应有 >=2 个子类型取值进入 covered/unknown，避免仅保留 1 个取值而把其余全塞进 not_applicable
+                non_na = [
+                    v for v in unique_targets
+                    if any(
+                        r.get("status") != "not_applicable" and v in (r.get("values") or {}).values()
+                        for r in (table.get("rows") or []) + (table.get("defaults") or [])
+                    )
+                ]
+                if len(non_na) < 2:
+                    errors.append(
+                        f"存量概念「{parent}」已标为 flow_or_state，但实际超过 1 个有效子类型均未进入 covered/unknown 场景（{unique_targets}）"
+                    )
+    return errors
+
+
+def table_errors(table, cases=None, require_subtype=False, subtypes=None):
     errors = axis_errors(table)
     names = names_of(table)
     if errors:
@@ -204,7 +367,8 @@ def table_errors(table, cases=None, require_subtype=False):
         else:
             errors.append(f"决策表组合未裁定：{combo}；写一行，或用 defaults 给维度级口径")
     errors.extend(expansion_errors(table, cases, require_subtype=require_subtype))
-    errors.extend(borrowed_coverage(table))
+    errors.extend(subtype_reconcile_errors(table, subtypes))
+    errors.extend(borrowed_coverage(table, subtypes))
     covered = scenarios_of(table)
     if cases is not None:
         for scenario_id in sorted(covered):
@@ -384,25 +548,25 @@ def surface_errors(entry, known):
 def subtype_errors(entry, homes):
     parent = str(entry.get("parent") or "").strip()
     evidence = str(entry.get("evidence") or "").strip()
-    values = list(entry.get("values") or [])
+    raw_codes, mapped_targets, _, _ = _subtype_mapped_values(entry)
     who = parent or "未命名"
     if not parent:
         return ["展开项 subtype：写 parent，点名被拆开的那个对象"]
     if not evidence:
         return [f"展开项 subtype：{who} 写 evidence，文件:行号，或用「检索无命中」开头并写检索范围"]
     if evidence.startswith("检索无命中"):
-        present = values or [parent]
+        present = list(dict.fromkeys(mapped_targets)) or [parent]
         return [f"展开项 subtype：取值不在任何维度上：{value}；把它留在轴上"
                 for value in present if value not in homes]
     if not _file_ref(evidence):
         return [f"展开项 subtype：{who} 的 evidence 要写 文件:行号，或用「检索无命中」开头"]
-    if len(values) < 2:
-        if explained(entry.get("sameOutcome")):
-            return []
-        return [f"展开项 subtype：{who} 的代码已拆开，values 至少两个并写上轴；"
-                f"结果确实相同就写 sameOutcome"]
+    unique_targets = list(dict.fromkeys(mapped_targets))
+    if len(raw_codes) < 2 and len(unique_targets) < 2:
+        return [f"展开项 subtype：{who} 已给出代码定位（{evidence}），必须至少列出 2 个子类型 values 并写入轴；若代码拆了但本需求下路径/前置/记录完全一致，仍须先列出 values 再写 sameOutcome"]
+    if explained(entry.get("sameOutcome")):
+        return []
     return [f"展开项 subtype：取值不在任何维度上：{value}；加进轴，每个取值单独写场景"
-            for value in values if value not in homes]
+            for value in unique_targets if value not in homes]
 
 
 def _file_ref(evidence):
@@ -443,23 +607,86 @@ def identity_errors(entry, homes):
     return errors
 
 
-def borrowed_coverage(table):
-    """一个场景不能无依据同时顶替同轴的互斥取值；仅当显式声明 sameOutcome 收敛无关轴时放行该被省略轴。"""
+def _same_outcome_covers(same_outcome, omitted_axes):
+    if not omitted_axes:
+        return True, []
+    if isinstance(same_outcome, dict):
+        missing = [ax for ax in sorted(omitted_axes) if not explained(same_outcome.get(ax))]
+        return not missing, missing
+    if explained(same_outcome):
+        text = str(same_outcome)
+        missing = [ax for ax in sorted(omitted_axes) if ax not in text]
+        return not missing, missing
+    return False, sorted(omitted_axes)
+
+
+def non_collapsible_axes(table, subtypes=None):
+    """操作主体轴（family=subject / collapsible=false）或对应流转/状态差异子类型的轴，在非前置阻断分支上不可折叠。"""
+    locked = {
+        axis.get("name")
+        for axis in (table.get(DIMENSIONS) or [])
+        if isinstance(axis, dict) and (axis.get("collapsible") is False or axis.get("family") == "subject")
+    }
+    if subtypes:
+        homes = value_homes(table)
+        declared = {
+            str(entry.get("parent") or "").strip(): entry
+            for entry in (table.get("expansions") or [])
+            if isinstance(entry, dict) and entry.get("kind") == "subtype" and str(entry.get("parent") or "").strip()
+        }
+        split_values = set()
+        for item in subtypes:
+            differs = str(item.get("differsIn") or "").strip().lower()
+            if bool(item.get("requiresSplit")) or differs in SPLIT_DIFFERS:
+                matched = _match_subtype_entry(item, declared)
+                _, mapped_targets, _, _ = _subtype_mapped_values(matched, item.get("values"))
+                split_values.update(mapped_targets)
+                for v in item.get("values") or []:
+                    code = _raw_code(v)
+                    if code:
+                        split_values.add(code)
+        for val in split_values:
+            locked.update(homes.get(val, set()))
+    return locked
+
+
+def borrowed_coverage(table, subtypes=None):
+    """一个场景不能无依据同时顶替同轴的互斥取值；使用 sameOutcome 收敛无关轴时，必须逐轴显式说明。"""
     cells, _ = cells_of(table)
     candidates = list(table.get("rows") or []) + list(table.get("defaults") or [])
+    locked_axes = non_collapsible_axes(table, subtypes)
     by_scenario = {}
     exempt_axes = {}
+    errors = []
+    seen_row_errors = set()
     for cell in cells:
         if cell.get("status") != "covered":
             continue
         source = pick(cell["values"], candidates) or {}
-        omitted = set(names_of(table)) - set((source.get("values") or {}).keys())
-        allow_omitted = explained(source.get("sameOutcome"))
+        omitted = sorted(set(names_of(table)) - set((source.get("values") or {}).keys()))
+        if omitted and "sameOutcome" in source:
+            blocked_locked = sorted(set(omitted) & locked_axes) if not source.get("guardBranch") else []
+            if blocked_locked:
+                row_key = ("locked", tuple(sorted((source.get("values") or {}).items())), tuple(blocked_locked))
+                if row_key not in seen_row_errors:
+                    seen_row_errors.add(row_key)
+                    errors.append(
+                        f"决策表行 {source.get('values')} 不得在非前置拦截分支（未标 guardBranch=true）用 sameOutcome 省略主体/流转子类型轴：{blocked_locked}"
+                    )
+                continue
+            ok, missing = _same_outcome_covers(source.get("sameOutcome"), omitted)
+            if not ok:
+                row_key = (tuple(sorted((source.get("values") or {}).items())), tuple(missing))
+                if row_key not in seen_row_errors:
+                    seen_row_errors.add(row_key)
+                    errors.append(
+                        f"决策表行 {source.get('values')} 省略了轴 {omitted}，sameOutcome 必须逐轴点名并说明不受影响：{missing}")
+                continue
+        allow_omitted = bool(omitted and "sameOutcome" in source)
         for scenario_id in source.get("scenarios") or []:
             by_scenario.setdefault(scenario_id, []).append(cell["values"])
-            if allow_omitted and omitted:
+            if allow_omitted:
                 exempt_axes.setdefault(scenario_id, set()).update(omitted)
-    errors = []
     for scenario_id, combos in sorted(by_scenario.items()):
         allowed = exempt_axes.get(scenario_id, set())
         for name in names_of(table):
@@ -470,7 +697,7 @@ def borrowed_coverage(table):
                 continue
             errors.append(
                 f"场景 {scenario_id} 同时覆盖互斥取值 {name}={'、'.join(present)}；"
-                f"每个取值单独写场景，或在该行声明 sameOutcome 说明为什么轴「{name}」不影响该分支结果")
+                f"每个取值单独写场景，或在该行声明 sameOutcome 逐轴说明为什么「{name}」不影响该分支结果")
             break
     return errors
 
@@ -528,6 +755,8 @@ def matrix(table, mapping):
 def blocking(table, run=None):
     cases = None
     require_subtype = False
+    subtypes = []
+    baseline_errors = []
     if run:
         run_path = Path(run)
         path = run_path / "cases/cases.json"
@@ -537,7 +766,10 @@ def blocking(table, run=None):
         manifest = load(run_path, "manifest.json", required=False) or {}
         if (run_path / "cases/exploration.md").is_file() and manifest.get("explorationMode") != "none":
             require_subtype = True
-    return table_errors(table, cases, require_subtype=require_subtype)
+        subtypes = discovered_subtypes(run_path)
+        if manifest.get("explorationMode") != "none":
+            baseline_errors = verify_subtypes(run_path, subtypes)
+    return table_errors(table, cases, require_subtype=require_subtype, subtypes=subtypes) + baseline_errors
 
 
 def command_check(run):
