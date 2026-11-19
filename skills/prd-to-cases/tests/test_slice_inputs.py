@@ -72,12 +72,12 @@ class SliceInputsTest(unittest.TestCase):
         notes = (self.root / "cases/presentation/1/slices/notes/input.md").read_text(encoding="utf-8")
         self.assertNotIn("整份影响分析不该进任务包", notes)
 
-    def prepared_generation(self):
+    def prepared_generation(self, dimension_key="variables"):
         sys.path.insert(0, str(SCRIPT.parent))
         import slice_inputs
         write(self.root / "cases/decision-table.json", {
             "schemaVersion": 1,
-            "variables": [{"name": "入口", "values": ["默认"]}],
+            dimension_key: [{"name": "入口", "values": ["默认"]}],
             "rows": [{"when": {"入口": "默认"}, "disposition": "covered", "scenarios": ["S1"]}],
         })
         plan = self.root / "cases/generation/plan.json"
@@ -87,6 +87,11 @@ class SliceInputsTest(unittest.TestCase):
                      "dependsOn": [], "outputFiles": ["cases.json"]}]})
         report = slice_inputs.build(self.root, plan)
         return plan, report
+
+    def test_generation_packet_accepts_current_decision_dimensions(self):
+        plan, report = self.prepared_generation("dimensions")
+        self.assertEqual(report["planHash"], json.loads((plan.parent / "state.json").read_text())["planHash"])
+        self.assertTrue((plan.parent / "inputs/G1.md").is_file())
 
     def test_generation_packet_freezes_plan_state_without_code_evidence_gate(self):
         plan_path, report = self.prepared_generation()

@@ -37,7 +37,12 @@ class DesignCompletionTest(unittest.TestCase):
                 plan_path.write_text(json.dumps(plan))
                 state_path.write_text(json.dumps({"planHash": scheduler.digest(plan), "tasks": {
                     "one": {"status": "completed", "startedAt": 100.1234567,
-                            "finishedAt": 104.1234567}}, "history": []}))
+                            "finishedAt": 104.1234567, "attempt": 1}}, "history": []}))
+                if stage != "exploration":
+                    artifact = (source_path.parent / "one/1/cases.json"
+                                if stage == "generation" else run / "one.json")
+                    artifact.parent.mkdir(parents=True, exist_ok=True)
+                    artifact.write_text("{}")
                 from datetime import datetime, timezone
                 manifest["timing"][stage] = {
                     "source": SOURCE,
@@ -56,6 +61,11 @@ class DesignCompletionTest(unittest.TestCase):
             gate = phase_gate.Gate(run)
             gate.design()
             self.assertEqual(gate.gaps, [])
+            import os
+            os.utime(run / "one.json", (99, 99))
+            gate = phase_gate.Gate(run)
+            gate.design()
+            self.assertTrue(any("presentation 分片产物缺失或早于领取" in gap for gap in gate.gaps))
             for stage in ("input", "exploration", "generation", "evidence", "presentation"):
                 with self.subTest(missing_probe=stage):
                     manifest["timing"][stage].pop("source")

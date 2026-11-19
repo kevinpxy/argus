@@ -366,6 +366,12 @@ def main():
                                    'exploration' if plan['tasks'][0]['taskType'] == 'impact-exploration' else
                                    'generation')
 
+            if source.get('phase') == 'cases':
+                from generation import check_draft, frozen_inputs, validate_plan
+                validate_plan(source)
+                frozen_inputs(source, a.source.resolve().parent)
+                check_draft(run, a.source.resolve().parent)
+
             with locked(a.plan.with_suffix('.lock')):
                 require(not a.plan.exists() or read(a.plan, {}) == plan, 'changed queue plan; use a new path')
                 save(a.plan, plan)

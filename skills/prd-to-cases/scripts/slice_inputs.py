@@ -265,7 +265,10 @@ def generation_plan(run, plan, plan_path):
     if not (impact_data.get("obligations") or []):
         raise ValueError("生成前必须先完成影响分析并提取真实 obligations，当前 cases/impact-analysis.json 缺少 obligations")
     decision_table = load_json(run / "cases/decision-table.json")
-    if not isinstance(decision_table, dict) or not (decision_table.get("variables") and (decision_table.get("rows") or decision_table.get("defaults"))):
+    if not isinstance(decision_table, dict) or not (
+        (decision_table.get("dimensions") or decision_table.get("variables"))
+        and (decision_table.get("rows") or decision_table.get("defaults"))
+    ):
         raise ValueError("生成前必须先完成并校验 cases/decision-table.json")
     from generation import digest, file_hash, publish_bytes, require, safe_path, validate_plan
     from scheduler import locked, save

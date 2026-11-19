@@ -134,8 +134,10 @@ class NextStepAndProofTest(unittest.TestCase):
             {"scenarioId": "SCN-2", "acIds": ["AC-2"]},
         ])
         write(self.run_dir / "cases/generation/plan.json", {"tasks": [{"taskId": "T1"}]})
-        write(self.run_dir / "cases/generation/state.json", {"tasks": {"T1": "completed"}})
-        write(self.run_dir / "cases/generation/T1/result.json", {"cases": [{"caseId": "C1"}]})
+        write(self.run_dir / "cases/generation/state.json", {"attempts": {"T1": 2}})
+        write(self.run_dir / "cases/generation/T1/1/result.json", {"cases": [{"caseId": "C1"}]})
+        self.assertFalse(next_step._generation_done(self.run_dir))
+        write(self.run_dir / "cases/generation/T1/2/result.json", {"cases": [{"caseId": "C1"}]})
         write(self.run_dir / "cases/cases.json", [{
             "caseId": "C1", "scenarioIds": ["SCN-1"], "title": "提交",
             "steps": [{"id": "S1", "action": "提交"}],

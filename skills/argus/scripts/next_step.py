@@ -69,9 +69,14 @@ def _generation_done(run_dir: Path) -> bool:
     plan = read_json(run_dir / "cases/generation/plan.json")
     if not isinstance(plan, dict) or not (plan.get("tasks") or []):
         return False
+    state = read_json(run_dir / "cases/generation/state.json") or {}
+    attempts = state.get("attempts") or {}
+    unavailable = set(state.get("running") or []) | set(state.get("failed") or [])
     for task in plan["tasks"]:
         tid = task.get("taskId")
-        if not tid or not (run_dir / "cases/generation" / str(tid) / "result.json").is_file():
+        attempt = attempts.get(tid)
+        if (not tid or tid in unavailable or type(attempt) is not int or attempt < 1
+                or not (run_dir / "cases/generation" / tid / str(attempt) / "result.json").is_file()):
             return False
     return _non_empty_json_list(run_dir / "cases/cases.json")
 
@@ -204,9 +209,9 @@ def inspect_run(run_dir: Path) -> dict:
     if not _generation_done(run_dir):
         return step(
             "generation",
-            f"按调度领取分片任务并派发子 Agent，完成后运行 python3 <prd-to-cases>/scripts/generation.py --seal ... 并合并 cases/cases.json",
+            f"派发前运行 python3 <prd-to-cases>/scripts/generation.py {run_dir}/cases/generation/plan.json {run_dir}/cases/generation/state.json --root {run_dir}/cases/generation 核对就绪任务和预检，再按宿主能力领取并派发；完成后运行 python3 <prd-to-cases>/scripts/generation.py --seal ... 并合并 cases/cases.json",
             "skills/prd-to-cases/references/parallel-generation.md",
-            ["cases/generation/<taskId>/result.json 或 cases/cases.json"],
+            ["cases/generation/<taskId>/<attempt>/result.json 或 cases/cases.json"],
         )
     completed.append("generation")
 

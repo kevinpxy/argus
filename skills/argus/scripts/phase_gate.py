@@ -218,6 +218,21 @@ class Gate:
                         task_rows = queue.get("tasks") or {}
                         self.need(set(task_rows) == {task["taskId"] for task in expected_plan["tasks"]},
                                   f"{stage} 队列回执任务集合不一致")
+                        if stage in ('generation', 'presentation'):
+                            # shortcut: mtime rejects stale outputs, not rewritten ones; use host execution receipts for provenance.
+                            output_root = safe_path(self.run_dir, source_ref).parent
+                            for task in expected_plan['tasks']:
+                                row = task_rows.get(task['taskId'], {})
+                                if row.get('status') != 'completed':
+                                    continue
+                                for output in task['outputs']:
+                                    if stage == 'generation':
+                                        tid, name = output.split('/', 1)
+                                        path = safe_path(output_root, f"{tid}/{row.get('attempt')}/{name}")
+                                    else:
+                                        path = safe_path(self.run_dir, output)
+                                    self.need(path.is_file() and path.stat().st_mtime >= row['startedAt'],
+                                              f"{stage} 分片产物缺失或早于领取：{task['taskId']} / {output}")
                         rows = list(task_rows.values())
                         self.need(bool(rows) and all(row.get("status") == "completed" for row in rows),
                                   f"{stage} 队列尚未全部完成")
