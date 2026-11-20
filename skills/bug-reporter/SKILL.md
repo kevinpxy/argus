@@ -5,16 +5,14 @@ description: Records reproducible bugs in user-selected online or local tables u
 
 # Bug 记录与交付
 
-## 输入与必读规则
+目标是把确认的产品缺陷和每次测试汇总写进用户选定的在线或本地表格，并读回证明已落表。通用规则在 [共享契约](../argus/references/contracts.md)，文件位置在 [私有工作区](../setup-argus/references/storage.md)，表格列、通道与回退在 [表格通道与回退](references/channels.md)，用到哪条读哪节。
 
-读 [共享契约](../argus/references/contracts.md)、[私有工作区](../setup-argus/references/storage.md)、[表格通道与回退](references/channels.md)。
-
-输入：失败 attempts、复现证据、来源版本和本机选择的目标/方式。配置、表格和恢复记录均在仓库外；本地表格是正式交付选项，不仅是在线失败的 JSON 缓存。
+输入是失败 attempts、复现证据、来源版本和本机选择的目标/方式。配置、表格和恢复记录都在仓库外；本地表格是正式交付选项，与在线同级。
 
 ## 1. 分类并复现失败
 
 - 复现后按 decision-router 失败归因分类。
-- 产品缺陷建立 Bug。环境/数据/测试问题和 unknown 单独保留，不能将全部失败发布成产品缺陷。
+- 产品缺陷建立 Bug。环境/数据/测试问题和 unknown 单独保留，只有产品缺陷进 Bug 表。
 - severity 表示影响，priority 表示安排。
 
 ## 2. 记录缺陷信息与指纹
@@ -48,7 +46,7 @@ description: Records reproducible bugs in user-selected online or local tables u
 ## 7. 生成并验证本地表格
 
 - 本地 CSV 调用配套 local_table.py，以指纹维护累计 Bug 表、以 runId 维护汇总；传入本 run 已冻结的 `--delivery-date`（YYYYMMDD）和 `--feature-name`，生成本次 Bug 列表与测试汇总表交付副本。报告交付副本路径，不把累计表路径冒充本次交付。
-- 按通道规范生成并验证带优先级下拉的 Excel 工作簿；CSV 仅作数据源，不能单独满足正式交付。所选本地交付物回读及字段验证通过后才标 LOCAL_COMPLETED。
+- 按通道规范生成并验证带优先级下拉的 Excel 工作簿；CSV 只是数据源，正式交付是验证过的工作簿。所选本地交付物回读及字段验证通过后才标 LOCAL_COMPLETED。
 - Excel 按可用表格工具生成验证，不伪造扩展名。
 - 保留人工状态/优先级。表头变更先报告，不清空重建。
 
@@ -63,5 +61,5 @@ description: Records reproducible bugs in user-selected online or local tables u
 - 完成：按用户接受的范围验证表格、汇总、证据与回执。
 - online 需在线回读，local 可独立正式完成，both 需两边完成。
 - 回退本地时单列在线未同步。
-- 仍要求在线的任务保持部分完成，不能把 LOCAL_COMPLETED 当作在线成功。
+- 仍要求在线的任务保持部分完成，LOCAL_COMPLETED 只代表本地。
 - 后续仅恢复发布并查重。

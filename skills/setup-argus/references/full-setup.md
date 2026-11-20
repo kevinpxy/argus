@@ -78,22 +78,19 @@
 
 所有宿主都可使用无前缀的兜底指令：「读取 `<实际绝对路径>/argus/SKILL.md` 并遵循；PRD 是……，范围是……；Playwright 目标和账号按私有文件配置」。这只证明显式读取可用，菜单原生发现需另行实测。
 
-共享 Skill 目录只存指令和脚本。setup 读写当前 Agent 根下的 argus-model.json；宿主原有的全局模型和凭据配置保持原样，角色值只写入当前宿主自己的文件。产物位置见 [存储规则](storage.md)。
+共享 Skill 目录只存指令和脚本，宿主原有的全局模型和凭据配置保持原样。Agent 根由 `workspace.py` 的 `RUNTIME_DIRS` 按 `--runtime-dir` > 宿主环境变量 > 默认目录解析，配置文件与产物位置见 [存储规则](storage.md)。
 
-| 宿主 | Agent 根解析 | 模型与强度执行规则 |
-| --- | --- | --- |
-| Cursor | ~/.cursor；可用 --runtime-dir 覆盖 | 从当前会话和工具发现模型、推理强度及委派能力；无法确认时为 unknown |
-| Codex | CODEX_HOME 或 ~/.codex | 配置默认可读 model/model_provider/model_reasoning_effort 与活动 profile；当前会话和工具 model/reasoning_effort 参数以实际元信息为准 |
-| pi | PI_CODING_AGENT_DIR 或 ~/.pi/agent | 模型/推理档位从当前会话目录及工具参数发现，字段和档位按 pi 自己的格式。强度只随模型串的 `:档位` 后缀传递且带 Provider 前缀，由 dispatch.py 拼好；会话模型未记录时该角色 BLOCKED |
-| Claude Code | CLAUDE_CONFIG_DIR 或 ~/.claude | 模型 slug 用当前 Agent 工具接受的名称，强度按实际 effort 能力；完整 API ID 与工具别名分开使用 |
-| Grok | GROK_HOME 或 ~/.grok | 默认模型读 models.default；本机发行文档支持 --reasoning-effort/--effort，具体档位按模型发现，session 可能无法解析 |
-| agy | ~/.gemini/config，特殊安装用 --runtime-dir | 从本轮界面/工具发现模型和强度；没有显式设置能力时只继承实际会话或标不支持，只用公开字段 |
+模型与强度的宿主差异：
 
-例如 Codex 为 ~/.codex/argus-model.json，Grok 为 ~/.grok/argus-model.json，pi 为 ~/.pi/agent/argus-model.json，Claude 为 ~/.claude/argus-model.json，agy 为 ~/.gemini/config/argus-model.json；均尊重对应环境变量或显式根目录。项目设置统一在该文件的 projects 字段中。
+- Codex 配置默认读 model/model_provider/model_reasoning_effort 与活动 profile，本轮值以会话元信息和工具 reasoning_effort 参数为准。
+- pi 的强度只随 `Provider/模型ID:档位` 后缀传递，由 dispatch.py 拼好；会话模型未记录时该角色 BLOCKED。
+- Claude Code 的模型 slug 用当前 Agent 工具接受的名称，完整 API ID 与工具别名分开使用。
+- Grok 默认模型读 models.default，支持 --reasoning-effort/--effort，session 档位可能无法解析。
+- Cursor 与 agy 从本轮界面和工具发现模型与强度，没有显式设置能力时只继承实际会话或标不支持。
 
-`host_config.py` 只读取选定宿主的用户配置，auth 文件、模型密钥库、动态 helper 和其他宿主的配置都在范围之外。白名单 model/provider 字符串与源哈希进入报告，endpoint 默认省略。报告的 `agentSlots` 是宿主子 Agent 并发硬上限：Codex 读 `[agents] max_concurrent_threads_per_session`（或 `features.multi_agent_v2` 下同名键），未配置时按实测 3（`source: observed-default`，宿主升级后以实测为准）；pi、Claude 等没有已知硬上限时 `value` 为 null。Argus 各切片脚本用它作 `--host-slots`/`--slots`，槽位少时自动切出更少更大的分片，见 [统一派发规则](../../argus/references/scheduling.md#所有子-agent-的派发规则)。没有可用委派工具，或严格绑定的模型没有执行证据时 BLOCKED。需要自定义 Provider 元信息时，只由当前宿主解析被选 Provider 的非敏感字段，记录 URL/协议的安全摘要和来源。
+`host_config.py` 只读取选定宿主用户配置中的白名单 model/provider 字段与源哈希，auth 文件、密钥库、动态 helper 和其他宿主的配置都在范围之外。报告的 `agentSlots` 是宿主子 Agent 并发硬上限，Argus 切片脚本用它作 `--host-slots`/`--slots`，见 [统一派发规则](../../argus/references/scheduling.md#所有子-agent-的派发规则)；没有已知上限时为 null。没有可用委派工具，或严格绑定的模型没有执行证据时 BLOCKED。
 
-完整配置优先级按当前宿主官方规则解析，脚本给出的用户级候选只是候选。多个 `--config` 表示调用方已按该宿主的真实规则排好低到高顺序，各宿主各用自己的优先级。会话实际值无法观察时记为 unknown。
+完整配置优先级按当前宿主官方规则解析，多个 `--config` 由调用方按真实规则排好低到高顺序。会话实际值无法观察时记为 unknown。
 
 资料：
 

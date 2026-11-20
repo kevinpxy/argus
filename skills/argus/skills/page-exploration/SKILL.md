@@ -1,13 +1,13 @@
 ---
 name: argus-page-exploration
-description: 可独立或由 Argus 调用，按批准用例探索 Web、Android 或 iOS 页面并交付地图；支持脚本缺定位信息或地图失效时定点补探。
+description: 按批准用例探索 Web、Android 或 iOS 页面并交付经探针验证的页面地图。用于 Argus 探索阶段、用户只要页面地图，或脚本缺定位信息、地图失效需要定点补探时。
 ---
 
 # 页面探索
 
 目标是给每个 UI spec 交付一份**经过真实探针验证的页面地图**，让脚本只用验证过的定位器。本技能不写业务脚本，不判定业务通过。
 
-先读 [共享契约](../../references/contracts.md) 和 [地图、预算与诊断契约](../../references/page-diagnostics.md)。输入是批准用例、必需矩阵、授权目标、冻结预算和 spec 分配。独立调用时按 [工作流组合](../../references/workflows.md) 补齐前置；只探索就交付全量 check、地图和证据后结束。
+地图格式、预算与诊断见 [地图、预算与诊断契约](../../references/page-diagnostics.md)，通用规则在 [共享契约](../../references/contracts.md)，用到哪条读哪节。输入是批准用例、必需矩阵、授权目标、冻结预算和 spec 分配。独立调用时按 [工作流组合](../../references/workflows.md) 补齐前置；只探索就交付全量 check、地图和证据后结束。
 
 协调者独占写计划、地图、事件和快照，worker 只返回回执。平台探针按 [Web](../../../web-e2e-test/SKILL.md#页面探针) 或 [Mobile](../../../mobile-e2e-test/SKILL.md#页面探针) 的隔离与授权规则操作，不递归启动整套执行技能。
 

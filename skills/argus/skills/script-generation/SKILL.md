@@ -1,13 +1,13 @@
 ---
 name: argus-script-generation
-description: 可独立或由 Argus 调用，按批准用例和已验证地图生成、发布测试脚本及绑定入口；只生成脚本时交付后结束，支持恢复未完成任务。
+description: 按批准用例和已验证地图生成、发布测试脚本并绑定执行入口，支持恢复未完成任务。用于 Argus 脚本阶段，或用户只要求生成测试脚本时；只生成脚本时交付即结束。
 ---
 
 # 脚本生成
 
 目标是让**真实 runner 发现的测试标题与批准用例逐字一致**，每条用例绑定一个已发布的执行入口。生成或 discovery 成功不代表测试通过。
 
-先读 [共享契约](../../references/contracts.md)、[调度](../../references/scheduling.md)、[产物生命周期](../../references/lifecycle.md) 和 [脚本模块维护契约](../../references/script-modules.md)。协调者负责队列、派发、回执校验、发布、discovery 和绑定。generation worker 只实现分配的文件，不访问业务目标、不自行探索、不改用例期望值。独立调用时按 [工作流组合](../../references/workflows.md) 补齐前置；只要脚本时完成门禁即结束，不进入业务执行。
+任务切分见 [脚本模块维护契约](../../references/script-modules.md)，派发见 [调度](../../references/scheduling.md)，发布与路径见 [产物生命周期](../../references/lifecycle.md)，通用规则在 [共享契约](../../references/contracts.md)，用到哪条读哪节。协调者负责队列、派发、回执校验、发布、discovery 和绑定。generation worker 只实现分配的文件，不访问业务目标、不自行探索、不改用例期望值。独立调用时按 [工作流组合](../../references/workflows.md) 补齐前置；只要脚本时完成门禁即结束，不进入业务执行。
 
 ## 步骤
 

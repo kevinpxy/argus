@@ -7,7 +7,7 @@ description: Argus 按需子技能。写用例遇到多事件交错、并发、�
 
 目标是用真实 TLC 找出人工推演容易漏掉的交错反例，并**把每个反例变成 cases.json 里的用例**。没跑起来就如实写「未验证」，不假装通过。
 
-先读 [共享契约](../../references/contracts.md) 和 [形式化按需触发准则](../../../decision-router/references/formal-routing.md)。模型、配置、TLC 输出和反例全部写本 run 的 `formal/`，项目源码只读。
+是否启用按 [形式化按需触发准则](../../../decision-router/references/formal-routing.md) 判断，通用规则在 [共享契约](../../references/contracts.md)，用到哪条读哪节。模型、配置、TLC 输出和反例全部写本 run 的 `formal/`，项目源码只读。
 
 ## 1. 准备 TLC
 

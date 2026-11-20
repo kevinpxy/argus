@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""按 lesson.md 检查 Skill 文档：链接与锚点、description 触发句、开头强制先读；否定句只统计。
+
+用法：python3 scripts/check_skill_docs.py [仓库根]
+退出码：0 = 通过，1 = 有错误。
+"""
+import re
+import sys
+from pathlib import Path
+
+NEGATION = re.compile(r"不得|禁止|不能|不要|不可|不许")
+TRIGGER = re.compile(r"Use (only )?when|Use for|用于|时，?使用")
+MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+PY_ANCHOR = re.compile(r"skills/([\w\-/]+\.md)#([^\"'\s)]+)")
+
+
+def slug(heading):
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def anchors(path, cache={}):
+    if path not in cache:
+        cache[path] = ({slug(h) for h in re.findall(r"^#+\s+(.*)$", path.read_text(encoding="utf-8"), re.M)}
+                       if path.is_file() else None)
+    return cache[path]
+
+
+def check(root):
+    errors, negations = [], []
+    docs = sorted(root.glob("*.md")) + sorted((root / "skills").rglob("*.md"))
+    for doc in docs:
+        text = doc.read_text(encoding="utf-8")
+        rel = doc.relative_to(root)
+        for target in MD_LINK.findall(text):
+            if target.startswith(("http://", "https://", "mailto:")):
+                continue
+            path, _, anchor = target.partition("#")
+            dest = (doc.parent / path).resolve() if path else doc
+            if dest.suffix != ".md":
+                if not dest.exists():
+                    errors.append(f"{rel}: 链接目标不存在 {target}")
+            elif anchors(dest) is None or (anchor and anchor not in anchors(dest)):
+                errors.append(f"{rel}: 链接或锚点失效 {target}")
+        count = len(NEGATION.findall(text))
+        if count:
+            negations.append((count, str(rel)))
+        if doc.name == "SKILL.md":
+            desc = re.search(r"^description:\s*(.*)$", text, re.M)
+            if not desc or not TRIGGER.search(desc.group(1)):
+                errors.append(f"{rel}: description 缺少触发句（Use when …／用于 …）")
+            body = text.split("\n## ", 1)[0]
+            if "先读" in body:
+                errors.append(f"{rel}: 第一个步骤前出现强制「先读」，改为按需链接")
+    for script in sorted((root / "skills").rglob("*.py")):
+        for path, anchor in PY_ANCHOR.findall(script.read_text(encoding="utf-8")):
+            found = anchors(root / "skills" / path)
+            if found is None or anchor not in found:
+                errors.append(f"{script.relative_to(root)}: 锚点失效 skills/{path}#{anchor}")
+    return errors, sorted(negations, reverse=True)
+
+
+def main():
+    root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
+    errors, negations = check(root)
+    for count, rel in negations[:10]:
+        print(f"否定句 {count:3d}  {rel}")
+    for error in errors:
+        print("错误：" + error)
+    print("PASSED" if not errors else f"BLOCKED：{len(errors)} 个错误")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
