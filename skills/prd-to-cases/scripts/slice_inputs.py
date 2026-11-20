@@ -197,12 +197,22 @@ def _compact_units(units):
     return compact
 
 
-def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
+def generation_markdown(run, task, cases, scenarios, acs, obligations, units, out_dir=None):
     root = Path(__file__).resolve().parents[1] / "references"
+    scripts_dir = Path(__file__).resolve().parent
+    gen_dir = Path(out_dir).resolve() if out_dir else (Path(run).resolve() / "cases/generation")
+    tid = task["taskId"]
+    ac_ids = task.get("acIds") or [row["acId"] for row in acs]
+    group = task["group"].strip() if isinstance(task.get("group"), str) and task["group"].strip() else ""
+    group_arg = f" --group {group}" if group else " --group <2~8字业务模块大类>"
+    tsv_path = gen_dir / f"{tid}.rows.tsv"
+    notes_path = gen_dir / f"{tid}.notes.md"
+    out_cases_path = gen_dir / tid / "1/cases.json"
+
     contract = (root / "shared-contract.md").read_text(encoding="utf-8").strip()
     quality = (root / "assertion-quality.md").read_text(encoding="utf-8").strip()
     body = business_markdown(
-        f"生成任务 {task['taskId']}", "", cases, scenarios, acs, obligations, _compact_units(units))
+        f"生成任务 {tid}", "", cases, scenarios, acs, obligations, _compact_units(units))
     formal_findings = _matching_formal_findings(run, task, acs, scenarios)
     if formal_findings:
         body += "\n## 形式化验证反例与交错约束\n\n"
@@ -212,16 +222,36 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units):
     if not cases:
         pending = "用例还没写。" + pending
     group_line = (
-        f"本任务场景分组（group）：{task['group']}（调用 emit_cases.py 时传 `--group {task['group']}` 或在 TSV 增加 `group` 列，出表可直接走 `--from-cases`）"
-        if isinstance(task.get("group"), str) and task["group"].strip()
+        f"本任务场景分组（group）：{group}（调用 emit_cases.py 时传 `--group {group}` 或在 TSV 增加 `group` 列，出表可直接走 `--from-cases`）"
+        if group
         else "推荐在 TSV 增加 `group` 列或调用 emit_cases.py 时传 `--group <2~8字业务模块大类>`，一次写齐评审文案后出表可直接走 `render_review_table.py --from-cases`。"
     )
     assigned = "\n".join([
         "",
         f"本任务 caseIds：{', '.join(task['caseIds'])}",
-        f"本任务 acIds：{', '.join(task.get('acIds') or [row['acId'] for row in acs])}",
+        f"本任务 acIds：{', '.join(ac_ids)}",
         group_line,
         pending,
+        "",
+        "## 一次写对执行契约（禁止读取 scripts/*.py 源码）",
+        "",
+        "请直接按下方 TSV 格式与命令落盘，**禁止**再读取 `emit_cases.py`、`render_review_table.py`、`generation.py` 等脚本源码；若校验报错，直接按 stderr 提示修改 TSV/notes 后重跑。",
+        "",
+        "1. 14 列制表符分隔 TSV（首行表头必须完全一致；同一 caseId 仅首行填 `scenarioId..fixtures`，后续步骤行这 6 列留空）：",
+        "```tsv",
+        "caseId\tscenarioId\ttitle\tpriority\tsuite\tspec\tfixtures\tstepId\tkind\taction\texpected\texemption\tevidence\tassertionEvidence",
+        "CASE-01\tSCN-01\t开关默认关闭\tP0\tui\t\t模型已发布|操作人已登录\tCASE-01-S1\tsetup\t打开流程模型更多设置\t\t打开入口无需断言\trun://cases/source-collection/PRD-PDF/normalized.txt:10-12\t",
+        "CASE-01\t\t\t\t\t\t\tCASE-01-S2\taction\t查看「允许驳回后继续审批」开关状态\t开关展示且默认处于关闭状态\t\trun://cases/source-collection/PRD-PDF/normalized.txt:10-12\trun://cases/source-collection/PRD-PDF/normalized.txt:10-12",
+        "```",
+        f"2. 写 `{tsv_path}` 与 `{notes_path}`（无待确认项写 `无`），然后依次执行：",
+        "```sh",
+        f"mkdir -p {out_cases_path.parent}",
+        f"python3 {scripts_dir / 'emit_cases.py'} --tsv {tsv_path} --ac-ids {','.join(ac_ids)}{group_arg} --check",
+        f"python3 {scripts_dir / 'emit_cases.py'} --tsv {tsv_path} --ac-ids {','.join(ac_ids)}{group_arg} --out {out_cases_path}",
+        f"cp {notes_path} {out_cases_path.parent / 'notes.md'}",
+        f"python3 {scripts_dir / 'generation.py'} {gen_dir / 'plan.json'} {gen_dir / 'state.json'} --root {gen_dir} --seal {tid} --gaps '[]'",
+        "```",
+        "3. 评审文案禁用词（禁止出现在 `title`/`fixtures`/`steps`/`expected` 中）：`待确认`、`确认前不采用`、`不以…作为通过条件`、`申请单号`、`造数标签`、`读回`、`第几条`、`版本号`、`接口`、`请求体`。",
         "",
         "## 共享契约",
         "",
@@ -326,12 +356,10 @@ def generation_plan(run, plan, plan_path):
         obligation_ids = {row.get("obligationId") for row in obligations}
         units = [row for row in impact.get("sourceUnits") or []
                  if obligation_ids.intersection(row.get("obligationIds") or [])]
+        # 生成任务包不读入已合并的 cases/cases.json，避免 refreeze 时因上一版合并产物污染 inputs/<tid>.md 哈希导致无法复用未变分片
         cases = []
-        case_file = load_json(run / "cases/cases.json")
-        if case_file is not None and case_ids:
-            cases = pick(cases_of(case_file), "caseId", case_ids)
         packets[f"inputs/{task['taskId']}.md"] = generation_markdown(
-            run, task, cases, scenarios, acs, obligations, units).encode("utf-8")
+            run, task, cases, scenarios, acs, obligations, units, out_dir=plan_path.parent).encode("utf-8")
     require(packets, "生成计划没有任务")
     import hashlib
     for name, content in {**frozen, **packets}.items():

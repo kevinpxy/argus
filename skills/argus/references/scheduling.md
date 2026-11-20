@@ -6,7 +6,9 @@
 
 本规则适用于来源采集、影响探索、用例生成、遗漏补齐、独立复核、评审表、脚本、SQL 与报告等所有子 Agent，包括直接调用子技能和恢复任务。先按当前独立就绪任务数、宿主实际可用槽位、冻结预算允许并发数及显式配置上限（如有）取最小值，结合资源约束计算可启动数；来源提取和只读影响探索不设固定 2/3 个上限，在首次等待前异步派满；任一完成即回收并补位，队列仍有可启动任务且有空闲槽位时继续派发。多个 spawn 调用依次返回 Agent ID 不等于串行，等待前必须启动其他就绪任务。
 
-**并发数来源**：只取配置 `execution.generationConcurrency`（经 `--concurrency` 传入）；未配置时 `scheduler.py prepare` 不传 `--host-slots`、`--budget-concurrency`，默认取全部就绪任务，上限 10。宿主自己估计的槽位不是限制，只有宿主文档或实测证实的硬上限才传 `--host-slots`，并在 exploration.md 记录依据。
+**并发数来源**：只取配置 `execution.generationConcurrency`（经 `--concurrency` 传入）；未配置时 `scheduler.py prepare` 不传 `--concurrency`、`--host-slots`、`--budget-concurrency`，默认取全部就绪任务，上限 10（不要人为传 `--concurrency 4` 拆波）。宿主自己估计的槽位不是限制，只有宿主文档或实测证实的硬上限才传 `--host-slots`，并在 exploration.md 记录依据。
+
+**严禁 `sleep` 轮询**：支持异步通知唤醒的宿主在一次性派发所有就绪子 Agent 后，必须立即结束当前轮次（不附带任何 `bash sleep` 或状态轮询命令），等待原生完成事件唤醒后立即 `finish` 并补位；`scheduler.py` 写入 `agentIdleSeconds` 过高即视为无效空等。
 
 **整批返回的宿主（如 Cursor）**：同一条消息内的并行子 Agent 调用要等全部返回，无法做到完成即补位。这类宿主把全部就绪任务放进同一条消息一次派发；仅当任务数超过并发上限才分批，且每批任务数取上限的整数倍均衡，不留只剩 1 个任务的末批。能逐个回收的宿主继续完成即补位。
 

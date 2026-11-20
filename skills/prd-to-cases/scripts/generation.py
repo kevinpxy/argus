@@ -605,6 +605,15 @@ def init_plan(run, out_dir=None, spec=None, max_cases=4, run_id=None, init_queue
                     "changed queue plan; use a new generation directory")
             scheduler.save(queue_plan_path, qplan)
 
+    _sync_manifest_generation(
+        run,
+        plan_path=plan_path,
+        state_path=Path(report["state"]),
+        plan_hash=report["planHash"],
+        tasks=tasks,
+        queue_dir=(out_dir / "queue") if queue_plan_path else None,
+    )
+
     return {
         "status": "READY",
         "plan": str(plan_path),
@@ -614,6 +623,40 @@ def init_plan(run, out_dir=None, spec=None, max_cases=4, run_id=None, init_queue
         **({"queuePlan": str(queue_plan_path), "queueState": str(queue_plan_path.parent / "state.json")}
            if queue_plan_path else {}),
     }
+
+
+def _sync_manifest_generation(run, *, plan_path, state_path, plan_hash, tasks=None,
+                              queue_dir=None, superseded_plan_path=None, merge_path=None):
+    """Keep manifest.generation aligned with the latest frozen/merged plan so downstream gates never read stale planRef."""
+    manifest_path = run / "manifest.json"
+    if not manifest_path.is_file():
+        return
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
+    from scheduler import locked, save
+    with locked(manifest_path.with_suffix(".lock")):
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(manifest, dict):
+            return
+        gen = dict(manifest.get("generation") or {})
+        gen["planRef"] = plan_path.resolve().relative_to(run.resolve()).as_posix()
+        gen["planHash"] = plan_hash
+        gen["stateRef"] = state_path.resolve().relative_to(run.resolve()).as_posix()
+        gen["resultRef"] = plan_path.resolve().parent.relative_to(run.resolve()).as_posix()
+        if tasks is not None:
+            gen["tasks"] = len(tasks)
+        if queue_dir is not None:
+            gen["queueRef"] = queue_dir.resolve().relative_to(run.resolve()).as_posix()
+        if superseded_plan_path is not None:
+            gen["supersededPlanRef"] = superseded_plan_path.resolve().relative_to(run.resolve()).as_posix()
+        if merge_path is not None and merge_path.is_file():
+            gen["mergedRef"] = merge_path.resolve().relative_to(run.resolve()).as_posix()
+            gen["mergedHash"] = file_hash(merge_path)
+            gen["status"] = "PASSED"
+        manifest["generation"] = gen
+        save(manifest_path, manifest)
 
 
 def _next_generation_dir(run):
@@ -673,13 +716,21 @@ def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=4,
     new_inputs = new_plan.get("inputArtifacts") or {}
 
     carried, needs_dispatch = [], []
+    carried_queue_rows = {}
     for tid in ordered:
         new_task = new_tasks[tid]
         old_task = old_tasks.get(tid)
         input_key = f"inputs/{tid}.md"
+        old_input_path = old_root / input_key
+        same_input = old_inputs.get(input_key) == new_inputs.get(input_key)
+        if not same_input and old_input_path.is_file():
+            normalized_old = old_input_path.read_text(encoding="utf-8").replace(
+                str(old_root.resolve()), str(new_dir.resolve())
+            )
+            same_input = hashlib.sha256(normalized_old.encode("utf-8")).hexdigest() == new_inputs.get(input_key)
         can_reuse = (
             old_task is not None
-            and old_inputs.get(input_key) == new_inputs.get(input_key)
+            and same_input
             and old_task.get("scenarioIds") == new_task.get("scenarioIds")
             and old_task.get("caseIds") == new_task.get("caseIds")
             and old_task.get("acIds") == new_task.get("acIds")
@@ -707,6 +758,7 @@ def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=4,
                     "old receipt tampered")
             for fname, fhash in (old_receipt.get("files") or {}).items():
                 require(file_hash(safe_path(old_dir, fname)) == fhash, "old artifact hash mismatch")
+            copy_started = time.time()
             target_dir = safe_path(new_dir, f"{tid}/1")
             target_dir.mkdir(parents=True, exist_ok=True)
             for fname in new_task["outputFiles"]:
@@ -715,12 +767,76 @@ def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=4,
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(src, dst)
             seal(new_plan, new_state, new_dir, tid, [])
+            copy_finished = max(time.time(), copy_started + 0.001)
             carried.append(tid)
+            carried_queue_rows[tid] = {
+                "status": "completed",
+                "attempt": 1,
+                "worker": "carried-over",
+                "startedAt": copy_started,
+                "enqueuedAt": copy_started,
+                "readyAt": copy_started,
+                "finishedAt": copy_finished,
+                "evidence": str(target_dir / "result.json"),
+                "usage": {
+                    "queueSeconds": 0,
+                    "dependencyWaitSeconds": 0,
+                    "workerSeconds": 0,
+                    "agentIdleSeconds": 0,
+                    "carriedOver": True,
+                },
+            }
         except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError):
             target_dir = new_dir / tid
             if target_dir.exists():
                 shutil.rmtree(target_dir)
             needs_dispatch.append(tid)
+
+    if init_queue and carried_queue_rows and result.get("queuePlan"):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
+        import scheduler
+        qplan_path = Path(result["queuePlan"])
+        qstate_path = Path(result["queueState"])
+        qplan = json.loads(qplan_path.read_text(encoding="utf-8"))
+        with scheduler.locked(qstate_path.with_suffix(".lock")):
+            qstate = scheduler.read(qstate_path, {
+                "schemaVersion": 1,
+                "planHash": scheduler.digest(qplan),
+                "createdAt": time.time(),
+                "tasks": {t["taskId"]: {"status": "pending", "attempt": 0, "enqueuedAt": time.time()}
+                          for t in qplan["tasks"]},
+                "history": [],
+            })
+            for tid, crow in carried_queue_rows.items():
+                qstate["tasks"][tid] = crow
+                qstate["history"].append({"taskId": tid, **crow})
+            scheduler.save(qstate_path, qstate)
+            if all(r.get("status") == "completed" for r in qstate["tasks"].values()) and (run / "manifest.json").is_file():
+                from datetime import datetime, timezone
+                sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
+                from timing import SOURCE as TIMING_SOURCE, update as timing_update
+                all_rows = list(qstate["tasks"].values())
+                s_min = min(r["startedAt"] for r in all_rows)
+                e_max = max(r["finishedAt"] for r in all_rows)
+                timing_update(run / "manifest.json", lambda t: t.__setitem__("generation", {
+                    "startedAt": datetime.fromtimestamp(s_min, timezone.utc).isoformat(),
+                    "endedAt": datetime.fromtimestamp(e_max, timezone.utc).isoformat(),
+                    "wallMs": round((e_max - s_min) * 1000, 1),
+                    "source": TIMING_SOURCE,
+                    "probe": "scheduler.py",
+                    "queueStateRef": str(qstate_path.resolve()),
+                    "queuePlanRef": str(qplan_path.resolve()),
+                }))
+
+    _sync_manifest_generation(
+        run,
+        plan_path=Path(result["plan"]),
+        state_path=Path(result["state"]),
+        plan_hash=result["planHash"],
+        tasks=new_plan["tasks"],
+        queue_dir=(new_dir / "queue") if init_queue else None,
+        superseded_plan_path=old_plan_path,
+    )
 
     result.update({
         "refrozenFrom": str(old_plan_path),
@@ -848,6 +964,16 @@ def main():
             require(result["status"] == "PASSED", "cannot merge incomplete generation")
             content = json.dumps(result["cases"], ensure_ascii=False, indent=2) + "\n"
             publish_bytes(args.merge, content.encode("utf-8"))
+            run_root = args.root.resolve().parent.parent
+            if plan.get("phase") == "cases" and (run_root / "manifest.json").is_file():
+                _sync_manifest_generation(
+                    run_root,
+                    plan_path=args.plan.resolve(),
+                    state_path=args.state.resolve(),
+                    plan_hash=digest(plan),
+                    tasks=plan.get("tasks"),
+                    merge_path=args.merge.resolve(),
+                )
         result.pop("cases")
         status = result["status"]
         result["durationMs"] = round((time.monotonic() - started) * 1000, 3)

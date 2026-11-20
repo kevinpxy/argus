@@ -571,6 +571,49 @@ class GenerationTests(unittest.TestCase):
         self.assertIn("gen-a", ev["completed"])
         self.assertEqual(ev["ready"], ["gen-b"])
 
+    def test_refreeze_reuses_unchanged_shards_even_after_merge_and_syncs_manifest(self):
+        run = self._setup_mini_run()
+        spec = {"tasks": [
+            {"taskId": "gen-a", "group": "配置开关", "scenarioIds": ["S1"], "caseIds": ["C1"]},
+            {"taskId": "gen-b", "group": "驳回流转", "scenarioIds": ["S2"], "caseIds": ["C2"]},
+        ]}
+        init_res = generation.init_plan(run, spec=spec, init_queue=True, check_draft_gate=False)
+        gen_dir = Path(init_res["plan"]).parent
+        plan = json.loads(Path(init_res["plan"]).read_text(encoding="utf-8"))
+        state = json.loads(Path(init_res["state"]).read_text(encoding="utf-8"))
+        for tid, sid, cid, title in (("gen-a", "S1", "C1", "开关默认关闭"), ("gen-b", "S2", "C2", "驳回继续审批")):
+            d = gen_dir / tid / "1"
+            d.mkdir(parents=True)
+            (d / "cases.json").write_text(json.dumps([{
+                "schemaVersion": 1, "caseId": cid, "scenarioIds": [sid], "title": title,
+                "suite": "ui", "priority": "P0", "fixtures": ["已登录"], "reviewStatus": "draft",
+                "steps": [{"id": f"{cid}-S1", "action": f"执行{title}", "evidenceRefs": ["prd.md:1-2"]}],
+                "assertions": [{"stepId": f"{cid}-S1", "expected": f"验证{title}", "evidenceRefs": ["prd.md:1-2"]}],
+            }], ensure_ascii=False), encoding="utf-8")
+            (d / "notes.md").write_text("无待确认项\n", encoding="utf-8")
+            generation.seal(plan, state, gen_dir, tid, [])
+
+        # Merge first (as happens in real pipeline before refreeze!)
+        merged = generation.evaluate(plan, state, gen_dir)
+        (run / "cases/cases.json").write_text(json.dumps(merged["cases"], ensure_ascii=False), encoding="utf-8")
+
+        # Modify only S2 -> gen-a must still be carried over (not invalidated by cases/cases.json!)
+        scenarios = json.loads((run / "cases/scenarios.json").read_text(encoding="utf-8"))
+        scenarios[1]["title"] = "驳回后从当前节点继续审批（修订）"
+        (run / "cases/scenarios.json").write_text(json.dumps(scenarios, ensure_ascii=False), encoding="utf-8")
+
+        refrozen = generation.refreeze_plan(run, Path(init_res["plan"]), init_queue=True, check_draft_gate=False)
+        self.assertEqual(refrozen["carriedOver"], ["gen-a"])
+        self.assertEqual(refrozen["needsDispatch"], ["gen-b"])
+        qstate = json.loads(Path(refrozen["queueState"]).read_text(encoding="utf-8"))
+        self.assertEqual(qstate["tasks"]["gen-a"]["status"], "completed")
+        self.assertTrue(qstate["tasks"]["gen-a"]["usage"]["carriedOver"])
+        self.assertEqual(qstate["tasks"]["gen-b"]["status"], "pending")
+        manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["generation"]["planRef"], "cases/generation-v2/plan.json")
+        self.assertEqual(manifest["generation"]["planHash"], refrozen["planHash"])
+        self.assertEqual(manifest["generation"]["supersededPlanRef"], "cases/generation/plan.json")
+
     def test_validation_metrics_logs_command_and_reason_on_blocked(self):
         plan_path = self.root / "plan.json"
         state_path = self.root / "state.json"

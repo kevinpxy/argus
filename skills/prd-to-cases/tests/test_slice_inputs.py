@@ -229,6 +229,21 @@ class SliceInputsTest(unittest.TestCase):
         self.assertNotIn("originalLocator", text)
         self.assertNotIn("目录标题噪音", text)
 
+    def test_generation_packet_inlines_tsv_contract_and_excludes_merged_cases(self):
+        write(self.root / "cases/cases.json", [{
+            "schemaVersion": 1, "caseId": "C1", "scenarioIds": ["S1"], "title": "旧合并用例标题不应混入输入包",
+            "suite": "ui", "priority": "P0", "fixtures": [], "reviewStatus": "draft",
+            "steps": [{"id": "s1", "action": "旧动作", "evidenceRefs": ["prd.md:1"]}],
+            "assertions": [{"stepId": "s1", "expected": "旧预期", "evidenceRefs": ["prd.md:1"]}],
+        }])
+        plan_path, _ = self.prepared_generation()
+        text = (plan_path.parent / "inputs/G1.md").read_text(encoding="utf-8")
+        self.assertNotIn("旧合并用例标题不应混入输入包", text)
+        self.assertIn("一次写对执行契约（禁止读取 scripts/*.py 源码）", text)
+        self.assertIn("caseId\tscenarioId\ttitle\tpriority\tsuite\tspec\tfixtures\tstepId\tkind\taction\texpected\texemption\tevidence\tassertionEvidence", text)
+        self.assertIn("emit_cases.py", text)
+        self.assertIn("--seal G1", text)
+
 
 if __name__ == "__main__":
     unittest.main()

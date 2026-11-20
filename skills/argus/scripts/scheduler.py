@@ -175,7 +175,11 @@ class Queue:
                     owner = {'runId': self.plan['runId'], 'taskId': tid, 'token': row['token']}
                     for resource in binding['resources']:
                         leases[resource] = owner
-                    result = {**task, **row}
+                    result = {
+                        **task,
+                        **row,
+                        'dispatchHint': '一次性派发所有就绪异步子 Agent 后立即结束当前轮次，严禁调用 bash sleep 或轮询，等待原生完成通知唤醒。',
+                    }
                     break
             elif operation in ('finish', 'retry'):
                 require(task_id in rows, 'unknown task')

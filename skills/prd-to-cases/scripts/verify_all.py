@@ -174,7 +174,29 @@ def draft_gaps(run, source_id):
         gaps.extend(scenario_granularity_gaps(scenarios))
         gaps.extend(missing_scenario_ac_gaps(acs, scenarios))
     try:
-        gaps.extend(blocking(load(run, TABLE), run))
+        table = load(run, TABLE)
+        gaps.extend(blocking(table, run))
+        if isinstance(scenarios, list) and isinstance(table, dict):
+            covered_sids = {
+                sid
+                for row in (table.get("rows") or [])
+                if isinstance(row, dict) and (row.get("status") or row.get("disposition")) == "covered"
+                for sid in (row.get("scenarios") or [])
+                if isinstance(sid, str) and sid
+            }
+            p0_missing = [
+                row.get("scenarioId")
+                for row in scenarios
+                if isinstance(row, dict)
+                and row.get("priority") == "P0"
+                and row.get("scenarioId")
+                and row.get("scenarioId") not in covered_sids
+            ]
+            if p0_missing:
+                gaps.append(
+                    f"P0 场景未进入决策表 covered 行：{p0_missing}；"
+                    "P0 不参与等价类抽样，冻结前必须先在决策表覆盖"
+                )
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         gaps.append(str(exc))
     try:
@@ -184,6 +206,29 @@ def draft_gaps(run, source_id):
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         gaps.append("版本：" + str(exc))
     return gaps
+
+
+def _pin_history_baseline_in_manifest(run):
+    """Pin auto-discovered history baseline during draft gate so later checks use a single baseline."""
+    manifest_path = run / "manifest.json"
+    if not manifest_path.is_file():
+        return None
+    manifest = read_json(manifest_path)
+    if not isinstance(manifest, dict):
+        return None
+    cases_meta = manifest.get("cases") if isinstance(manifest.get("cases"), dict) else {}
+    if cases_meta.get("historyBaseline") or cases_meta.get("discoveredHistoryBaseline"):
+        return cases_meta.get("historyBaseline") or cases_meta.get("discoveredHistoryBaseline")
+    from coverage_check import resolve_previous
+    impact = read_json(run / "cases/impact-analysis.json")
+    resolved, _ = resolve_previous(run, None, impact if isinstance(impact, dict) else None)
+    if resolved is None:
+        return None
+    cases_meta = dict(cases_meta)
+    cases_meta["discoveredHistoryBaseline"] = str(resolved)
+    manifest["cases"] = cases_meta
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return str(resolved)
 
 
 def workbook_issues(path):
@@ -318,7 +363,11 @@ def main():
     run = args.run.resolve()
     if args.draft:
         draft = draft_gaps(run, args.source_id)
-        return emit({"mode": "draft", "sections": {"draft": section(draft)}})
+        pinned = _pin_history_baseline_in_manifest(run) if not draft else None
+        payload = {"mode": "draft", "sections": {"draft": section(draft)}}
+        if pinned:
+            payload["historyBaseline"] = pinned
+        return emit(payload)
     sections = case_gates(run, args.baseline, args.previous, for_review=True)
     if args.cases:
         return emit({"mode": "cases", "sections": sections})

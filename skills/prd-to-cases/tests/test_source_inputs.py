@@ -178,6 +178,25 @@ class SourceInputTests(unittest.TestCase):
         selection = mod.select_sources(config, self.run)
         self.assertEqual([row['status'] for row in selection['sources']], ['required', 'required'])
 
+    def test_prepare_splits_plain_text_by_max_blocks_and_chinese_headings(self):
+        plain = self.run / 'prd.pdf'
+        plain.write_bytes(b'%PDF-1.4 dummy')
+        (self.run / 'authority.md').write_text('确认', encoding='utf-8')
+        mod.select_sources({
+            'authoritativeSourceId': 'PDF',
+            'authorityEvidenceRef': 'authority.md',
+            'sources': [{'sourceId': 'PDF', 'path': 'prd.pdf'}],
+        }, self.run)
+        root = self.run / 'cases/source-collection/PDF'
+        fake_blocks = [
+            (f'6.{i // 40 + 1} 章节规则', {'page': 1, 'line': i + 1}) if i % 40 == 0 else (f'正文条款 {i}', {'page': 1, 'line': i + 1})
+            for i in range(150)
+        ]
+        with patch.object(mod, 'normalized', return_value=iter(fake_blocks)):
+            res = mod.prepare(plain, 'PDF', root, 12000, max_blocks=50)
+        self.assertEqual(res['blocks'], 150)
+        self.assertGreaterEqual(res['tasks'], 4)
+
 
 if __name__ == '__main__':
     unittest.main()

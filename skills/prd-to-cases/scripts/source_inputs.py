@@ -151,9 +151,29 @@ def context_for(blocks, group):
             'next': neighbor(last), 'tableHeaders': headers[-4:]}
 
 
-def prepare(source, source_id, out, max_chars):
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', source_id) or max_chars < 1:
-        raise ValueError('source-id 须为安全标识，max-chars 须为正整数')
+_HEADING_RE = re.compile(
+    r'^(?:'
+    r'\s{0,3}#{1,6}\s+(.+)'
+    r'|\s*(第[一二三四五六七八九十百]+[章节部分](?:\s+.*)?)'
+    r'|\s*([一二三四五六七八九十]+、\s*\S.{0,50})'
+    r'|\s*(\d+(?:\.\d+){1,3}\s+[^\d\s].{0,50})'
+    r')$'
+)
+
+
+def _detect_heading(text):
+    first_line = text.splitlines()[0].strip() if text else ''
+    if not first_line or len(first_line) > 64 or first_line.endswith(('。', '；', ';', '，', ',')):
+        return ''
+    match = _HEADING_RE.match(first_line)
+    if not match:
+        return ''
+    return next((g.strip() for g in match.groups() if g), '')
+
+
+def prepare(source, source_id, out, max_chars, max_blocks=70):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', source_id) or max_chars < 1 or max_blocks < 1:
+        raise ValueError('source-id 须为安全标识，max-chars 与 max-blocks 须为正整数')
     source = source.resolve()
     run = next((parent for parent in out.resolve().parents if (parent / 'cases/source-selection.json').is_file()), None)
     if run is not None:
@@ -162,9 +182,9 @@ def prepare(source, source_id, out, max_chars):
     for original, locator in normalized(source):
         if not original.strip():
             continue
-        match = re.match(r'^\s{0,3}#{1,6}\s+(.+)', original)
-        if match:
-            heading = match.group(1).strip()
+        detected = _detect_heading(original)
+        if detected:
+            heading = detected
         end = line + original.count('\n')
         blocks.append({'blockId': f'{source_id}-B{len(blocks) + 1:05d}', 'text': original,
                        'heading': heading, 'locator': locator, 'normalizedLine': line, 'normalizedLineEnd': end})
@@ -174,7 +194,11 @@ def prepare(source, source_id, out, max_chars):
     text_bytes = ('\n'.join(block['text'] for block in blocks) + '\n').encode()
     slices, current, size = [], [], 0
     for block in blocks:
-        if current and (size + len(block['text']) > max_chars or block['heading'] != current[-1]['heading']):
+        if current and (
+            size + len(block['text']) > max_chars
+            or len(current) >= max_blocks
+            or block['heading'] != current[-1]['heading']
+        ):
             slices.append(current)
             current, size = [], 0
         current.append(block)
@@ -307,6 +331,7 @@ def main():
     command.add_argument('--source-id', required=True)
     command.add_argument('--out-dir', type=Path, required=True)
     command.add_argument('--max-chars', type=int, default=12000)
+    command.add_argument('--max-blocks', type=int, default=70)
     command = commands.add_parser('merge')
     command.add_argument('--out-dir', type=Path, required=True)
     command.add_argument('--run', type=Path, required=True)
@@ -319,7 +344,7 @@ def main():
         if args.command == 'select':
             result = select_sources(json.loads(args.config.read_text(encoding='utf-8')), args.run.resolve())
         else:
-            result = prepare(args.input, args.source_id, args.out_dir.resolve(), args.max_chars) if args.command == 'prepare' else merge(args.out_dir.resolve(), args.run.resolve(), getattr(args, 'task', None))
+            result = prepare(args.input, args.source_id, args.out_dir.resolve(), args.max_chars, args.max_blocks) if args.command == 'prepare' else merge(args.out_dir.resolve(), args.run.resolve(), getattr(args, 'task', None))
     except (OSError, ValueError, KeyError, TypeError, ImportError, subprocess.CalledProcessError, zipfile.BadZipFile, ET.ParseError) as exc:
         parser.exit(2, f'BLOCKED: {exc}\n')
     print(json.dumps(result, ensure_ascii=False))

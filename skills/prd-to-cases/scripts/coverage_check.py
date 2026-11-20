@@ -219,8 +219,8 @@ def resolve_previous(run, previous=None, impact=None):
     if previous:
         return Path(previous), 'explicit'
     manifest = load(run / 'manifest.json', 'manifest.json', required=False) or {}
-    recorded = ((manifest.get('cases') or {}).get('historyBaseline')
-                if isinstance(manifest, dict) else None)
+    cases_meta = manifest.get('cases') if isinstance(manifest, dict) and isinstance(manifest.get('cases'), dict) else {}
+    recorded = cases_meta.get('historyBaseline') or cases_meta.get('discoveredHistoryBaseline')
     if isinstance(recorded, str) and recorded.strip():
         candidate = Path(recorded.strip())
         if not candidate.is_absolute():

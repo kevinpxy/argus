@@ -148,6 +148,41 @@ class VerifyAllTest(unittest.TestCase):
             gaps = json.loads(result.stdout)["gaps"]
             self.assertTrue(any("AC-2" in gap and "尚未落到任何场景" in gap for gap in gaps), gaps)
 
+    def test_draft_blocks_p0_scenario_missing_from_decision_table(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = root / "cases"
+            cases.mkdir()
+            (cases / "acs.json").write_text(json.dumps([
+                {"acId": "AC-1", "text": "规则1"},
+                {"acId": "AC-2", "text": "规则2"},
+            ]), encoding="utf-8")
+            (cases / "scenarios.json").write_text(json.dumps([
+                {"scenarioId": "SCN-1", "acIds": ["AC-1"], "priority": "P0"},
+                {"scenarioId": "SCN-2", "acIds": ["AC-2"], "priority": "P1"},
+            ]), encoding="utf-8")
+            (cases / "sources").mkdir()
+            (cases / "sources/units.json").write_text(json.dumps([
+                {"unitId": "U1", "evidenceRef": "prd.md:1"}
+            ]), encoding="utf-8")
+            (cases / "impact-analysis.json").write_text(json.dumps({
+                "sources": [],
+                "obligations": [
+                    {"obligationId": "OB-1", "text": "规则1", "expected": "结果1", "acIds": ["AC-1"]},
+                    {"obligationId": "OB-2", "text": "规则2", "expected": "结果2", "acIds": ["AC-2"]},
+                ],
+            }), encoding="utf-8")
+            (cases / "decision-table.json").write_text(json.dumps({
+                "schemaVersion": 1,
+                "dimensions": [{"name": "分支", "values": ["默认"]}],
+                "rows": [{"when": {"分支": "默认"}, "status": "covered", "scenarios": ["SCN-2"]}],
+            }), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), str(root), "--draft"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            gaps = json.loads(result.stdout)["gaps"]
+            self.assertTrue(any("P0 场景未进入决策表 covered 行" in gap and "SCN-1" in gap for gap in gaps), gaps)
+
 
 if __name__ == "__main__":
     unittest.main()
