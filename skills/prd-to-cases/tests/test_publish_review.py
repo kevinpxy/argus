@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -103,6 +104,48 @@ class PublishReviewTest(unittest.TestCase):
             self.assertEqual(ready['status'], 'OK', ready)
             self.assertEqual(ready['version'], 'V0.3')
             self.assertEqual(ready['deliveryName'], '审批驳回后重新发起用例(V0.3).xlsx')
+
+    def _binary_run(self, run, name, data):
+        (run / 'cases/sources').mkdir(parents=True)
+        source = run / 'cases/sources' / name
+        source.write_bytes(data)
+        impact = {'sources': [{'sourceId': 'PRD', 'kind': 'prd', 'sourceRef': f'run://cases/sources/{name}',
+                               'sourceHash': hashlib.sha256(data).hexdigest()}]}
+        (run / 'cases/impact-analysis.json').write_text(json.dumps(impact), encoding='utf-8')
+
+    def test_docx_snapshot_reads_version_history_and_keeps_raw_hash(self):
+        import io
+        import zipfile
+        w = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+        row = lambda *cells: '<w:tr>' + ''.join(f'<w:tc><w:p><w:r><w:t>{c}</w:t></w:r></w:p></w:tc>' for c in cells) + '</w:tr>'
+        xml = (f'<w:document xmlns:w="{w}"><w:body><w:p><w:r><w:t>变更历史</w:t></w:r></w:p><w:tbl>'
+               + row('版本', '日期') + row('V0.1', '2026-10-26') + row('V0.3', '2026-11-09')
+               + '</w:tbl></w:body></w:document>')
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, 'w') as archive:
+            archive.writestr('word/document.xml', xml)
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            self._binary_run(run, 'prd.docx', buffer.getvalue())
+            status = publisher.version_status(run, None)
+            self.assertEqual((status['reason'], status['version']), ('ok', 'V0.3'))
+
+    def test_pdf_snapshot_reads_layout_version_history(self):
+        layout = ('审批驳回后重新发起​\n1. 变更历史​\n'
+                  '版本​        日期​           变更人​   变更内容​      任务​\n'
+                  'V0.1​      2026-10-26​   张三​   创建流程模型开    YFXT-1​\n'
+                  '                                关、驳回后重审。​\n'
+                  'V0.3​      2026-11-09​   张三​   明确新增节点驳回   YFXT-1​\n'
+                  '​          ​                    后是否需要重审。\n\f')
+        done = subprocess.CompletedProcess([], 0, stdout=layout.encode('utf-8'))
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            self._binary_run(run, 'prd.pdf', b'%PDF-1.7\n\xff\xfe binary')
+            with patch('source_inputs.subprocess.run', return_value=done):
+                status = publisher.version_status(run, None)
+            self.assertEqual((status['reason'], status['version']), ('ok', 'V0.3'))
+            with patch('source_inputs.subprocess.run', side_effect=FileNotFoundError('pdftotext')):
+                self.assertEqual(publisher.version_status(run, None)['reason'], 'binary')
 
 
 if __name__ == '__main__':

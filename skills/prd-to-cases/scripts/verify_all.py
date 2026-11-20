@@ -31,7 +31,7 @@ VERSION_REASONS = {
     "mismatch": "记录版本与文档不一致",
     "hash": "需求文档快照哈希不一致",
     "bad-ref": "sourceRef 不是 run://",
-    "binary": "需求快照不是文本，无法读取版本历史",
+    "binary": "需求快照无法提取文本，无法读取版本历史",
     "missing-file": "sourceRef 指向的快照不存在",
     "no-hash": "需求快照缺少 sourceHash",
     "error": "无法读取影响分析",

@@ -3,16 +3,27 @@
 import argparse
 import json
 import re
+import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 from generation import file_hash, publish_bytes, require, safe_path
+from source_inputs import normalized
 
 VERSION = re.compile(r'(?i)^v?(\d+(?:\.\d+)+)$')
 # PDF 转文本后表头单元格会带零宽空格，比较表头前清掉
 ZERO_WIDTH = re.compile('[\u200b\u200c\u200d\ufeff]')
 # 对齐表数据行之间可能夹续行和空行，最多容忍几个断行
 ALIGNED_GAP = 3
+# 二进制快照按来源提取同一规则转文本；sourceHash 仍校验原始字节
+EXTRACTED = {'.pdf', '.docx', '.xlsx', '.csv', '.tsv'}
+
+
+def snapshot_text(path):
+    if path.suffix.lower() in EXTRACTED:
+        return '\n'.join(text for text, _ in normalized(path))
+    return path.read_text(encoding='utf-8')
 
 
 def aligned_cells(line):
@@ -139,8 +150,8 @@ def version_status(run, source_id):
         status['reason'] = 'hash'
         return status
     try:
-        reason, tables = collect_versions(path.read_text(encoding='utf-8'))
-    except UnicodeDecodeError:
+        reason, tables = collect_versions(snapshot_text(path))
+    except (UnicodeDecodeError, ValueError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile):
         status['reason'] = 'binary'
         return status
     status['reason'] = reason
@@ -180,7 +191,7 @@ def precheck(run, feature, source_id=None):
         'mismatch': '记录版本与文档不一致',
         'hash': '需求文档快照哈希不一致',
         'bad-ref': 'sourceRef 不是 run://',
-        'binary': '需求快照不是文本，无法读取版本历史',
+        'binary': '需求快照无法提取文本，无法读取版本历史',
         'missing-file': 'sourceRef 指向的快照不存在',
         'no-hash': '需求快照缺少 sourceHash',
         'error': '无法读取影响分析',
