@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = str(Path(__file__).with_name("host_config.py"))
+SCRIPT = str(Path(__file__).resolve().parents[1] / "scripts" / "host_config.py")
 DARWIN = os.uname().sysname == "Darwin"
 
 
@@ -113,9 +113,9 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(report["status"], "NEEDS_INPUT")
         self.assertEqual(report["questions"], [])
         self.assertEqual(report["guides"], [{"id": "model_mapping", "guide": "references/models.md"}])
-        saved = subprocess.run([sys.executable, SCRIPT, "--host", "claude", "--project", str(self.project),
+        saved = subprocess.run([sys.executable, SCRIPT, "save", "--host", "claude", "--project", str(self.project),
                                 "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
-                                "--init", "--config-only", "--overrides",
+                                "--overrides",
                                 '{"schemaVersion": 1, "roles": {"generation": {"mode": "delegate", "model": "m1"}}}'],
                                capture_output=True, text=True)
         self.assertEqual(saved.returncode, 0, saved.stdout)
@@ -129,7 +129,7 @@ class EnsureRunTests(unittest.TestCase):
         code, report = self.run_ensure("--stage", "execute")
         self.assertEqual(code, 2)
         self.assertEqual(report["reason"], "platform is required for this stage")
-        code, report = self.run_ensure("--stage", "cases", "--init")
+        code, report = self.run_ensure("--stage", "cases", "--overrides", '{"schemaVersion": 1}')
         self.assertEqual(code, 2)
         self.assertFalse(self.config.exists())
 

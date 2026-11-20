@@ -130,7 +130,7 @@ pi 以 package 形式安装，仓库根目录的 `skills/` 会被自动发现，
 并报告每个问题是否已验证修复。
 ```
 
-各宿主的调用方式和配置位置见 [宿主适配说明](skills/setup-argus/references/hosts.md)。
+各宿主的调用方式和配置位置见 [宿主适配说明](skills/setup-argus/references/full-setup.md#宿主适配)。
 
 ### 只做一个阶段，或组合多个阶段
 

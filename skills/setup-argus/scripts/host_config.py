@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Load one Argus configuration per agent and keep run outputs outside repositories."""
+"""Argus setup CLI: ensure-run prepares a new run, save persists confirmed settings, doctor reports read-only."""
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -15,7 +14,7 @@ from config_schema import agent_settings, load_json, load_override, merge, model
 from discovery import (codex_session, host_agent_slots, inspect_config, mapping_markdown, model_mapping,
                        publication_status, resolve_declared)
 from ensure_run import STAGES, ensure_run, parse_answers
-from workspace import auto_prune, configure_session, runtime_directory
+from workspace import configure, runtime_directory
 
 
 PATHS = {
@@ -30,7 +29,9 @@ PATHS = {
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", nargs="?", choices=["ensure-run"], help="Create or reuse a run, asking only for this stage's missing settings")
+    p.add_argument("command", choices=["ensure-run", "save", "doctor"],
+                   help="ensure-run: create or reuse a run, asking only for this stage's missing settings; "
+                        "save: persist confirmed settings without a run; doctor: read-only report")
     p.add_argument("--stage", choices=STAGES, help="ensure-run: the workflow stage about to start")
     p.add_argument("--platform", choices=["web", "mobile", "api", "both"], help="ensure-run: target platform for explore/execute")
     p.add_argument("--answers", help="ensure-run: JSON object of question id to chosen label or value")
@@ -46,13 +47,10 @@ def main():
     p.add_argument("--project-id", help="Reuse an existing private project ID when the source path is unavailable")
     p.add_argument("--runtime-dir", type=Path, help="Native agent home; setup settings go in argus-model.json")
     p.add_argument("--state-dir", type=Path, help="Private state root outside all Git repositories; defaults to ARGUS_HOME or XDG state/argus")
-    p.add_argument("--project-overrides", help="JSON file path or nonsecret inline JSON for project settings")
-    p.add_argument("--overrides", help="JSON file path or nonsecret inline JSON for runtime settings")
-    p.add_argument("--run-id", help="Freeze this execution's immutable config; omitted with --init creates a random UUID")
-    p.add_argument("--session-id", help="Stable host session identity for reusing the current task")
-    p.add_argument("--new-task", action="store_true", help="Start an independent task in this session")
-    p.add_argument("--init", action="store_true", help="Initialize this agent's argus-model.json; repository stays untouched")
-    p.add_argument("--config-only", action="store_true", help="Save setup configuration without creating a run snapshot or session binding")
+    p.add_argument("--project-overrides", help="save: JSON file path or nonsecret inline JSON for project settings")
+    p.add_argument("--overrides", help="save: JSON file path or nonsecret inline JSON for runtime settings")
+    p.add_argument("--session-id", help="ensure-run: stable host session identity for reusing the current task")
+    p.add_argument("--new-task", action="store_true", help="ensure-run: start an independent task in this session")
     args = p.parse_args()
     stage = "host-config-discovery"
     try:
@@ -83,21 +81,21 @@ def main():
         project_overrides = load_override(args.project_overrides)
         catalog = load_json(args.model_catalog) if args.model_catalog else None
         stage = "workspace-and-argus-config"
-        session_id = args.session_id or ((os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")) if args.host == "codex" else None)
         if args.command == "ensure-run":
-            if args.stage is None or args.init or args.config_only or args.run_id or overrides or project_overrides:
-                raise ValueError("ensure-run takes --stage and rejects --init/--config-only/--run-id/overrides")
+            if args.stage is None or overrides or project_overrides:
+                raise ValueError("ensure-run takes --stage and rejects overrides")
             stage = "ensure-run"
+            session_id = args.session_id or ((os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")) if args.host == "codex" else None)
             print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform, parse_answers(args.answers),
                                         session, records, args.runtime_dir, args.state_dir, args.project_id,
                                         session_id, args.new_task), ensure_ascii=False, indent=2))
             return 0
-        config, sources, runtime_path, snapshot, run_id, reused = configure_session(
-            args.project, args.host, args.runtime_dir,
-            overrides, args.init, args.run_id, session,
-            args.state_dir, project_overrides, catalog, args.project_id, session_id, args.new_task,
-            config_only=args.config_only)
-        auto_pruned = auto_prune(sources["stateRoot"]) if not args.config_only and not reused and snapshot is not None else None
+        save = args.command == "save"
+        if not save and (overrides or project_overrides):
+            raise ValueError("doctor is read-only; use save for overrides")
+        config, sources, runtime_path, _, _ = configure(
+            args.project, args.host, args.runtime_dir, overrides, save, None, session,
+            args.state_dir, project_overrides, catalog, args.project_id, config_only=True)
         stage = "report-generation"
         delivery_status = publication_status(config)
         tla_env = os.environ.get("TLA2TOOLS")
@@ -110,18 +108,12 @@ def main():
                   "agentSlots": host_agent_slots(args.host, records),
                   "configSources": sources, "configPath": str(runtime_path) if runtime_path else None,
                   "projectId": sources["projectId"],
-                  "workspacePath": str(Path(snapshot).parent) if snapshot else None,
                   "storagePolicy": "private-external", "deliveryStatus": delivery_status,
-                  "runId": run_id, "runConfigPath": str(snapshot) if snapshot else None,
-                  "runConfigHash": hashlib.sha256(snapshot.read_bytes()).hexdigest() if snapshot else None,
                   "roles": {k: {"mode": v.get("mode"), "inherit": v.get("inherit"), "model": public(v.get("model")),
                                 "provider": public(v.get("provider")), "status": "requires-host-verification"} for k, v in config["roles"].items()},
                   "executables": {k: {"path": shutil.which(k), "status": "found-not-verified" if shutil.which(k) else "not-found"} for k in ["node", "npx", "java", "k6", "sysbench", "docker"]},
                   "formalTools": {"tla2tools": {"path": str(tla_jar) if tla_jar else str(tla_default), "status": "found-not-verified" if tla_jar else "not-found"}},
-                  "integrationStatus": "NOT_VERIFIED", "configWritten": str(runtime_path) if args.init and not reused else None,
-                  "sessionRunReused": reused}
-        if auto_pruned is not None:
-            report["autoPruned"] = auto_pruned
+                  "integrationStatus": "NOT_VERIFIED", "configWritten": str(runtime_path) if save else None}
         explicit_roles = merge({k: v for k, v in agent_settings(load_json(runtime_path)).items() if k != "projects"} if runtime_path else {},
                                overrides or {}).get("roles", {})
         report.update({"defaultEffort": config["defaultEffort"], "modelMapping": model_mapping(config, session, catalog, explicit_roles),
@@ -134,11 +126,9 @@ def main():
             "personal state must be outside project and Git repositories",
             "agent setup configuration must be outside Git repositories",
             "invalid project ID", "existing project directory not found",
-            "existing session run: use the config change route",
             "existing session run snapshot is missing",
-            "invalid runId", "override file missing", "unsupported Argus config version",
-            "cannot combine --config-only with --run-id",
-            "ensure-run takes --stage and rejects --init/--config-only/--run-id/overrides",
+            "override file missing", "unsupported Argus config version",
+            "ensure-run takes --stage and rejects overrides", "doctor is read-only; use save for overrides",
             "platform is required for this stage", "answers must be a JSON object",
             "select a runtime before initializing",
         }

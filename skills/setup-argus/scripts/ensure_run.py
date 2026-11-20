@@ -2,7 +2,6 @@
 import hashlib
 import json
 import os
-import uuid
 from pathlib import Path
 
 from bug_questions import DEFINITIONS as BUG_QUESTIONS, next_questions as next_bug_questions
@@ -191,8 +190,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
     if questions or guides:
         return {**base, "status": "NEEDS_INPUT", "questions": questions[:3], "guides": guides}
     config, sources, _, snapshot, run_id, reused = configure_session(
-        project, host, runtime_dir, None, False, str(uuid.uuid4()), session, state_dir, None, None,
-        project_id, session_id, new_task)
+        project, host, runtime_dir, session, state_dir, project_id, session_id, new_task)
     execution = config["execution"]
     report = {**base, "status": "READY", "runId": run_id, "runConfigPath": str(snapshot),
               "runConfigHash": hashlib.sha256(snapshot.read_bytes()).hexdigest(),

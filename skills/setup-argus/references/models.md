@@ -34,7 +34,7 @@ efforts/modes/capabilities 没有证据时留空，不能凭名字补齐。模�
 
 展示实际模型名、执行模式、默认/角色覆盖的强度、解析后的值与缺口。无法观察写 unknown，不把继承别名当模型 ID；不支持的旧选择标“需重选”，不要默换成别的模型。
 
-host_config.py 的 JSON 含 modelMapping/defaultEffort/detectedModels；--format markdown 可直接生成五行表。Codex 优先读取当前 CODEX_THREAD_ID 对应会话文件最后一条 turn_context 的 model/effort，并标明这是最后记录值；调用者传 --session-model/--session-effort 时优先使用明确传入的本轮值。其他宿主传入可观察的本轮元信息；不拿配置默认值冒充实际值。会话记录尚未更新、缺失或存在歧义时向宿主核实，不能把历史记录当成已验证的当前调用。未使用 --init/--run-id 时只读，不落盘。
+host_config.py 的 JSON 含 modelMapping/defaultEffort/detectedModels；--format markdown 可直接生成五行表。Codex 优先读取当前 CODEX_THREAD_ID 对应会话文件最后一条 turn_context 的 model/effort，并标明这是最后记录值；调用者传 --session-model/--session-effort 时优先使用明确传入的本轮值。其他宿主传入可观察的本轮元信息；不拿配置默认值冒充实际值。会话记录尚未更新、缺失或存在歧义时向宿主核实，不能把历史记录当成已验证的当前调用。doctor 只读，不落盘；save 才写入配置。
 
 ## 阻塞问答
 

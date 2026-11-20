@@ -10,9 +10,24 @@ from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from config_schema import load_override, project_settings, runtime_overrides
 from discovery import host_agent_slots, inspect_config
 from workspace import configure, workspace_paths
+
+
+SCRIPT = str(Path(__file__).resolve().parents[1] / "scripts" / "host_config.py")
+INHERIT = '{"model_mapping": "inherit"}'
+
+
+def cli(root, command, *extra, host="codex", project=None, session=None):
+    env = {k: v for k, v in os.environ.items() if k not in {"CODEX_THREAD_ID", "CODEX_SESSION_ID"}}
+    if session:
+        env["CODEX_THREAD_ID"] = session
+    result = subprocess.run([sys.executable, "-B", SCRIPT, command, "--host", host,
+                             "--project", str(project or root / "project"), "--runtime-dir", str(root / "runtime"),
+                             "--state-dir", str(root / "state"), *extra], env=env, capture_output=True, text=True)
+    return result.returncode, json.loads(result.stdout)
 
 
 class RunIdTests(unittest.TestCase):
@@ -33,55 +48,47 @@ class RunIdTests(unittest.TestCase):
     def test_cli_reuses_session_run_and_preserves_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            env = {**os.environ, "CODEX_THREAD_ID": "test-session"}
-            command = [sys.executable, str(Path(__file__).with_name("host_config.py")), "--host", "codex", "--project", str(root / "project"), "--runtime-dir", str(root / "runtime"), "--state-dir", str(root / "state")]
-            first = subprocess.run([*command, "--init"], env=env, capture_output=True, text=True)
-            self.assertEqual(first.returncode, 0, first.stdout)
-            report = json.loads(first.stdout)
+            run = lambda *extra: cli(root, "ensure-run", "--stage", "cases", *extra, session="test-session")
+            code, report = run("--answers", INHERIT)
+            self.assertEqual((code, report["status"]), (0, "READY"), report)
             snapshot = Path(report["runConfigPath"])
             before = snapshot.read_bytes()
-            second = subprocess.run([*command, "--run-id", str(uuid.uuid4())], env=env, capture_output=True, text=True)
-            self.assertEqual(second.returncode, 0, second.stdout)
-            self.assertEqual(json.loads(second.stdout)["runId"], report["runId"])
-            self.assertTrue(json.loads(second.stdout)["sessionRunReused"])
+            code, second = run()
+            self.assertEqual(code, 0, second)
+            self.assertEqual(second["runId"], report["runId"])
+            self.assertTrue(second["sessionRunReused"])
             self.assertEqual(snapshot.read_bytes(), before)
             self.assertEqual(len(list(snapshot.parent.parent.iterdir())), 1)
-            changed = subprocess.run([*command, "--init", "--overrides", json.dumps({"schemaVersion": 1, "defaultEffort": "high"})], env=env, capture_output=True, text=True)
-            self.assertNotEqual(changed.returncode, 0)
-            self.assertIn("config change route", changed.stdout)
-            failed = subprocess.run([*command, "--init", "--new-task", "--overrides", json.dumps({"schemaVersion": 1, "defaultEffort": 123})], env=env, capture_output=True, text=True)
-            self.assertNotEqual(failed.returncode, 0)
-            resumed = subprocess.run([*command, "--init"], env=env, capture_output=True, text=True)
-            self.assertEqual(json.loads(resumed.stdout)["runId"], report["runId"])
+            code, changed = run("--overrides", json.dumps({"schemaVersion": 1, "defaultEffort": "high"}))
+            self.assertEqual(code, 2)
+            self.assertEqual(changed["reason"], "ensure-run takes --stage and rejects overrides")
             self.assertEqual(snapshot.read_bytes(), before)
-            new = subprocess.run([*command, "--init", "--new-task"], env=env, capture_output=True, text=True)
-            self.assertEqual(new.returncode, 0, new.stdout)
-            self.assertNotEqual(json.loads(new.stdout)["runId"], report["runId"])
+            code, new = run("--new-task")
+            self.assertEqual(code, 0, new)
+            self.assertNotEqual(new["runId"], report["runId"])
 
     def test_missing_existing_snapshot_is_not_recreated(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            env = {**os.environ, "CODEX_THREAD_ID": "missing-snapshot"}
-            command = [sys.executable, str(Path(__file__).with_name("host_config.py")), "--host", "codex", "--project", str(root / "project"), "--runtime-dir", str(root / "runtime"), "--state-dir", str(root / "state"), "--init"]
-            first = subprocess.run(command, env=env, capture_output=True, text=True)
-            self.assertEqual(first.returncode, 0, first.stdout)
-            snapshot = Path(json.loads(first.stdout)["runConfigPath"])
+            run = lambda: cli(root, "ensure-run", "--stage", "cases", "--answers", INHERIT, session="missing-snapshot")
+            code, first = run()
+            self.assertEqual(code, 0, first)
+            snapshot = Path(first["runConfigPath"])
             (snapshot.parent / "manifest.json").write_text("{}")
             snapshot.unlink()
-            retried = subprocess.run(command, env=env, capture_output=True, text=True)
-            self.assertNotEqual(retried.returncode, 0)
-            self.assertIn("snapshot is missing", retried.stdout)
+            code, retried = run()
+            self.assertEqual(code, 2)
+            self.assertIn("snapshot is missing", retried["reason"])
             self.assertFalse(snapshot.exists())
 
     def test_parallel_cli_calls_share_session_run(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            env = {**os.environ, "CODEX_THREAD_ID": "concurrent-session"}
-            command = [sys.executable, str(Path(__file__).with_name("host_config.py")), "--host", "codex", "--project", str(root / "project"), "--runtime-dir", str(root / "runtime"), "--state-dir", str(root / "state"), "--init"]
+            self.assertEqual(cli(root, "save", "--overrides", json.dumps({"schemaVersion": 1, "roles": {}}))[0], 0)
             with ThreadPoolExecutor(max_workers=4) as pool:
-                results = list(pool.map(lambda _: subprocess.run(command, env=env, capture_output=True, text=True), range(4)))
-            self.assertTrue(all(result.returncode == 0 for result in results), [r.stdout for r in results])
-            reports = [json.loads(result.stdout) for result in results]
+                results = list(pool.map(lambda _: cli(root, "ensure-run", "--stage", "cases", session="concurrent-session"), range(4)))
+            self.assertTrue(all(code == 0 for code, _ in results), results)
+            reports = [report for _, report in results]
             self.assertEqual(len({report["runId"] for report in reports}), 1)
             self.assertEqual(sum(not report["sessionRunReused"] for report in reports), 1)
 
@@ -126,7 +133,7 @@ class InlineOverridesTests(unittest.TestCase):
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
             expected, sources, config_path, old_snapshot, _ = configure(
                 root / "project", "codex", **options, initialize=True,
-                overrides={"schemaVersion": 1, "execution": {"requireHumanCaseReview": False}},
+                overrides={"schemaVersion": 1, "roles": {}, "execution": {"requireHumanCaseReview": False}},
                 project_overrides={"schemaVersion": 1, "delivery": {"mode": "local"},
                                    "bugPublisher": {"method": "local", "localFormat": "csv"}})
             project_dir = Path(sources["projectDir"])
@@ -136,26 +143,19 @@ class InlineOverridesTests(unittest.TestCase):
                 path.chmod(0o600)
             protected = [config_path, old_snapshot, *private_files]
             before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in protected}
-            command = [sys.executable, "-B", str(Path(__file__).with_name("host_config.py")),
-                       "--host", "codex", "--project", str(root / "new-chat-directory"),
-                       "--runtime-dir", str(root / "runtime"), "--state-dir", str(root / "state"),
-                       "--project-id", sources["projectId"]]
             snapshots = []
             for _ in range(2):
-                run_id = str(uuid.uuid4())
-                result = subprocess.run([*command, "--run-id", run_id, "--new-task"], capture_output=True, text=True)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                report = json.loads(result.stdout)
-                self.assertIsNone(report["configWritten"])
+                code, report = cli(root, "ensure-run", "--stage", "cases", "--project-id", sources["projectId"],
+                                   "--new-task", project=root / "new-chat-directory", session="chat")
+                self.assertEqual((code, report["status"]), (0, "READY"), report)
                 self.assertEqual(report["projectId"], sources["projectId"])
-                self.assertEqual(report["integrationStatus"], "NOT_VERIFIED")
                 snapshot = Path(report["runConfigPath"])
                 data = json.loads(snapshot.read_text())
                 self.assertEqual(data["config"], expected)
-                self.assertEqual(data["runId"], run_id)
+                self.assertEqual(data["runId"], report["runId"])
                 self.assertEqual(snapshot.parent.parent, project_dir / "runs")
                 self.assertEqual(list(snapshot.parent.iterdir()), [snapshot])
-                self.assertNotIn("private-test-secret", snapshot.read_text() + result.stdout)
+                self.assertNotIn("private-test-secret", snapshot.read_text() + json.dumps(report))
                 snapshots.append(snapshot)
             self.assertNotEqual(*snapshots)
             self.assertEqual({path: (path.read_bytes(), path.stat().st_mtime_ns) for path in protected}, before)
@@ -180,15 +180,13 @@ class InlineOverridesTests(unittest.TestCase):
             root = Path(directory)
             project = root / "project"
             project.mkdir()
-            command = [sys.executable, str(Path(__file__).with_name("host_config.py")),
-                       "--host", "codex", "--project", str(project), "--runtime-dir", str(root / "runtime"),
-                       "--state-dir", str(root / "state"), "--init",
-                       "--overrides", json.dumps({"schemaVersion": 1, "execution": {"requireHumanCaseReview": True}}),
-                       "--project-overrides", json.dumps({"schemaVersion": 1, "delivery": {"mode": "local"},
-                           "bugPublisher": {"method": "local", "localFormat": "csv"}})]
-            result = subprocess.run(command, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout)
-            report = json.loads(result.stdout)
+            code, saved = cli(root, "save",
+                              "--overrides", json.dumps({"schemaVersion": 1, "roles": {}, "execution": {"requireHumanCaseReview": True}}),
+                              "--project-overrides", json.dumps({"schemaVersion": 1, "delivery": {"mode": "local"},
+                                  "bugPublisher": {"method": "local", "localFormat": "csv"}}))
+            self.assertEqual(code, 0, saved)
+            code, report = cli(root, "ensure-run", "--stage", "cases")
+            self.assertEqual((code, report["status"]), (0, "READY"), report)
             snapshot = json.loads(Path(report["runConfigPath"]).read_text())
             self.assertEqual(report["runConfigHash"], hashlib.sha256(Path(report["runConfigPath"]).read_bytes()).hexdigest())
             self.assertEqual(snapshot["config"]["delivery"]["mode"], "local")
@@ -400,27 +398,21 @@ class ParallelConfigTests(unittest.TestCase):
             self.assertFalse(result[0]['execution']['parallelEnabled'])
             self.assertEqual(result[0]['execution']['maxConcurrency'], 3)
 
-    def test_config_only_saves_settings_without_creating_run_or_session(self):
+    def test_save_and_doctor_never_create_runs_or_sessions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             project = root / "project"
             project.mkdir()
-            env = {**os.environ, "CODEX_THREAD_ID": "config-only-session"}
-            command = [
-                sys.executable,
-                str(Path(__file__).with_name("host_config.py")),
-                "--host", "codex",
-                "--project", str(project),
-                "--runtime-dir", str(root / "runtime"),
-                "--state-dir", str(root / "state"),
-                "--init",
-                "--config-only",
-            ]
-            res = subprocess.run(command, env=env, capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, res.stdout)
-            report = json.loads(res.stdout)
-            self.assertIsNone(report["runId"])
-            self.assertIsNone(report["runConfigPath"])
+            code, report = cli(root, "doctor", session="config-only-session")
+            self.assertEqual(code, 0, report)
+            self.assertIsNone(report["configWritten"])
+            self.assertFalse((root / "runtime" / "argus-model.json").exists())
+            self.assertFalse((root / "state").exists())
+            code, report = cli(root, "doctor", "--overrides", '{"schemaVersion": 1}')
+            self.assertEqual(report["reason"], "doctor is read-only; use save for overrides")
+            code, report = cli(root, "save", session="config-only-session")
+            self.assertEqual(code, 0, report)
+            self.assertEqual(report["configWritten"], str((root / "runtime" / "argus-model.json").resolve()))
             self.assertTrue((root / "runtime" / "argus-model.json").is_file())
             self.assertFalse((root / "state" / "projects" / "project" / "runs").exists())
             self.assertFalse((root / "state" / "projects" / "project" / ".sessions").exists())
@@ -432,25 +424,16 @@ class ParallelConfigTests(unittest.TestCase):
             project = root / "project"
             project.mkdir()
             state_dir = root / "state"
-            base_cmd = [
-                sys.executable,
-                str(Path(__file__).with_name("host_config.py")),
-                "--host", "codex",
-                "--project", str(project),
-                "--runtime-dir", str(root / "runtime"),
-                "--state-dir", str(state_dir),
-            ]
-            first = subprocess.run([*base_cmd, "--init"], env={**os.environ, "CODEX_THREAD_ID": "old-session"}, capture_output=True, text=True)
-            self.assertEqual(first.returncode, 0, first.stdout)
-            old_run_dir = Path(json.loads(first.stdout)["workspacePath"])
+            code, first = cli(root, "ensure-run", "--stage", "cases", "--answers", INHERIT, session="old-session")
+            self.assertEqual(code, 0, first)
+            old_run_dir = Path(first["workspacePath"])
             proj_dir = old_run_dir.parent.parent
             old_ts = time.time() - 200 * 3600.0
             for target in [old_run_dir, old_run_dir / "argus-model.json", * (proj_dir / ".sessions").iterdir()]:
                 os.utime(target, (old_ts, old_ts))
 
-            second = subprocess.run([*base_cmd, "--run-id", str(uuid.uuid4())], env={**os.environ, "CODEX_THREAD_ID": "new-session"}, capture_output=True, text=True)
-            self.assertEqual(second.returncode, 0, second.stdout)
-            report = json.loads(second.stdout)
+            code, report = cli(root, "ensure-run", "--stage", "cases", session="new-session")
+            self.assertEqual(code, 0, report)
             self.assertFalse(old_run_dir.exists())
             self.assertTrue(Path(report["workspacePath"]).exists())
             self.assertEqual(report["autoPruned"]["runs"], 1)

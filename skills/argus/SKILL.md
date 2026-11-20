@@ -16,7 +16,7 @@ description: Orchestrates full PRD acceptance or selected test stages, including
 
 ## 1. 登记 run
 
-按 [新 run 复用入口](../setup-argus/SKILL.md#新-run-复用入口) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath 和冻结的 runConfigPath，写 manifest。脚本返回问题时提出选择并暂停等回答。
+按 [新 run 复用入口](../setup-argus/SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath 和冻结的 runConfigPath，写 manifest。脚本返回问题时提出选择并暂停等回答。
 
 登记 PRD 来源与哈希。有源码仓库时记录被测项目 main@SHA；没有也能测，记录应用版本即可。
 

@@ -6,11 +6,11 @@
 
 顶层字段 schemaVersion、roles、defaultEffort、execution、projects。模型角色与强度作用于当前 Agent；projects.<projectId> 保存环境/覆盖/表格/交付等项目设置。Playwright 目标及账号以 [web-private.json](storage.md) 为执行来源，不写入该模型配置或运行快照；已有项目环境字段不能覆盖它。两类选择通过同一个锁读取、合并、校验、原子写入，保留其他项目和未修改角色。
 
-本次 --overrides 覆盖顶层角色/强度等，--project-overrides 覆盖当前 projects 条目；加 --init 才持久化，否则只影响本次运行快照。优先级保持：本次模型选择 > 当前 Agent 模型配置 > 本次项目选择 > 当前项目条目 > Skill 默认。
+`host_config.py save` 的 --overrides 写顶层角色/强度等，--project-overrides 写当前 projects 条目，二者都直接持久化。每个新 run 的快照取自保存后的配置，优先级为：当前 Agent 配置 > 当前项目条目 > Skill 默认。
 
 configPath 是唯一配置文件位置，runConfigPath 是产物目录的不可变 argus-model.json 快照。当前 Agent 原有全局设置与业务项目只读；JSON 记录选择不表示主会话已切换。继承别名规范化为 mode=delegate、model=inherit-parent，角色条目整体替换。
 
-新 run 统一按 [复用入口](../SKILL.md#新-run-复用入口) 调用 `host_config.py ensure-run --stage <阶段>`：它只返回本阶段缺的问题，回答立即保存，配置齐全才读取最新持久设置并写新快照；同一会话明确开始独立新任务时加 `--new-task`。恢复原 run 直接读取原快照，不运行此命令。保存用户确认的配置变更而不启动测试时用 `--init --config-only`。
+新 run 统一按 [复用入口](../SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`：它只返回本阶段缺的问题，回答立即保存，配置齐全才读取最新持久设置并写新快照；同一会话明确开始独立新任务时加 `--new-task`。恢复原 run 直接读取原快照，不运行此命令。保存用户确认的配置变更而不启动测试时用 `save`。
 
 ## 人工用例评审开关
 
@@ -18,7 +18,7 @@ configPath 是唯一配置文件位置，runConfigPath 是产物目录的不可�
 
 选择关闭时保留真实用户授权记录；保存为后续默认值须明确授权该保存范围。每个 run 按 [评审证据契约](../../argus/references/case-review.md#本地证据契约) 关联关闭依据，单独的持久 false 不证明授权。
 
-用户确认选择后，Agent 通过现有 `--overrides` 或 `--project-overrides` 写入 `{"schemaVersion":1,"execution":{"requireHumanCaseReview":true}}`；选择“否”时写 `false`。加 `--init` 保存后续默认值，不加只用于新 run。沿用现有配置优先级，展示最终生效值与来源；运行时顶层 execution 覆盖项目同名字段，若覆盖导致结果与用户选择冲突，先明确保存范围并解决冲突。
+用户确认选择后，ensure-run 随回答直接保存；修改已保存值时 Agent 用 `save --overrides` 或 `save --project-overrides` 写入 `{"schemaVersion":1,"execution":{"requireHumanCaseReview":true}}`；选择“否”时写 `false`。保存后对之后的新 run 生效。沿用现有配置优先级，展示最终生效值与来源；运行时顶层 execution 覆盖项目同名字段，若覆盖导致结果与用户选择冲突，先明确保存范围并解决冲突。
 
 开关随 runConfigPath 冻结，运行中不可修改快照；更改开关须新建 runId。关闭后自动继续其余已授权流程。来源核对、scripts 真实入口核对和安全门禁仍须通过。
 
@@ -33,9 +33,9 @@ configPath 是唯一配置文件位置，runConfigPath 是产物目录的不可�
 每个独立测试任务使用唯一 runId；恢复、切换模型或跨 Agent 接管沿用原 run。原快照不可覆盖，doctor、capabilities、cases、harness、evidence、Bug 和回执都写本 run。配置差异按[配置变更路由](../../decision-router/references/config-changes.md)判断业务影响；通过的模型调整追加到原 run，仅影响后续调用，不清空历史或重跑已完成用例。仅协调者合并同 run 的分片。
 
 ```sh
-python3 <skill>/scripts/host_config.py --host codex --project <仓库> --init
-python3 <skill>/scripts/host_config.py --host pi --project <同一仓库> --init
-python3 <skill>/scripts/host_config.py --host claude --project <仓库> --project-overrides <私有目标设置.json> --overrides <角色覆盖.json> --run-id <唯一ID>
+python3 <skill>/scripts/host_config.py doctor --host codex --project <仓库>
+python3 <skill>/scripts/host_config.py save --host claude --project <仓库> --project-overrides <私有目标设置.json> --overrides <角色覆盖.json>
+python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓库> --stage execute --platform web --session-id <会话ID>
 ```
 
 实际用户通过结构化问答设置，Agent 负责生成上述参数与私有输入文件，不要求用户编写 JSON。--state-dir 只能指向仓库外；不再提供 --tester 或人员选择。

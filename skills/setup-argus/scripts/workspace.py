@@ -88,10 +88,6 @@ def runtime_directory(host, explicit=None):
 
 def configure(project, host, runtime_dir=None, overrides=None, initialize=False, run_id=None, session=None,
               state_dir=None, project_overrides=None, model_catalog=None, project_id=None, config_only=False):
-    if config_only and run_id is not None:
-        raise ValueError("cannot combine --config-only with --run-id")
-    if run_id is not None and not re.fullmatch(r"[\w][\w.-]{0,127}", run_id):
-        raise ValueError("invalid runId")
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, initialize or run_id is not None)
     runtime_path = paths["configPath"]
     if initialize and runtime_path is None:
@@ -148,11 +144,10 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
     return effective, sources, runtime_path, snapshot, run_id
 
 
-def configure_session(project, host, runtime_dir, overrides, initialize, run_id, session,
-                      state_dir, project_overrides, model_catalog, project_id, session_id, new_task, config_only=False):
-    if config_only or not session_id or not (initialize or run_id is not None):
-        return (*configure(project, host, runtime_dir, overrides, initialize, run_id, session,
-                           state_dir, project_overrides, model_catalog, project_id, config_only=config_only), False)
+def configure_session(project, host, runtime_dir, session, state_dir, project_id, session_id, new_task):
+    if not session_id:
+        return (*configure(project, host, runtime_dir, None, False, str(uuid.uuid4()), session,
+                           state_dir, None, None, project_id), False)
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, True)
     sessions = paths["projectDir"] / ".sessions"
     sessions.mkdir(mode=0o700, exist_ok=True)
@@ -166,21 +161,17 @@ def configure_session(project, host, runtime_dir, overrides, initialize, run_id,
             bound_id = previous["runId"]
             snapshot = paths["projectDir"] / "runs" / bound_id / "argus-model.json"
             if snapshot.is_file():
-                if overrides or project_overrides:
-                    raise ValueError("existing session run: use the config change route")
                 data = load_json(snapshot)
                 return data["config"], data["sources"], paths["configPath"], snapshot, bound_id, True
             if snapshot.parent.exists():
                 raise ValueError("existing session run snapshot is missing")
             run_id = bound_id
         else:
-            run_id = run_id or str(uuid.uuid4())
-            if not re.fullmatch(r"[\w][\w.-]{0,127}", run_id) or run_id in {".", ".."}:
-                raise ValueError("invalid runId")
+            run_id = str(uuid.uuid4())
             write_json(marker, {"schemaVersion": 1, "runId": run_id})
         try:
-            return (*configure(project, host, runtime_dir, overrides, initialize, run_id, session,
-                               state_dir, project_overrides, model_catalog, paths["projectId"]), False)
+            return (*configure(project, host, runtime_dir, None, False, run_id, session,
+                               state_dir, None, None, paths["projectId"]), False)
         except Exception:
             if previous:
                 write_json(marker, previous)
