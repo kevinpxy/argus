@@ -10,9 +10,9 @@ import shutil
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "prd-to-cases/scripts"))
-from generation import digest, file_hash, path_names, publish_bytes, require, safe_path, unique, validate_case
-from notes_check import pending_combinations
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import digest, file_hash, path_names, publish_bytes, require, safe_path, unique
+from case_contract import execution_cases as convert, load_cases, review_artifacts
 
 
 @contextmanager
@@ -46,15 +46,9 @@ def human_evidence(run, reference, expected_hash, decision, scope):
 def approved_cases(run, manifest):
     require(manifest.get("state") not in ("awaiting_case_review", "awaiting_user"),
             "pending human response conflicts with approval")
-    pending = pending_combinations(run)
-    require(not pending, "当前基线仍有验收预期待确认：" + ", ".join(item["sourceRef"] for item in pending))
-    cases = read(run, "cases/cases.json")
-    require(isinstance(cases, list) and cases, "missing approved cases")
-    require(all(c.get("reviewStatus") == "approved"
-                for c in cases), "cases must be approved before publication")
-    scope = {"scenarioIds": sorted({s for case in cases for s in case["scenarioIds"]})}
-    for case in cases:
-        validate_case(case, scope, "approved")
+    safe_path(run, "cases/cases.json")
+    doc = load_cases(run)
+    cases = convert(doc)
     gate = manifest.get("gates", {}).get("humanCaseReview", {})
     config = read(run, "argus-model.json")
     require(config.get("runId") == manifest.get("runId"), "stale frozen configuration")
@@ -68,9 +62,7 @@ def approved_cases(run, manifest):
             require(manifest.get(key) and gate.get(key) == manifest[key], "stale review " + key)
         require(all(gate.get(k) for k in ("reviewer", "reviewedAt", "approvalRef")), "missing approval evidence")
         hashes = gate.get("artifactHashes", {})
-        required = {"cases/" + n for n in ("impact-analysis.json", "requirements.json", "acs.json",
-                    "scenarios.json", "cases.json", "cases.md", "cases.xlsx")}
-        require(required <= hashes.keys(), "incomplete approval artifact hashes")
+        require(set(review_artifacts(doc)) <= hashes.keys(), "incomplete approval artifact hashes")
         for name, expected in hashes.items():
             require(file_hash(safe_path(run, name)) == expected, "changed approved artifact: " + name)
         matrix = manifest.get("requiredMatrix")
@@ -148,9 +140,7 @@ def publication_inputs(run, task_id):
     for case in cases:
         if case["caseId"] not in task["caseIds"]:
             continue
-        title = case.get("title") or case.get("automationRef", "").partition("::")[2]
-        require(isinstance(title, str) and title.strip(), "script case requires a title")
-        titles[case["caseId"]] = title
+        titles[case["caseId"]] = case["title"]
     require(receipt.get("discoveredTitles") == titles, "script title ownership mismatch")
     return plan, task, content
 

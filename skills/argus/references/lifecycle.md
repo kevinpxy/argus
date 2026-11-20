@@ -2,7 +2,7 @@
 
 ## 状态与路径
 
-生成用例使用 plan.phase="cases"：Worker 返回 reviewStatus=draft，可选 automationIntent 说明自动化意图，automationRef 不要求在设计时填写。generation.py 是本地契约唯一实现；每个 Worker 结束写入后立即检查，全部通过再 --merge。draft 错误、缺引用或归属错误均 BLOCKED，不猜测修复。JSON 规范化不产生审批。旧计划无 phase 时保留旧版实际文件引用契约。
+用例只有一份 `cases/cases.json`，由 `cases_tool.py lint` 检查结构、`render` 生成 Markdown 与评审表。lint 报错即 BLOCKED，不猜测修复。设计阶段不填 automationRef。JSON 规范化不产生审批。
 
 脚本生命周期是 Draft（Worker 独占目录中的源文件）→ Validated（publish 门禁通过）→ Published（原子写入且 published.json 绑定哈希）。Validated 是当次对真实文件的检查结果，不缓存成可陈旧的布尔值；发布在同一把 run 锁内重新检查。Published 恢复时核验内容，异内容拒绝覆盖。
 
@@ -43,7 +43,7 @@ python3 lifecycle.py RUN cleanup TASK --attempt 1
 
 ## 统计与恢复
 
-generation.py --metrics RUN/timing.metrics.jsonl 自动记录 validation；lifecycle.py 自动记录 publish/cleanup；jev.py --metrics RUN/timing.metrics.jsonl 记录实际网络调用数、失败、调用前拒绝、耗时、usage 和契约错误重试数（内部不重试）。默认日志在各命令输出目录，编排时显式传统一日志路径。
+lifecycle.py 自动记录 publish/cleanup；jev.py --metrics RUN/timing.metrics.jsonl 记录实际网络调用数、失败、调用前拒绝、耗时、usage 和契约错误重试数（内部不重试）。默认日志在各命令输出目录，编排时显式传统一日志路径。
 
 宿主生成和 Playwright 执行是外部阶段，用 `timing.py run` 记录其真实进程耗时，汇总用 `timing.py summary`：
 

@@ -8,8 +8,8 @@ from pathlib import Path
 import stat
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
-from generation import digest, require
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import digest, require
 
 
 def account_entries(data):

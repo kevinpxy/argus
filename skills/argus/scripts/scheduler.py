@@ -12,8 +12,8 @@ import tempfile
 import time
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
-from generation import digest, require, path_names
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import digest, require, path_names
 from execution import conflicts
 from slots import DEFAULT_SLOTS, effective_slots
 
@@ -236,7 +236,7 @@ class Queue:
                 from datetime import datetime, timezone
                 stage = self.plan['timingStage']
                 manifest_path = Path(run) / 'manifest.json'
-                from timing import SOURCE, merge_segment, update
+                from timing import merge_segment, update
                 def measure(timing):
                     attempts = list(rows.values()) + state['history']
                     started = [r['startedAt'] for r in attempts if 'startedAt' in r]
@@ -254,10 +254,6 @@ class Queue:
                                         'total': len(rows)}
                         refs = {'probe': 'scheduler.py', 'queueStateRef': str(self.state_path.resolve()),
                                 'queuePlanRef': str(self.plan_path.resolve())}
-                        if stage == 'input':
-                            timing.setdefault(stage, {}).setdefault('queues', {})[str(self.plan_path.resolve())] = {
-                                **segment, 'source': SOURCE, **refs, **({'progress': progress} if progress else {})}
-                            return timing[stage]
                         # 每个队列是该阶段的一段区间：不覆盖主 Agent 已打的开始点，也不丢上一轮
                         slot = merge_segment(timing, stage, 'queue:' + refs['queuePlanRef'], segment, **refs)
                         slot.pop('progress', None)
@@ -319,23 +315,15 @@ DEFAULT_DESIGN_CONCURRENCY = DEFAULT_SLOTS
 def design_plan(source, run_id, concurrency=None, host_slots=None, budget_concurrency=None):
     """Adapt isolated design tasks; unset limits dispatch every ready task up to the default cap."""
     slots = effective_slots(concurrency, host_slots, budget_concurrency)
-    rows = source.get('slices') or source.get('tasks') or []
     tasks = []
-    exploration = bool(rows) and all('objectIds' in row for row in rows)
-    extraction = bool(rows) and all('blockIds' in row for row in rows)
-    for row in rows:
+    for row in source.get('tasks') or []:
         tid = row.get('taskId') or row.get('name')
-        output = row.get('result') if extraction else row.get('output')
-        outputs = [output] if output else ([f"{tid}/{row.get('attempt', 1)}.json"] if exploration else
-                                          [f"{tid}/{name}" for name in row.get('outputFiles', [])])
         tasks.append({'taskId': tid, 'kind': 'generation', 'platform': 'shared',
-                      'taskType': row.get('taskType') or ('presentation' if 'slices' in source else 'source-extraction' if extraction
-                                   else 'impact-exploration' if exploration else 'cases'),
-                      'dependsOn': row.get('dependsOn', []), 'outputs': outputs,
+                      'taskType': row.get('taskType') or 'cases',
+                      'dependsOn': row.get('dependsOn', []),
+                      'outputs': [row['output']] if row.get('output') else [f"{tid}/{name}" for name in row.get('outputFiles', [])],
                       'caseIds': row.get('caseIds', []),
                       'checkCommand': row.get('checkCommand'),
-                      **({'objectIds': row['objectIds']} if exploration else {}),
-                      **({'blockIds': row['blockIds'], 'inputs': [row['packet']]} if extraction else {}),
                       'retrySafe': True, 'maxAttempts': 3})
     plan = {'schemaVersion': 1, 'runId': run_id, 'inputHash': digest(source),
             'generationConcurrency': min(slots, len(tasks)), 'executionConcurrency': 1, 'tasks': tasks}
@@ -359,7 +347,7 @@ def main():
     p.add_argument('--stopped', action='store_true')
     p.add_argument('--evidence')
     p.add_argument('--usage', type=Path, help='Observed metrics JSON; omit unavailable fields')
-    p.add_argument("--source", type=Path, help="Existing generation or presentation plan")
+    p.add_argument("--source", type=Path, help="Design task list: {tasks:[{taskId, output|outputFiles, dependsOn}]}")
     p.add_argument("--run-id")
     p.add_argument("--concurrency", type=int, help="Optional frozen configured design limit")
     p.add_argument("--host-slots", type=int, help="Actual available design Agent slots")
@@ -372,20 +360,8 @@ def main():
             plan = design_plan(source, a.run_id, a.concurrency, a.host_slots, a.budget_concurrency)
             run = next((parent for parent in a.source.resolve().parents if (parent / 'manifest.json').is_file()), None)
             require(run is not None, 'source must belong to a run with manifest.json')
-            if plan['tasks'][0]['taskType'] == 'source-extraction' and 'sourceId' in source:
-                from source_inputs import check_selection
-                check_selection(run, source['sourceId'], source.get('sourceHash'))
             plan['timingRun'] = str(run)
-            plan['timingStage'] = ('presentation' if 'slices' in source else
-                                   'input' if plan['tasks'][0]['taskType'] == 'source-extraction' else
-                                   'exploration' if plan['tasks'][0]['taskType'] == 'impact-exploration' else
-                                   'generation')
-
-            if source.get('phase') == 'cases':
-                from generation import check_draft, frozen_inputs, validate_plan
-                validate_plan(source)
-                frozen_inputs(source, a.source.resolve().parent)
-                check_draft(run, a.source.resolve().parent)
+            plan['timingStage'] = 'generation'
 
             with locked(a.plan.with_suffix('.lock')):
                 require(not a.plan.exists() or read(a.plan, {}) == plan, 'changed queue plan; use a new path')

@@ -66,7 +66,7 @@ class TlcRunnerTests(unittest.TestCase):
         self.assertIn("RetryRefund", parsed["trace"][1]["action"])
         self.assertIn("refunded = 2", parsed["trace"][2]["state"])
 
-    def test_missing_toolchain_marks_unverified_and_writes_note(self):
+    def test_missing_toolchain_marks_unverified(self):
         unavailable = {
             "status": "NOT_INSTALLED",
             "reason": "未找到 tla2tools.jar",
@@ -82,10 +82,6 @@ class TlcRunnerTests(unittest.TestCase):
         manifest = json.loads((self.run_dir / "manifest.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["gates"]["formalVerification"]["status"], "BLOCKED")
         self.assertIn("未验证", manifest["gates"]["formalVerification"]["reason"])
-        notes = json.loads((self.run_dir / "cases/notes.json").read_text(encoding="utf-8"))["notes"]
-        self.assertEqual(len(notes), 1)
-        self.assertEqual(notes[0]["category"], "形式化未验证")
-        self.assertIn("formal/results.json", notes[0]["sourceRefs"])
 
     def test_counterexample_sync_cases_binds_real_cases_and_passes_gate(self):
         ready_probe = {
@@ -123,25 +119,20 @@ class TlcRunnerTests(unittest.TestCase):
         self.assertEqual(findings["findings"][0]["findingId"], "FV-refund-race")
         self.assertEqual(findings["findings"][0]["disposition"], "pending_case")
 
-        # emit-scenarios creates SCN-FV-1
-        tlc_runner.sync_cases(self.run_dir, emit_scenarios=True)
-        scenarios = json.loads((self.run_dir / "cases/scenarios.json").read_text(encoding="utf-8"))
-        self.assertEqual([s["scenarioId"] for s in scenarios], ["SCN-FV-1"])
-
         # Reject binding to nonexistent caseId
         with self.assertRaisesRegex(ValueError, "不存在"):
             tlc_runner.sync_cases(self.run_dir, mark_covered=["FV-refund-race=CASE-404"])
 
         # Bind to real case in cases.json
         (self.run_dir / "cases/cases.json").write_text(
-            json.dumps([
+            json.dumps({"cases": [
                 {
-                    "caseId": "CASE-FV-1",
-                    "scenarioIds": ["SCN-FV-1"],
-                    "steps": [{"id": "s1", "action": "触发重试后并发回调"}],
-                    "assertions": [{"stepId": "s1", "expected": "仅退款一次"}],
+                    "id": "CASE-FV-1",
+                    "title": "FV-refund-race 重试与回调并发",
+                    "steps": ["触发重试后并发回调"],
+                    "expected": ["仅退款一次"],
                 }
-            ]),
+            ]}),
             encoding="utf-8",
         )
         sync_code, sync_rep = tlc_runner.sync_cases(self.run_dir, auto_match=True)

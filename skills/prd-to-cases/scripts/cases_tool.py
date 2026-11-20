@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""prd-to-cases-lite 的唯一脚本：结构检查（lint）与评审表渲染（render）。
+"""prd-to-cases 的唯一脚本：结构检查（lint）与评审表渲染（render）。
 
 用法：
   python3 cases_tool.py lint   <cases.json>
@@ -15,6 +15,7 @@ from pathlib import Path
 
 RESULT_OPTIONS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
 PRIORITIES = {'P0', 'P1', 'P2', 'P3'}
+SUITES = {'ui', 'api', 'performance', 'security'}
 EVASIVE = re.compile(r'待确认|待定|TBD|确认前|以实际为准|视情况')
 CASE_FIELDS = ('id', 'group', 'title', 'priority', 'rules', 'preconditions', 'steps', 'expected')
 
@@ -60,6 +61,8 @@ def lint(data):
         case_ids.add(cid)
         if case.get('priority') not in PRIORITIES:
             errors.append(f'{where}: priority 只能是 P0~P3')
+        if case.get('suite', 'ui') not in SUITES:
+            errors.append(f'{where}: suite 只能是 ui、api、performance、security')
         for field in ('group', 'title'):
             if not str(case.get(field) or '').strip():
                 errors.append(f'{where}: {field} 不能为空')

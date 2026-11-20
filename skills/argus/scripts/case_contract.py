@@ -1,5 +1,12 @@
 """Shared structural checks; semantic sufficiency still needs source review."""
+from pathlib import Path
 import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
+from cases_tool import deliverable_name, lint, render_markdown  # noqa: E402
+
+CASES = 'cases/cases.json'
 
 
 DEFENSIVE_EXPECTATION_RE = re.compile(
@@ -48,3 +55,39 @@ def validate_steps(steps, assertions):
             if (step.get('kind', 'action') == 'action'
                     or not isinstance(reason, str) or not reason.strip()):
                 raise ValueError(step['id'] + ': missing assertion or explained setup/cleanup exemption')
+
+
+def load_cases(run_dir):
+    """Parse the reviewed cases.json at the boundary; everything downstream trusts the result."""
+    import json
+    doc = json.loads((Path(run_dir) / CASES).read_text(encoding='utf-8'))
+    if not isinstance(doc, dict):
+        raise ValueError(CASES + ' 必须是 prd-to-cases 的用例文档对象')
+    errors, _ = lint(doc)
+    if errors:
+        raise ValueError(CASES + ' 未通过 lint：' + '; '.join(errors[:5]))
+    return doc
+
+
+def review_artifacts(doc):
+    """The three files a reviewer reads and approves."""
+    return [CASES, 'cases/cases.md', 'cases/' + deliverable_name(doc)]
+
+
+def rendered_markdown_matches(run_dir, doc):
+    path = Path(run_dir) / 'cases/cases.md'
+    return path.is_file() and path.read_text(encoding='utf-8') == render_markdown(doc)
+
+
+def execution_cases(doc):
+    """Runner-facing shape: numbered steps, every expected outcome checked after the last step."""
+    result = []
+    for case in doc['cases']:
+        steps = [{'id': f'S{i}', 'action': text} for i, text in enumerate(case['steps'], 1)]
+        result.append({
+            'caseId': case['id'], 'title': case['title'], 'group': case['group'],
+            'priority': case['priority'], 'suite': case.get('suite', 'ui'),
+            'ruleIds': case['rules'], 'fixtures': case['preconditions'], 'steps': steps,
+            'assertions': [{'stepId': steps[-1]['id'], 'expected': text} for text in case['expected']],
+        })
+    return result

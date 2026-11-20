@@ -30,7 +30,7 @@
 
 ## 分阶段门禁和交付
 
-- **design**：用例合并后按 prd-to-cases 第 5 节补上原文已经写明的遗漏，出评审表。生成/导入任务仍先通过 `phase_gate.py --phase dispatch`。
+- **design**：按 prd-to-cases 写 `cases/cases.json`，lint、独立评审、render 后运行 `phase_gate.py --phase design --complete`。导入外部用例走同一门禁。
 - **review / scripts**：人工评审通过即接受执行。沿用发布、地图及脚本门禁；scripts 核对已批准用例都有真实 discovery。
 - **execution**：沿用真实 attempts、矩阵、分片和失败证据。结论来自本次 results.json。只测用户提供用例时，结论限于该基线；不宣称完整 PRD 验收。选中子集仍按现有 partial 规则展示原基线缺口。
 - **delivery**：设计、地图、脚本任务在本阶段产物验证后结束，报告“该阶段完成、业务测试未执行”；缺陷和运行汇总只在执行或用户选中发布时交给 bug-reporter，按 local/online/both 读回。发布失败只恢复发布。

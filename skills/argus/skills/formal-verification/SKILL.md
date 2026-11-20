@@ -1,6 +1,6 @@
 ---
 name: argus-formal-verification
-description: Argus 按需子技能。在深度代码探索遇到多事件交错、并发、重试、回调或状态机难题时，使用真实 Java+TLC（tlc_runner.py）执行 TLA+ 模型检查，并将反例或未验证结论落地到测试用例与待确认事项。
+description: Argus 按需子技能。写用例遇到多事件交错、并发、重试、回调或状态机难题时，使用真实 Java+TLC（tlc_runner.py）执行 TLA+ 模型检查，并将反例或未验证结论落地到 cases.json 的用例与 questions。
 ---
 
 # 形式化验证与边界用例（按需执行）
@@ -19,7 +19,7 @@ python3 <本目录>/scripts/tlc_runner.py doctor
   ```sh
   python3 <本目录>/scripts/tlc_runner.py install
   ```
-- 若仍缺 Java 11+、无网络或工具不可用，继续执行下方 `tlc_runner.py run`：脚本会诚实将检查记为 `UNVERIFIED`、`manifest.gates.formalVerification = BLOCKED`，并自动写入 `cases/notes.json` 标明**「形式化未验证」**，禁止假装通过或悄悄改回 `N/A`。
+- 若仍缺 Java 11+、无网络或工具不可用，继续执行下方 `tlc_runner.py run`：脚本会诚实将检查记为 `UNVERIFIED`、`manifest.gates.formalVerification = BLOCKED`。在 `cases/cases.json` 的 questions 写一条「形式化未验证」并给出工作假设，禁止假装通过或悄悄改回 `N/A`。
 
 ## 2. 编写贴近源码/协议的 TLA+ 模型
 
@@ -31,15 +31,14 @@ python3 <本目录>/scripts/tlc_runner.py doctor
 
 ## 3. 运行真实 SANY + TLC 检查并提取反例
 
-在基线冻结或用例生成前，在仓库外运行：
+在写完用例前，在仓库外运行。`--scenario-ids` 填反例涉及的 cases.json 规则编号，`--auto-match` 据此找用例：
 
 ```sh
 python3 <本目录>/scripts/tlc_runner.py run <runDir> \
   --spec <runDir>/formal/<checkId>.tla \
   --config <runDir>/formal/<checkId>.cfg \
   --check-id <checkId> \
-  --ac-ids AC-1,AC-2 \
-  --scenario-ids SCN-FV-1 \
+  --scenario-ids R3 \
   [--fault-spec <runDir>/formal/<checkId>_fault.tla]
 ```
 
@@ -50,11 +49,8 @@ python3 <本目录>/scripts/tlc_runner.py run <runDir> \
 
 ## 4. 把 TLC 结果真正补充到测试用例中
 
-1. 若检出反例（`COUNTEREXAMPLE`），在生成计划冻结前先同步候选场景，使 `slice_inputs.py` 把反例轨迹自动注入生成任务包 `inputs/<taskId>.md`：
-   ```sh
-   python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --emit-scenarios
-   ```
-2. 生成或复用用例后（`cases/cases.json` 已落地真实步骤与断言），运行：
+1. 若检出反例（`COUNTEREXAMPLE`），按 `formal/<checkId>/counterexample.md` 的操作序列在 cases.json 新增用例，或确认已有用例覆盖。
+2. 用例落地真实步骤与预期后运行：
    ```sh
    python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --auto-match
    # 或显式指定新增/复用：
@@ -62,8 +58,8 @@ python3 <本目录>/scripts/tlc_runner.py run <runDir> \
    # python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --reused FV-refund-race=CASE-05
    ```
 3. 核对结果：
-   - 新增用例：标为 `new_case_added`，反例逐步操作顺序与最终持久化/副作用断言写入 `cases.json` 与评审表；
+   - 新增用例：标为 `new_case_added`，反例逐步操作顺序与最终持久化/副作用断言写入 `cases.json`，render 后进入评审表；
    - 已有用例已覆盖：标为 `reused_existing`，记录 `coveredByCaseIds` 不造重复用例；
-   - 未跑起来（`UNVERIFIED` / `ERROR`）：运行 `--emit-notes` 确保在 `cases/notes.json` 与评审表「待确认事项」清晰标明「形式化未验证」。
+   - 未跑起来（`UNVERIFIED` / `ERROR`）：sync-cases 返回 `unverifiedChecks`，在 cases.json 的 questions 标明「形式化未验证」，render 后出现在评审表「待确认」。
 4. `phase_gate.py --phase design` 会核对：`formal/results.json` 必须有真实 TLC 退出码与去重状态数，且所有 `COUNTEREXAMPLE` 必须绑定到 `cases/cases.json` 中真实存在的用例，杜绝空壳过关。
 5. 真实应用/API/数据库回放仍须通过第 4.1 人工用例评审门禁后在第 5 阶段执行，不能用随机 `sleep` 替代交错控制。

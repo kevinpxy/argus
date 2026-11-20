@@ -14,7 +14,7 @@
 
 任务包明确只读输入、允许的 caseId/对象、独占输出及校验命令。共享文件先拆为各任务独占补丁或候选回执，全部必需回执通过后由唯一协调者合并；计划、状态和汇总文件由协调者写。共享写入是拆分输出的信号，不作为串行子 Agent 的理由。生成、修补与复核并发不受 `execution.parallelEnabled` 限制。
 
-所有子 Agent 任务包写明单条 shell 命令硬超时 120 秒，并受任务剩余墙钟约束；宿主设置真实执行超时，无此参数时监督 session/进程并在截止时终止，确认停止后才失败回收。yield/wait 只控制返回间隔，不能当执行超时；无法监督取消时保持 blocked。给出核实后的工具绝对路径，已知路径用 `ls -l`，检索只限任务明确授权的仓库或 run 子目录，用 `rg --files <目录>` 或在该目录 `find .`。禁止从 `/`、`~`、`$HOME` 递归搜索，`| head` 不改变检索范围。用例生成 worker 的更严格只读边界与导入排障见 [生成共享契约](../../prd-to-cases/references/shared-contract.md#命令范围与超时)。
+所有子 Agent 任务包写明单条 shell 命令硬超时 120 秒，并受任务剩余墙钟约束；宿主设置真实执行超时，无此参数时监督 session/进程并在截止时终止，确认停止后才失败回收。yield/wait 只控制返回间隔，不能当执行超时；无法监督取消时保持 blocked。给出核实后的工具绝对路径，已知路径用 `ls -l`，检索只限任务明确授权的仓库或 run 子目录，用 `rg --files <目录>` 或在该目录 `find .`。禁止从 `/`、`~`、`$HOME` 递归搜索，`| head` 不改变检索范围。用例生成 worker 只读 PRD 与源码，只写分配给它的分组文件。
 
 前置证据未就绪、人工审批未通过、真实设备/会话/账号/业务资源互斥，以及宿主单槽位或预算限流仍按既有约束等待；记录具体阻塞依赖或资源与实际并发数。各阶段的真实依赖保持不变。全部消费者都依赖的公共产物由一个任务先生成，独立分支继续并行；没有同输入实测时不报告提速比例。
 
@@ -79,7 +79,7 @@ claim 返回的 `binding` 是实际预约的路线、账号引用和资源集合
 
 ## 队列契约与调用
 
-每阶段在私有 run 中新增 `queue/plan.json` 和 `queue/state.json`，不覆盖旧 GenerationPlan。plan 的 schemaVersion=1，包含 runId、inputHash（绑定本阶段冻结输入）、generationConcurrency、executionConcurrency、tasks：
+每阶段在私有 run 中新增 `queue/plan.json` 和 `queue/state.json`，plan 的 schemaVersion=1，包含 runId、inputHash（绑定本阶段冻结输入）、generationConcurrency、executionConcurrency、tasks：
 
 ```json
 {
@@ -103,8 +103,8 @@ python3 <argus>/scripts/scheduler.py <plan> <state> report --leases <registry>
 ```
 
 1. claim 先持久化预约再返回任务；null 表示当前无可领任务，保留等待原因。宿主收到任务后立即启动/复用 worker，传 token、独占 attempt 目录及输入清单。claim 后宿主调用失败也要登记 failed，不丢失预约。
-2. 任一 worker 完成即收取回执，确认停止写入，用已有 generation.py 验证内容、哈希及审批，再 finish。completed 指本任务产物/执行事实已接受，不表示业务测试 passed。失败则 outcome=failed，保留真实错误及证据。每次回收立即 claim 补位，不等待整批。
-3. 用例阶段镜像 claim/finish 到现有 GenerationState 的 running/failed/attempts；生成回执仍走原契约。脚本产物沿用现有 generation.py 回执校验和合并契约，接受前确认当前 token 对应的 worker 已停止写入。共享文件任务单独验证其输出哈希，全部必需依赖接受后才开始消费者。最终对全部业务任务执行 discovery 和 scripts 门禁。
+2. 任一 worker 完成即收取回执，确认停止写入，验证产物内容、哈希及审批，再 finish。completed 指本任务产物/执行事实已接受，不表示业务测试 passed。失败则 outcome=failed，保留真实错误及证据。每次回收立即 claim 补位，不等待整批。
+3. 脚本产物由 `lifecycle.py` 校验和发布，接受前确认当前 token 对应的 worker 已停止写入。共享文件任务单独验证其输出哈希，全部必需依赖接受后才开始消费者。最终对全部业务任务执行 discovery 和 scripts 门禁。
 4. status 的 overdue 由宿主每次等待返回后检查；按最近 deadline 设置等待上限。超时先取消 worker/子进程、结束 Session，再 finish failed。超时本身不释放资源、不自动重派。设备断连、Session 关闭无法确认时保留 running 与租约并报告 blocked。
 5. 仅 failed 且 retrySafe=true、未超 maxAttempts 时可显式 `retry --task <id> --token <旧token>`；后续 claim 产生新 token 和 attempt，迟到旧回执拒绝。生成重试先停止旧写入者，使用新 attempt 目录；业务执行默认 maxAttempts=1/retrySafe=false，只有诊断、幂等/补偿和定向重跑条件已验证才重试。已完成上游不修改；必须修改则新建计划并按原契约使传递下游失效。
 6. 恢复先核对宿主、输入哈希、running worker 和真实 Session；不能因过期自动恢复 pending。队列采用原子写与跨 run 文件锁；崩溃可能留孤儿租约，核对 registry 的 runId/taskId/token、确证进程和 Session 已停止后，由协调者在相同 registry 锁内清理并留恢复证据。宁可 blocked，也不重复操作设备。

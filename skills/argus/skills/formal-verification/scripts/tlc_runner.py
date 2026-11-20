@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Argus 按需形式化验证执行器：探测/安装 TLC、运行 SANY+TLC 模型检查、
-提取反例轨迹并同步补充到用例与待确认事项。
+提取反例轨迹并把反例绑定到 cases/cases.json 中的用例。
 
 用法：
   tlc_runner.py doctor [--state-dir DIR]
@@ -8,7 +8,7 @@
   tlc_runner.py run <runDir> --spec SPEC.tla [--config SPEC.cfg] [--check-id ID]
                     [--ac-ids AC-1,AC-2] [--scenario-ids SCN-1]
                     [--fault-spec FAULT.tla] [--timeout 120]
-  tlc_runner.py sync-cases <runDir> [--emit-scenarios] [--emit-notes] [--auto-match]
+  tlc_runner.py sync-cases <runDir> [--auto-match]
                            [--mark-covered FIND_ID=CASE-1,CASE-2 ...]
                            [--reused FIND_ID=CASE-1 ...]
 """
@@ -544,54 +544,6 @@ def _update_manifest_formal_gate(run_dir: Path, results: dict) -> None:
     _write_json_atomic(manifest_path, manifest)
 
 
-def _upsert_notes_for_formal(run_dir: Path, results: dict, findings: list[dict]) -> int:
-    notes_path = run_dir / "cases/notes.json"
-    notes_doc = _read_json(notes_path)
-    if not isinstance(notes_doc, dict) or not isinstance(notes_doc.get("notes"), list):
-        notes_doc = {"schemaVersion": 1, "notes": []}
-    notes = notes_doc["notes"]
-    existing_keys = {
-        (n.get("category"), tuple(n.get("sourceRefs") or []), n.get("question"))
-        for n in notes if isinstance(n, dict)
-    }
-    added = 0
-    for chk in results.get("checks") or []:
-        if chk.get("status") in ("UNVERIFIED", "ERROR"):
-            question = f"形式化验证「{chk['checkId']}」未完成（未验证）：{chk.get('reason') or chk['status']}，是否继续或补充环境后重跑？"
-            key = ("形式化未验证", ("formal/results.json",), question)
-            if key not in existing_keys:
-                notes.append({
-                    "category": "形式化未验证",
-                    "disposition": "needs_confirmation",
-                    "question": question,
-                    "evidence": f"formal/results.json ({chk['checkId']} status={chk['status']})",
-                    "impact": f"受影响 AC：{', '.join(chk.get('acIds') or ['未绑定'])}；相关并发/交错路径当前标记为「未验证」",
-                    "action": "安装/修复 TLC 环境后重跑，或人工确认风险后放行",
-                    "sourceRefs": ["formal/results.json"],
-                })
-                existing_keys.add(key)
-                added += 1
-    for item in findings:
-        if item.get("disposition") == "pending_case" and item.get("status") == "COUNTEREXAMPLE":
-            question = f"TLC 反例 {item['findingId']}（破坏 {item.get('violatedRule')}）尚未合入正式测试用例，请确认补充或复用既有覆盖。"
-            key = ("形式化反例待确认", ("formal/results.json", "cases/formal/findings.json"), question)
-            if key not in existing_keys:
-                notes.append({
-                    "category": "形式化反例待确认",
-                    "disposition": "needs_confirmation",
-                    "question": question,
-                    "evidence": f"formal/{item['checkId']}/counterexample.md",
-                    "impact": f"受影响 AC：{', '.join(item.get('acIds') or ['未绑定'])}",
-                    "action": "将反例操作序列写入测试用例，或通过 sync-cases 关联复用用例",
-                    "sourceRefs": ["formal/results.json", "cases/formal/findings.json"],
-                })
-                existing_keys.add(key)
-                added += 1
-    if added or notes_path.is_file():
-        _write_json_atomic(notes_path, notes_doc)
-    return added
-
-
 def _render_counterexample_md(entry: dict) -> str:
     lines = [
         f"# 形式化检查：{entry['checkId']}",
@@ -683,7 +635,6 @@ def run_check(
         results["checks"] = [c for c in results["checks"] if c.get("checkId") != cid] + [entry]
         _write_json_atomic(results_path, results)
         _update_manifest_formal_gate(run_dir, results)
-        _upsert_notes_for_formal(run_dir, results, findings_doc["findings"])
         return 2, {"status": "UNVERIFIED", "check": entry, "resultsPath": str(results_path)}
 
     java_bin = probe["java"]["path"]
@@ -768,8 +719,6 @@ def run_check(
     _write_json_atomic(findings_path, findings_doc)
 
     _update_manifest_formal_gate(run_dir, results)
-    if entry["status"] in ("UNVERIFIED", "ERROR"):
-        _upsert_notes_for_formal(run_dir, results, findings)
 
     exit_code = 0 if entry["status"] == "PASSED" else (1 if entry["status"] == "COUNTEREXAMPLE" else 2)
     return exit_code, {
@@ -796,8 +745,6 @@ def _parse_kv_bindings(pairs: list[str] | None) -> dict[str, list[str]]:
 
 def sync_cases(
     run_dir: Path,
-    emit_scenarios: bool = False,
-    emit_notes: bool = False,
     auto_match: bool = False,
     mark_covered: list[str] | None = None,
     reused: list[str] | None = None,
@@ -811,33 +758,11 @@ def sync_cases(
 
     cases_path = run_dir / "cases/cases.json"
     raw_cases = _read_json(cases_path)
-    cases_list = raw_cases.get("cases") if isinstance(raw_cases, dict) else (raw_cases if isinstance(raw_cases, list) else [])
-    cases_by_id = {c.get("caseId"): c for c in cases_list if isinstance(c, dict) and c.get("caseId")}
+    cases_list = raw_cases.get("cases") if isinstance(raw_cases, dict) else []
+    cases_by_id = {c.get("id"): c for c in cases_list if isinstance(c, dict) and c.get("id")}
 
     covered_map = _parse_kv_bindings(mark_covered)
     reused_map = _parse_kv_bindings(reused)
-
-    if emit_scenarios:
-        scn_path = run_dir / "cases/scenarios.json"
-        scenarios = _read_json(scn_path)
-        if not isinstance(scenarios, list):
-            scenarios = []
-        known_sids = {s.get("scenarioId") for s in scenarios if isinstance(s, dict)}
-        for item in findings:
-            for sid in item.get("scenarioIds") or []:
-                if sid not in known_sids:
-                    scenarios.append({
-                        "schemaVersion": 1,
-                        "scenarioId": sid,
-                        "title": item.get("summary") or f"形式化反例场景 {sid}",
-                        "expected": "; ".join(item.get("suggestedAssertions") or ["满足模型不变量"]),
-                        "baselineVersion": "formal-tlc",
-                        "acIds": item.get("acIds") or [],
-                        "preconditions": item.get("suggestedPreconditions") or [],
-                        "formalFindingId": item.get("findingId"),
-                    })
-                    known_sids.add(sid)
-        _write_json_atomic(scn_path, scenarios)
 
     for item in findings:
         fid = item.get("findingId")
@@ -854,12 +779,11 @@ def sync_cases(
             cid = item.get("checkId")
             matched = []
             for case_id, case in cases_by_id.items():
-                case_sids = set(case.get("scenarioIds") or [])
                 refs_blob = json.dumps(
-                    [case.get("steps"), case.get("assertions"), case.get("evidenceRefs")],
+                    [case.get("title"), case.get("steps"), case.get("expected")],
                     ensure_ascii=False,
                 )
-                if (sids & case_sids) or fid in refs_blob or (cid and cid in refs_blob):
+                if (sids & set(case.get("rules") or [])) or fid in refs_blob or (cid and cid in refs_blob):
                     matched.append(case_id)
             if matched:
                 bound_ids = sorted(set(matched))
@@ -871,7 +795,7 @@ def sync_cases(
                 raise ValueError(f"{fid} 引用的 caseId 不存在于 cases/cases.json：{missing_cases}")
             empty_cases = [
                 c for c in bound_ids
-                if not (cases_by_id[c].get("steps") and cases_by_id[c].get("assertions"))
+                if not (cases_by_id[c].get("steps") and cases_by_id[c].get("expected"))
             ]
             if empty_cases:
                 raise ValueError(f"{fid} 引用的用例缺少步骤或断言：{empty_cases}")
@@ -894,10 +818,6 @@ def sync_cases(
     _write_json_atomic(results_path, results)
     _update_manifest_formal_gate(run_dir, results)
 
-    notes_added = 0
-    if emit_notes:
-        notes_added = _upsert_notes_for_formal(run_dir, results, findings)
-
     pending = [f["findingId"] for f in findings if f.get("disposition") == "pending_case"]
     unverified = [c["checkId"] for c in results.get("checks") or [] if c.get("status") in ("UNVERIFIED", "ERROR")]
     all_closed = not pending and not unverified
@@ -905,7 +825,6 @@ def sync_cases(
         "status": "PASSED" if all_closed else "BLOCKED",
         "pendingFindings": pending,
         "unverifiedChecks": unverified,
-        "notesAdded": notes_added,
         "findings": findings,
     }
 
@@ -936,8 +855,6 @@ def main() -> int:
 
     p_sync = sub.add_parser("sync-cases", help="将 TLC 反例或未验证状态同步到场景、用例与待确认事项")
     p_sync.add_argument("run_dir", type=Path)
-    p_sync.add_argument("--emit-scenarios", action="store_true")
-    p_sync.add_argument("--emit-notes", action="store_true")
     p_sync.add_argument("--auto-match", action="store_true")
     p_sync.add_argument("--mark-covered", action="append", default=[])
     p_sync.add_argument("--reused", action="append", default=[])
@@ -969,8 +886,6 @@ def main() -> int:
         if args.cmd == "sync-cases":
             code, rep = sync_cases(
                 args.run_dir,
-                emit_scenarios=args.emit_scenarios,
-                emit_notes=args.emit_notes,
                 auto_match=args.auto_match,
                 mark_covered=args.mark_covered,
                 reused=args.reused,
