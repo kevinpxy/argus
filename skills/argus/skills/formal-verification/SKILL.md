@@ -3,63 +3,49 @@ name: argus-formal-verification
 description: Argus 按需子技能。写用例遇到多事件交错、并发、重试、回调或状态机难题时，使用真实 Java+TLC（tlc_runner.py）执行 TLA+ 模型检查，并将反例或未验证结论落地到 cases.json 的用例与 questions。
 ---
 
-# 形式化验证与边界用例（按需执行）
+# 形式化验证（按需）
 
-先读 [共享契约](../../references/contracts.md) 和 [形式化按需触发准则](../../../decision-router/references/formal-routing.md)。由 Argus 或 prd-to-cases **按需**调用，复用冻结角色与预算。模型、配置、TLC 输出与反例报告全部写本 run 的 `formal/`，项目源码只读。
+目标是用真实 TLC 找出人工推演容易漏掉的交错反例，并**把每个反例变成 cases.json 里的用例**。没跑起来就如实写「未验证」，不假装通过。
 
-## 1. 检查并准备真实 TLC 环境
+先读 [共享契约](../../references/contracts.md) 和 [形式化按需触发准则](../../../decision-router/references/formal-routing.md)。模型、配置、TLC 输出和反例全部写本 run 的 `formal/`，项目源码只读。
 
-每次运行前先探测本机 Java 11+ 与 `tla2tools.jar`（纯 Python + Java 独立运行，不依赖第三方插件或 `mise`）：
+## 1. 准备 TLC
 
-```sh
+```bash
 python3 <本目录>/scripts/tlc_runner.py doctor
+python3 <本目录>/scripts/tlc_runner.py install   # doctor 报 NOT_INSTALLED 且允许联网时
 ```
 
-- 若返回 `NOT_INSTALLED`（缺 `tla2tools.jar`）且允许联网，先安装到 Argus 全局工具缓存目录（约 5MB，跨项目复用，不污染业务仓库）：
-  ```sh
-  python3 <本目录>/scripts/tlc_runner.py install
-  ```
-- 若仍缺 Java 11+、无网络或工具不可用，继续执行下方 `tlc_runner.py run`：脚本会诚实将检查记为 `UNVERIFIED`、`manifest.gates.formalVerification = BLOCKED`。在 `cases/cases.json` 的 questions 写一条「形式化未验证」并给出工作假设，禁止假装通过或悄悄改回 `N/A`。
+需要 Java 11+ 和 `tla2tools.jar`，后者装到 Argus 全局工具缓存。仍不可用时照样执行第 3 步，脚本会把检查记为 `UNVERIFIED`、门禁记为 BLOCKED。在 cases.json 的 questions 写一条「形式化未验证」并给出工作假设，不能改回 `N/A`。
 
-## 2. 编写贴近源码/协议的 TLA+ 模型
+## 2. 写模型
 
-在 `<runDir>/formal/` 下写入 `<checkId>.tla` 与 `<checkId>.cfg`：
+在 `<runDir>/formal/` 写 `<checkId>.tla` 和 `<checkId>.cfg`。
 
-- `Init`、按真实原子边界拆分的 `Next`（用具名动作的析取 `ActionA \/ ActionB`，便于反例步进可读）、`TypeOK` 与业务安全 `INVARIANT`（不得把「先查后写」或「两次外部调用」擅自合并成单一原子动作）。
-- 活性要求用 `PROPERTY` 并禁用 `SYMMETRY`；合法终态加 `Done == ... /\ UNCHANGED vars` 避免误报死锁。
-- 建议同时在 `<runDir>/formal/<checkId>_fault.tla` 写一份故意去掉防护（如移除幂等锁/状态校验）的故障副本做校准，证明所写 INVARIANT 确实能抓到问题。
+- `Next` 按真实原子边界拆成具名动作的析取（`ActionA \/ ActionB`）。不要把「先查后写」或两次外部调用合并成一个原子动作。
+- 写 `TypeOK` 和业务安全 `INVARIANT`。活性用 `PROPERTY` 并禁用 `SYMMETRY`；合法终态加 `Done == ... /\ UNCHANGED vars` 避免误报死锁。
+- 建议再写一份去掉防护的 `<checkId>_fault.tla`，证明 INVARIANT 真能抓到问题。
 
-## 3. 运行真实 SANY + TLC 检查并提取反例
+## 3. 运行检查
 
-在写完用例前，在仓库外运行。`--scenario-ids` 填反例涉及的 cases.json 规则编号，`--auto-match` 据此找用例：
-
-```sh
+```bash
 python3 <本目录>/scripts/tlc_runner.py run <runDir> \
-  --spec <runDir>/formal/<checkId>.tla \
-  --config <runDir>/formal/<checkId>.cfg \
-  --check-id <checkId> \
-  --scenario-ids R3 \
+  --spec <runDir>/formal/<checkId>.tla --config <runDir>/formal/<checkId>.cfg \
+  --check-id <checkId> --scenario-ids R3 \
   [--fault-spec <runDir>/formal/<checkId>_fault.tla]
 ```
 
-脚本完全自包含完成：
-1. 调用 `tla2sany.SANY` 做语法与语义校验；
-2. 调用 `tlc2.TLC -tool -workers 1 -fp 0 -lncheck final` 穷举状态空间，保存原始输出 `formal/<checkId>/tlc.out`；
-3. 解析 `-tool` 结构化消息，提取真实 `statesDistinct`、`statesGenerated`、违规性质与时序反例轨迹，生成操作步骤说明 `formal/<checkId>/counterexample.md`、`formal/results.json` 与 `cases/formal/findings.json`。
+`--scenario-ids` 填反例涉及的规则编号。脚本依次跑 SANY 和 TLC，保存原始输出 `formal/<checkId>/tlc.out`，生成 `counterexample.md`、`formal/results.json` 和 `cases/formal/findings.json`。
 
-## 4. 把 TLC 结果真正补充到测试用例中
+## 4. 反例落成用例
 
-1. 若检出反例（`COUNTEREXAMPLE`），按 `formal/<checkId>/counterexample.md` 的操作序列在 cases.json 新增用例，或确认已有用例覆盖。
-2. 用例落地真实步骤与预期后运行：
-   ```sh
+1. 有 `COUNTEREXAMPLE` 时，按 `counterexample.md` 的操作序列在 cases.json 新增用例，或确认已有用例覆盖。
+2. 绑定：
+   ```bash
    python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --auto-match
-   # 或显式指定新增/复用：
-   # python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --mark-covered FV-refund-race=CASE-12
-   # python3 <本目录>/scripts/tlc_runner.py sync-cases <runDir> --reused FV-refund-race=CASE-05
+   # 或显式指定 --mark-covered FV-x=CASE-12 / --reused FV-x=CASE-05
    ```
-3. 核对结果：
-   - 新增用例：标为 `new_case_added`，反例逐步操作顺序与最终持久化/副作用断言写入 `cases.json`，render 后进入评审表；
-   - 已有用例已覆盖：标为 `reused_existing`，记录 `coveredByCaseIds` 不造重复用例；
-   - 未跑起来（`UNVERIFIED` / `ERROR`）：sync-cases 返回 `unverifiedChecks`，在 cases.json 的 questions 标明「形式化未验证」，render 后出现在评审表「待确认」。
-4. `phase_gate.py --phase design` 会核对：`formal/results.json` 必须有真实 TLC 退出码与去重状态数，且所有 `COUNTEREXAMPLE` 必须绑定到 `cases/cases.json` 中真实存在的用例，杜绝空壳过关。
-5. 真实应用/API/数据库回放仍须通过第 3 阶段人工用例评审门禁后在第 5 阶段执行，不能用随机 `sleep` 替代交错控制。
+   新增的标 `new_case_added`，复用的标 `reused_existing`，`UNVERIFIED` 或 `ERROR` 由 `unverifiedChecks` 返回并写进 questions。
+3. 重新 render，再跑 `phase_gate.py --phase design`。
+
+完成标准是 design 门禁 PASSED。它要求 `formal/results.json` 有真实 TLC 退出码和状态数，并且每个反例都绑定到 cases.json 中存在的用例。真实应用回放仍要等第 3 阶段人工评审通过，在第 5 阶段执行，不能用随机 `sleep` 代替交错控制。

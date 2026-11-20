@@ -12,7 +12,7 @@
 
 流程工具跨 run 复用：先查对应 Skill 的 scripts 和引用契约。用例结构检查与评审表渲染使用 prd-to-cases/scripts/cases_tool.py 的 lint 与 render；门禁使用 argus/scripts/phase_gate.py。输入格式与命令见对应阶段契约。新 run 只提供输入和路径，不为已有能力重写脚本。业务用例、项目专用测试代码和实际模型回执仍按本次事实生成；工具不代替人工判断、审批或真实执行。缺少可复用工具时明确记录缺口，不将历史 run 中硬编码项目的脚本当通用工具。
 
-持久化对象使用 `schemaVersion: 1`。对象定义见 [JSON Schema](schemas.json)；数组文件由相应对象组成，外层聚合对象也带版本。ID 在项目内稳定唯一；内容变更升级版本/哈希。关联 ID 必须存在。JSON 为事实来源，不从自然语言报告反推状态。
+持久化对象使用 `schemaVersion: 1`。私有目标配置格式见 [JSON Schema](schemas.json)；用例、结果和门禁格式以 `case_contract.py`、`phase_gate.py` 为准；数组文件由相应对象组成，外层聚合对象也带版本。ID 在项目内稳定唯一；内容变更升级版本/哈希。关联 ID 必须存在。JSON 为事实来源，不从自然语言报告反推状态。
 
 优先级 P0/P1/P2/P3；suite 为 ui/api/performance/security，缺省 ui。用例没有逐条审查状态，批准只来自人工用例评审门禁。执行状态 passed/failed/error/blocked/skipped/flaky/cancelled。基础设施失败 error，前置缺失 blocked，首次失败重试成功 flaky。未断言/未实现/只有截图不能 passed。未校准的 Jev 视觉判断仅作并行比对，不能单独决定 passed；复核角色不可用或视觉与业务证据冲突时保持未解决。工具状态 READY/BLOCKED/UNSUPPORTED/SKIPPED，门禁 PASSED/BLOCKED/N/A；别把不同状态空间混用。
 

@@ -44,7 +44,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 3. 隔离认证与测试数据
 
-- 每个角色实例/租户/worker/case 独立认证和 Context，可变资源按 runId+worker+attempt+caseId 隔离。同一用例角色会话可同时保留，账号选择、生命周期及脱敏按 [多角色用例编排](../argus/references/scheduling.md#多角色用例编排)；不同用例不复用角色会话。
+- 每个角色实例/租户/worker/case 独立认证和 Context，可变资源按 runId+worker+attempt+caseId 隔离。同一用例角色会话可同时保留，账号选择、生命周期及脱敏按 [多角色用例编排](../argus/references/multi-role.md)；不同用例不复用角色会话。
 - 优先业务 API 创建 fixtures，创建成功即登记精确资源 ID。
 - 测试级 fixture 管可变对象，worker 级只共享安全连接/只读资源。
 
@@ -55,7 +55,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 - UI 断言验证真实行为；API 验证 HTTP、业务码、契约和后置状态。可组合 API 造数、UI 操作、API/授权只读 DB 核对。
 - 每条用例执行前才判断是否需要 MySQL 配合；需要时由主 Agent 按 [数据库核验规则](../argus/references/mysql.md) 调度独立 SQL agent 并汇总回执，业务 runner 不兼任 SQL 核实。不需要时不连接数据库。
 - 依据业务规则审查生成代码后执行。mock 依赖单独标注。
-- 多角色用例先核对 [步骤计划与依赖](../argus/references/scheduling.md#步骤计划与依赖) 与批准用例一致，完整链在一个 test/Playwright worker 内执行；等待前置业务状态，只并行经确认独立的批次。前置失败阻断后继，收齐已启动独立分支结果后汇总一个用例结果，必需断言未完成不能 passed。
+- 多角色用例先核对 [步骤计划与依赖](../argus/references/multi-role.md#步骤计划与依赖) 与批准用例一致，完整链在一个 test/Playwright worker 内执行；等待前置业务状态，只并行经确认独立的批次。前置失败阻断后继，收齐已启动独立分支结果后汇总一个用例结果，必需断言未完成不能 passed。
 
 ### 页面探针
 
@@ -79,7 +79,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 6. 保存每次尝试的证据
 
-- teardown 前采集安全的失败截图、trace、相关 console/network，API 保存脱敏请求/响应/correlation ID。多角色按 [账号、证据与收尾](../argus/references/scheduling.md#账号证据与收尾) 记录步骤/批次、失败角色与前置结果，明细由 TestResult.evidence 引用；认证信息不得进入附件，无法安全留存的证据标 evidence_missing。
+- teardown 前采集安全的失败截图、trace、相关 console/network，API 保存脱敏请求/响应/correlation ID。多角色按 [账号、证据与收尾](../argus/references/multi-role.md#账号证据与收尾) 记录步骤/批次、失败角色与前置结果，明细由 TestResult.evidence 引用；认证信息不得进入附件，无法安全留存的证据标 evidence_missing。
 - 每个 attempt 记录时间、duration、环境、断言和 error。
 - 缺截图明确 evidence_missing。API 截图 N/A。
 - 原始 reporter 无法适配为契约时 UNSUPPORTED，不能空结果通过。

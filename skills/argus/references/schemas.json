@@ -2,472 +2,148 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.invalid/argus/contracts-v1",
   "$defs": {
-    "TestCase": {
-      "description": "argus 由 cases/cases.json 经 case_contract.execution_cases 转换的执行用例",
-      "type": "object",
-      "required": ["caseId", "title", "group", "priority", "suite", "ruleIds", "fixtures", "steps", "assertions"],
-      "properties": {
-        "caseId": {"type": "string", "minLength": 1},
-        "title": {"type": "string", "minLength": 1},
-        "group": {"type": "string", "minLength": 1},
-        "priority": {"enum": ["P0", "P1", "P2", "P3"]},
-        "suite": {"enum": ["ui", "api", "performance", "security"]},
-        "ruleIds": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
-        "fixtures": {"type": "array", "items": {"type": "string"}},
-        "automationRef": {"type": "string", "minLength": 1},
-        "steps": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "required": ["id", "action"],
-            "properties": {"id": {"type": "string", "minLength": 1}, "action": {"type": "string", "minLength": 1}}
-          }
-        },
-        "assertions": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "type": "object",
-            "required": ["stepId", "expected"],
-            "properties": {"stepId": {"type": "string", "minLength": 1}, "expected": {"type": "string", "minLength": 1}}
-          }
-        }
-      }
-    },
-    "TestResult": {
+    "PrivateAccount": {
       "type": "object",
       "required": [
-        "schemaVersion",
-        "runId",
-        "caseId",
-        "startedAt",
-        "matrixId",
-        "shardId",
-        "attempt",
-        "status",
-        "durationMs",
-        "environment",
-        "evidence",
-        "error"
+        "username",
+        "password"
       ],
       "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "runId": {
+        "username": {
           "type": "string",
           "minLength": 1
         },
-        "caseId": {
+        "password": {
           "type": "string",
           "minLength": 1
         },
-        "startedAt": {
+        "tenant": {
+          "type": "string"
+        },
+        "principalId": {
           "type": "string",
           "minLength": 1
         },
-        "matrixId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "shardId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "attempt": {
-          "type": "integer",
-          "minimum": 1
-        },
-        "status": {
-          "enum": [
-            "passed",
-            "failed",
-            "error",
-            "blocked",
-            "skipped",
-            "flaky",
-            "cancelled"
-          ]
-        },
-        "durationMs": {
-          "type": "number",
-          "minimum": 0
-        },
-        "environment": {
-          "oneOf": [
-            {
-              "type": "string",
-              "minLength": 1
-            },
-            {
-              "type": "object"
-            }
-          ]
-        },
-        "evidence": {
-          "type": "array"
-        },
-        "error": {
-          "type": [
-            "object",
-            "null"
-          ]
+        "loginPolicyVerified": {
+          "type": "boolean",
+          "default": false
         }
       },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "status": {
-                "const": "passed"
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "error": {
-                "type": "null"
-              }
-            }
-          }
-        }
-      ]
-    },
-    "Bug": {
-      "type": "object",
-      "required": [
-        "schemaVersion",
-        "bugId",
-        "fingerprint",
-        "runId",
-        "title",
-        "severity",
-        "status",
-        "expected",
-        "actual",
-        "caseIds",
-        "reproduction",
-        "evidence",
-        "analysis"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "bugId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "fingerprint": {
-          "type": "string",
-          "minLength": 1
-        },
-        "runId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "title": {
-          "type": "string",
-          "minLength": 1
-        },
-        "severity": {
-          "type": "string",
-          "minLength": 1
-        },
-        "status": {
-          "type": "string",
-          "minLength": 1
-        },
-        "expected": {
-          "type": "string",
-          "minLength": 1
-        },
-        "actual": {
-          "type": "string",
-          "minLength": 1
-        },
-        "caseIds": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "minItems": 1,
-          "uniqueItems": true
-        },
-        "reproduction": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          },
-          "minItems": 1
-        },
-        "evidence": {
-          "type": "array"
-        },
-        "analysis": {
-          "type": "object"
-        }
-      }
-    },
-    "GateResult": {
-      "type": "object",
-      "required": [
-        "schemaVersion",
-        "gate",
-        "baselineHash",
-        "status",
-        "numerator",
-        "denominator",
-        "missingIds",
-        "reasons"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "gate": {
-          "type": "string",
-          "minLength": 1
-        },
-        "baselineHash": {
-          "type": "string",
-          "minLength": 1
-        },
-        "status": {
-          "enum": [
-            "PASSED",
-            "BLOCKED",
-            "N/A"
-          ]
-        },
-        "numerator": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "denominator": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0
-        },
-        "missingIds": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        },
-        "reasons": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "minLength": 1
-          }
-        }
-      }
-    },
-    "RunManifest": {
-      "type": "object",
-      "required": [
-        "schemaVersion",
-        "runId",
-        "state",
-        "inputs",
-        "versions",
-        "scope",
-        "shards",
-        "results",
-        "budgets",
-        "cleanup",
-        "gates",
-        "publication"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "runId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "state": {
-          "type": "string",
-          "minLength": 1
-        },
-        "inputs": {
-          "type": "object"
-        },
-        "versions": {
-          "type": "object"
-        },
-        "scope": {
-          "type": "object"
-        },
-        "shards": {
-          "type": "array"
-        },
-        "results": {
-          "type": "array"
-        },
-        "budgets": {
-          "type": "object"
-        },
-        "cleanup": {
-          "type": "object"
-        },
-        "gates": {
-          "type": "object",
-          "properties": {
-            "formalVerification": {
-              "type": "object",
-              "required": ["status", "reason", "evidenceRef"],
-              "properties": {
-                "status": {"enum": ["PASSED", "BLOCKED", "N/A"]},
-                "reason": {"type": "string", "minLength": 1},
-                "evidenceRef": {"type": "string", "minLength": 1}
-              }
-            }
-          }
-        },
-        "publication": {
-          "type": "object"
-        }
-      }
-    },
-    "PrivateAccount": {
-      "type": "object", "required": ["username", "password"],
-      "properties": {
-        "username": {"type": "string", "minLength": 1},
-        "password": {"type": "string", "minLength": 1},
-        "tenant": {"type": "string"},
-        "principalId": {"type": "string", "minLength": 1},
-        "loginPolicyVerified": {"type": "boolean", "default": false}
-      }, "additionalProperties": false
+      "additionalProperties": false
     },
     "AccountPools": {
-      "type": "object", "additionalProperties": {
-        "type": "object", "additionalProperties": {
-          "type": "array", "items": {"$ref": "#/$defs/PrivateAccount"}
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PrivateAccount"
+          }
         }
-      }
-    },
-    "ExecutionSettings": {
-      "type": "object", "properties": {
-        "parallelEnabled": {"type": "boolean", "default": false},
-        "maxConcurrency": {"type": "integer", "minimum": 1},
-        "executionConcurrency": {"type": "integer", "minimum": 1},
-        "generationConcurrency": {"type": "integer", "minimum": 1},
-        "workers": {"type": "integer", "minimum": 1}
       }
     },
     "WebPrivateConfig": {
-      "type": "object", "required": ["baseUrl"],
+      "type": "object",
+      "required": [
+        "baseUrl"
+      ],
       "properties": {
-        "baseUrl": {"type": "string", "format": "uri"},
-        "accounts": {"type": "object", "additionalProperties": {"$ref": "#/$defs/PrivateAccount"}},
-        "accountPools": {"$ref": "#/$defs/AccountPools"},
-        "allowedHosts": {"type": "array", "items": {"type": "string"}}
+        "baseUrl": {
+          "type": "string",
+          "format": "uri"
+        },
+        "accounts": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PrivateAccount"
+          }
+        },
+        "accountPools": {
+          "$ref": "#/$defs/AccountPools"
+        },
+        "allowedHosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
       }
     },
     "MobilePrivateConfig": {
       "type": "object",
-      "required": ["schemaVersion", "targets", "service"],
+      "required": [
+        "schemaVersion",
+        "targets",
+        "service"
+      ],
       "properties": {
-        "schemaVersion": {"const": 1},
+        "schemaVersion": {
+          "const": 1
+        },
         "targets": {
           "type": "array",
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": ["platform", "deviceId", "appId", "appPath"],
+            "required": [
+              "platform",
+              "deviceId",
+              "appId",
+              "appPath"
+            ],
             "properties": {
-              "platform": {"enum": ["android", "ios"]},
-              "deviceId": {"type": "string", "minLength": 1},
-              "appId": {"type": "string", "minLength": 1},
-              "appPath": {"type": "string", "minLength": 1},
-              "credentialsRef": {"type": "string", "pattern": "^env:[A-Za-z_][A-Za-z0-9_]*$"}
+              "platform": {
+                "enum": [
+                  "android",
+                  "ios"
+                ]
+              },
+              "deviceId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "appId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "appPath": {
+                "type": "string",
+                "minLength": 1
+              },
+              "credentialsRef": {
+                "type": "string",
+                "pattern": "^env:[A-Za-z_][A-Za-z0-9_]*$"
+              }
             },
             "additionalProperties": false
           }
         },
-        "accounts": {"type": "object", "additionalProperties": {"$ref": "#/$defs/PrivateAccount"}},
-        "accountPools": {"$ref": "#/$defs/AccountPools"},
+        "accounts": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PrivateAccount"
+          }
+        },
+        "accountPools": {
+          "$ref": "#/$defs/AccountPools"
+        },
         "service": {
           "type": "object",
-          "required": ["baseUrl"],
-          "properties": {"baseUrl": {"type": "string", "format": "uri"}},
+          "required": [
+            "baseUrl"
+          ],
+          "properties": {
+            "baseUrl": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
           "additionalProperties": false
         }
       },
       "additionalProperties": false
-    },
-    "DecisionRecord": {
-      "type": "object",
-      "required": [
-        "schemaVersion",
-        "questionSetVersion",
-        "provider",
-        "model",
-        "protocol",
-        "inputHash",
-        "rawEvidenceRef",
-        "route",
-        "normalized",
-        "thresholds",
-        "fallbackReason"
-      ],
-      "properties": {
-        "schemaVersion": {
-          "const": 1
-        },
-        "questionSetVersion": {
-          "type": "string",
-          "minLength": 1
-        },
-        "provider": {
-          "type": "string",
-          "minLength": 1
-        },
-        "model": {
-          "type": "string",
-          "minLength": 1
-        },
-        "protocol": {
-          "type": "string",
-          "minLength": 1
-        },
-        "inputHash": {
-          "type": "string",
-          "minLength": 1
-        },
-        "rawEvidenceRef": {
-          "type": "string",
-          "minLength": 1
-        },
-        "route": {
-          "type": "string",
-          "minLength": 1
-        },
-        "normalized": {
-          "type": "object"
-        },
-        "thresholds": {
-          "type": "object"
-        },
-        "fallbackReason": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      }
     }
-  }
+  },
+  "description": "本机私有目标配置 web-private.json 与 mobile-private.json 的格式。用例、结果和门禁格式以脚本为准。"
 }
