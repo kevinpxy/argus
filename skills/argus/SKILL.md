@@ -1,6 +1,6 @@
 ---
 name: argus
-description: Orchestrates full PRD acceptance or selected test stages, including requirement-to-cases, execution of supplied cases, bug regression and cross-agent resume, with shared quality gates.
+description: Runs PRD acceptance testing end to end or stage by stage, from reviewed cases through execution, bug records and the report, with script-enforced gates. Use when someone wants a PRD tested, test cases written or executed, a bug fix verified, or an earlier Argus run resumed.
 ---
 
 # Argus 测试主流程
@@ -9,10 +9,10 @@ description: Orchestrates full PRD acceptance or selected test stages, including
 
 ## 开始之前
 
-- **选入口。** 按 [工作流组合](references/workflows.md) 确定入口和终点。只要用例、只执行已有用例、只探索或只写脚本，就停在对应终点。验证 Bug 修复走 [缺陷修复回归](references/regression.md)。恢复或继续旧任务先走 [引导式恢复](references/resume.md)，不要求用户记 runId。
-- **单步推进。** 创建或恢复 `runDir` 后，每完成一步运行 `python3 <本目录>/scripts/next_step.py <runDir>`，照它的 `nextCommand` 和 `readDoc` 做下一步。不凭记忆猜命令，不自建批量脚本（如 `scripts/build_cases.py`）绕过 prd-to-cases。
-- **门禁不放行就停。** 每阶段结束运行 `phase_gate.py <runDir> --phase <阶段>`，BLOCKED 时按 gaps 返工产物后重跑。同一阶段连续 3 轮仍 BLOCKED 才向用户报告缺口。只能修产物，不能改门禁或补空泛理由。规则见 [阶段门禁](references/gates.md)。
-- **共享约束。** 先读 [共享契约](references/contracts.md)。子 Agent 按 [派发规则](references/scheduling.md#所有子-agent-的派发规则) 和 `dispatch.py` 派发卡调用。每阶段结束或等待用户前按 [恢复材料落盘](references/resume.md#恢复材料落盘) 存检查点。
+- **选入口。** 按 [工作流组合](references/workflows.md) 确定入口和终点。只要用例、只执行已有用例、只探索或只写脚本，就停在对应终点。验证 Bug 修复走 [缺陷修复回归](references/regression.md)。恢复或继续旧任务先走 [引导式恢复](references/resume.md)，用户无需记住 runId。
+- **单步推进。** 创建或恢复 `runDir` 后，每完成一步运行 `python3 <本目录>/scripts/next_step.py <runDir>`，照它的 `nextCommand` 和 `readDoc` 做下一步。命令以它的输出为准，用例统一经 prd-to-cases 生成。
+- **门禁不放行就停。** 每阶段结束运行 `phase_gate.py <runDir> --phase <阶段>`，BLOCKED 时按 gaps 返工产物后重跑。同一阶段连续 3 轮仍 BLOCKED 才向用户报告缺口。返工只改产物，门禁脚本和判定规则保持原样。规则见 [阶段门禁](references/gates.md)。
+- **共享约束。** 各阶段共用的规则在 [共享契约](references/contracts.md)，用到哪条读哪节。子 Agent 按 [派发规则](references/scheduling.md#所有子-agent-的派发规则) 和 `dispatch.py` 派发卡调用。每阶段结束或等待用户前按 [恢复材料落盘](references/resume.md#恢复材料落盘) 存检查点。
 
 ## 1. 登记 run
 
@@ -20,7 +20,7 @@ description: Orchestrates full PRD acceptance or selected test stages, including
 
 登记 PRD 来源与哈希。有源码仓库时记录被测项目 main@SHA；没有也能测，记录应用版本即可。
 
-**禁止自建被测环境。** 不起本地后端、前端 dev server、容器、反向代理或 mock。目标只来自 `web-private.json`，不可达按 error 等待恢复。
+**被测环境只用已配置的目标。** 目标只来自 `web-private.json`，测试直接面对它，本地后端、dev server、容器、反向代理和 mock 都在范围之外。目标不可达时按 error 等待恢复。
 
 ## 2. 写用例
 
@@ -31,13 +31,13 @@ python3 <prd-to-cases>/scripts/cases_tool.py render <runDir>/cases/cases.json --
 python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete
 ```
 
-- `cases.json` 是唯一来源。改用例只改它再重新渲染，不手改表格。
+- `cases.json` 是唯一来源。改用例只改它再重新渲染，表格由渲染生成。
 - `suite` 默认 `ui`；纯接口、性能、安全分别标 `api`、`performance`、`security`。
-- 本阶段不探测测试站、不查库、不做页面地图和脚本。
+- 本阶段只依据 PRD 写用例；测试站探测、查库、页面地图和脚本留到第 4、5 阶段。
 - 写用例前后各打一次 `timing.py <runDir> stamp --stage generation --event start|end`。
 - 多事件交错、并发、重试难推演时，按 [按需形式化准则](../decision-router/references/formal-routing.md) 调用 [TLA+ 子技能](skills/formal-verification/SKILL.md)，反例写成用例后 `tlc_runner.py sync-cases` 绑定。
 
-完成标准是门禁打印 `PASSED`。交付时附上这段输出，不手改 manifest。
+完成标准是门禁打印 `PASSED`。交付时附上这段输出，manifest 只由脚本写入。
 
 ## 3. 人工评审
 

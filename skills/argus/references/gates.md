@@ -1,76 +1,59 @@
 # 阶段门禁与反绕过
 
-独立阶段与组合任务按 [工作流组合](workflows.md) 选择必需门禁。设计阶段只跑 design 门禁，不调用要求地图和 discovery 的 cases 门禁。人工评审通过即接受执行。脚本发布后仍须 review、scripts、真实 discovery 和适用的全量地图 check。设计完成不替代人工审批；完整工作流保持下列门禁。
-
-本文件把主流程中易被跳过的要求变成可执行检查。门禁只核对过程证据是否存在且自洽，不判断业务结论。
+独立阶段与组合任务按 [工作流组合](workflows.md) 选择必需门禁。设计阶段只跑 design 门禁；人工评审通过即接受执行，脚本发布后再跑 review、scripts、真实 discovery 和适用的全量地图 check。设计完成后仍等待人工审批。
 
 命令：`python3 <本目录>/../scripts/phase_gate.py <runDir> --phase <design|target|review|publish|scripts|cases|execution|report>`
-退出 0 = PASSED，退出 2 = BLOCKED，输出缺口清单。任一阶段 BLOCKED 时停在该阶段，不进入下一阶段，不能用内容完整代替过程完整。
+退出 0 = PASSED，退出 2 = BLOCKED 并输出缺口清单。BLOCKED 时停在该阶段，按缺口逐条补齐过程证据后重跑。字段、文件和哈希的核对以脚本为准；本文只写脚本无法判断、需要 Agent 自行把握的部分。
 
-## 门禁一：目标冻结（评审门禁放行后，首次 Web 探索或业务执行前必须 PASSED）
+## 门禁一：目标冻结（评审门禁放行后，首次 Web 探索或业务执行前）
 
-目标只能来自本项目 `projectDir/web-private.json` 的 `baseUrl` 与 `accounts`。
+- 目标只来自本项目 `projectDir/web-private.json` 的 `baseUrl` 与 `accounts`。项目文档、项目 Playwright 配置、`.env`、docker-compose、运维手册和源码默认端口只用来了解业务。
+- `probeEvidence` 来自对运行中目标的实际探测（HTTP 状态、构建版本或健康接口）。
+- 测试直接面对已配置的目标。本地环境与目标的版本和数据不一致，会让目标从配置中消失，所以本地后端、dev server、容器、反向代理和 mock 都在范围之外。目标不可达时按 error/BLOCKED 等待人员恢复。
+- 账号缺失，或用例需要多角色而只有一项时 BLOCKED，只报告文件绝对路径与缺失字段名。
 
-- 必须实际探测运行中的目标（HTTP 状态、构建版本或健康接口），把结果写入 `manifest.target`：`baseUrl`、`hostHash`（主机名或 IP 的 SHA-256 前 12 位）、`source`、`probedAt`、`probeEvidence`。
-- `source` 只允许 `web-private.json`。项目内文档、项目 Playwright 配置、`.env`、docker-compose、本地运维手册、源码默认端口可以作为了解业务的输入，**不能**作为目标来源。
-- 禁止为测试自行启动、复刻或搭建被测环境：本地后端、本地前端开发服务器、容器编排、反向代理、mock 服务都不允许。理由是本地环境与目标版本/数据不一致，且让"目标"从配置消失。目标不可达时按 error/BLOCKED 处理，等待人员恢复，不降级到自建环境。
-- `baseUrl` 为空、账号缺失或只有一项而用例需要多角色时 BLOCKED，只报告文件绝对路径与缺失字段名。
-- harness 中不得出现 `localhost`、`127.0.0.1`、`0.0.0.0` 作为目标主机；端口探索由 `baseUrl` 决定，不由项目运维文档决定。
+## 门禁二：用例设计（阶段 2，交付评审前）
 
-## 门禁二：用例设计（阶段 2，交付评审前必须 PASSED）
+`--phase design` 只核对用例文档本身，`--complete` 通过后写入门禁签名。之后改了 cases.json，重新 render 并重跑门禁。
 
-`--phase design` 只核对用例文档本身：
+lint 只查结构。业务质量由 prd-to-cases 第 5 节的独立评审子 Agent 和人工评审负责。
 
-- `cases/cases.json` 通过 `cases_tool.py lint`：规则与用例互相引用一致，每条规则有用例或在 outOfScope 写明理由，预期没有「待确认」这类回避措辞，标题不重复。
-- `cases/cases.md` 与当前 `cases.json` 的渲染结果逐字一致，命名评审表存在。改了 cases.json 没重新渲染即 BLOCKED。
-- runDir 内不得有 `scripts/build_cases.py`。
-- 启用形式化验证时，每个反例都绑定到 cases.json 中真实存在的用例。
-- `--complete` 通过后写入门禁签名，覆盖 cases.json、cases.md、评审表和形式化结果。之后改动任一文件，`next_step.py` 报 BLOCKED，需重新渲染并重跑门禁。
+`--phase cases` 在脚本发布后运行，核对 automationRef、页面地图和 runner discovery。
 
-lint 只查结构。业务质量由 prd-to-cases 第 5 节的独立评审子 Agent 和人工评审负责，门禁不判断用例是否写对。
+## 门禁三：页面地图（阶段 5 UI 执行前）
 
-`--phase cases` 在脚本发布后运行：`cases/execution-cases.json` 每条用例都有 automationRef，含 UI 用例时存在本 run 页面地图，且有 runner discovery 结果。
+- UI 用例执行前取得 exploration.py check 不带 caseIds 的全量 PASSED 回执（scope=all），分批的局部回执只算过程产物。本 run 的 `evidence/page-map.json`（结构见 [页面探索与失败诊断](page-diagnostics.md)）覆盖每条 UI 用例实际进入的页面状态。
+- 按 [探索异常诊断](page-diagnostics.md#探索异常与归因) 记录阻断的 caseId/矩阵和原因。可安全取得全部所需地图的 spec 继续按原 check 放行，阻断项保留在全量门禁分母内。
+- 探索先于脚本。新页面状态先由探针采集定位器与可观察状态，断言只用验证过的定位器。
+- 已知页面直接命中地图。同一页面状态最多一次首次探索加一次失效定点重探索，超出预算记录原因并停止。
+- 模态框/浮层关闭用可见性断言，因为 AntD、vxe 等组件关闭后节点常驻。表格可能是 `vxe`，操作列可能在固定列镜像表里，定位前先看地图的定位器来源。
+- `execution.webAssistant=ego` 时按 [Playwright 执行](../../web-e2e-test/SKILL.md#ego-辅助按需) 判定适用性，把 `applicable`/`not_applicable` 与 `reason` 写入 `manifest.execution.webAssistant`。受保护页面固定由隔离 Playwright 执行，ego 不参与断言。
 
-## 门禁三：页面地图（阶段 5 UI 执行前必须 PASSED）
+## 门禁三·六：脚本滞后评审（阶段 4）
 
-- UI 用例执行前必须取得 exploration.py check 不带 caseIds 的全量 PASSED 回执（scope=all）；分批生成的局部回执不能替代。存在本 run 的 `evidence/page-map.json`（结构见 [页面探索与失败诊断](page-diagnostics.md)），覆盖每条 UI 用例实际进入的页面状态。
-- 按[探索异常诊断](page-diagnostics.md#探索异常与归因)记录阻断的 caseId/矩阵和原因。可安全取得全部所需地图的 spec 继续按原 check 放行；阻断项保留在全量门禁分母内。
-- 探索先于脚本：新页面状态先由探针采集定位器与可观察状态，再写 spec。禁止把未验证的定位器直接写进断言。
-- 判定为已知页面的条目直接命中地图，不重复探索；同一页面状态最多一次首次探索加一次失效定点重探索，超出预算记录原因并停止。
-- 断言模态框/浮层关闭后不要用"DOM 数量为 0"（AntD、vxe 等组件关闭后节点常驻），用可见性断言；表格可能是 `vxe`，操作列可能在固定列镜像表里，定位前先看地图的定位器来源。
-- `execution.webAssistant=ego` 时按 [Playwright 执行](../../web-e2e-test/SKILL.md#ego-辅助按需) 判定适用性，并把判定与理由写入 `manifest.execution.webAssistant`：`applicable`/`not_applicable` + `reason`。受保护页面固定由隔离 Playwright 执行，ego 不参与断言。
-
-## 门禁三·六：脚本滞后评审（阶段 4 必须 PASSED）
-
-- 脚本只能在人工评审批准后生成。`phase_gate.py --phase scripts` 校验：人工评审门禁放行（`lifecycle.approved_cases`）、`cases/scripts/plan.json` 存在、每任务 `result.json` 齐全、`approvedCasesHash` 与当前 cases 一致、`manifest.scripts.generatedAfter` 不早于 `manifest.timing.review.approvedAt`。
-- 按 [模块维护契约](script-modules.md) 切分为文件级任务，数量按规模与复杂度确定。共享模块不占用 caseIds；发布门禁检查模块角色、依赖无环、先发布依赖及消费者依赖哈希。worker 只实现分配职责，不改用例期望值。
-- runner discovery 的标题集合必须与已批准用例逐字一致：多一条、少一条都 BLOCKED。automationRef 在独立 execution-cases.json 绑定真实入口，保留审批材料。
-- 用例在脚本生成后被修改，`approvedCasesHash` 失配即失效：重出脚本计划、重新 discovery，不许沿用旧脚本。
+- 脚本在人工评审批准后生成，`--phase scripts` 核对批准、计划、回执、哈希、生成时间和 discovery 标题集合。
+- 按 [模块维护契约](script-modules.md) 切分为文件级任务，数量按规模与复杂度确定。共享模块不占用 caseIds。worker 只实现分配职责，用例期望值保持原样。
+- 用例在脚本生成后被修改时，重出脚本计划并重新 discovery。
 
 ## 门禁四：重试纪律（阶段 5 每次失败后）
 
-- runner 重试次数冻结为 0：`retries=0`。首次失败即停，先出诊断包，不盲目重跑。
+- runner 重试冻结为 0。首次失败即停，先出诊断包再决定修复。
 - 诊断包写入 `evidence/diagnosis/<caseId>-<attempt>.md`，含原始错误、失败步骤、定位器或接口、前置数据、截图/trace/日志引用。
-- 修复后只重跑该用例及其直接受影响用例，命令带 `-g` 或文件名+行号定位；禁止重跑整个规格文件、禁止"多跑一遍看看"。
-- 每个 caseId 最多一次有证据的脚本修复与修复后重跑；仍失败停止自动修改，记录新旧错误。
-- 失败项写入 `results.json` 时必须有 `diagnosisRef`；无诊断的重试不计入 attempt，也不计分子。
-- 预算写在 `manifest.budgets`：探索、诊断、修复各自上限与已用次数。
+- 修复后只重跑该用例及其直接受影响用例，命令用 `-g` 或文件名加行号定位。
+- 每个 caseId 最多一次有证据的脚本修复与修复后重跑；仍失败就停止自动修改，记录新旧错误。
+- 无诊断的重试不计入 attempt，也不计分子。
+- 预算写在 `manifest.budgets`，探索、诊断、修复各有上限与已用次数。
 
 ## 门禁五：计时与报告（阶段 8）
 
-- `manifest.timing` 按阶段记录墙钟与等待时间。设计交付记录 `generation`（写用例）与 `designTotal`；其他阶段用 `targetProbe`、`caseReview`、`execution`、`diagnosis`、`publish`。没跑过的阶段不要补时间，不从会话记录反推。无固定分钟目标或超时降级，计时不能替代原门禁。
-- 计时只有两种合法写法，都会写入 `source` 标记；缺 `source` 的槽位在手写后补或事后回填，`timing.py gaps` 直接判 BLOCKED，`phase_gate --phase design` 不放行：
-  - 宿主跑命令：`python3 <本目录>/../scripts/timing.py <runDir> run --stage <阶段> --exec <实际命令及参数>`。它在子进程前 `stamp start`、finally `stamp end`，并写 `wallMs`（单调时钟）到 `manifest.timing[阶段]` 与 `timing.metrics.jsonl`。
-  - 异步 Agent：`scheduler.py prepare` 后每次 `claim`/`finish`。每个队列轮次记为 `segments` 中的一段（键 `queue:<plan>`），追加不覆盖；全部段结束后 `endedAt` 取最晚结束，`wallMs` 为各段区间并集（段间空闲不计）。`source=timing.py`、`probe=scheduler.py` 和队列 plan/state 引用供门禁核对真实领取区间。仍在进行时写 `progress.done/total`，不写 `endedAt`。每次回收另写任务实测耗时、attempt 和结果，重试保留首次开始时间。
-- 需要纯区间时用 `stamp --event start|end`（同样带 `source`）；`stamp` 不做跨进程耗时，`wallMs` 只在同一进程内的 `run` 或调度器回收时才有。
-- 看分阶段耗时与最慢环节：`python3 <本目录>/../scripts/timing.py <runDir> summary` 或 `--json`。`observedMs` 优先取真实任务累计，包含失败和重试且不重复累计外层命令。JSON 同时给出任务数、attempts、retries、failures。并行任务累计可能大于墙钟；排队时间取调度 usage，不能只用二者相减推断。
-- 所有写入方只追加 `segments`，不覆盖已有 stamp 或队列轮次；计时自身出错只在 stderr 告警，不阻断被包装的业务命令。时间戳统一为 UTC。
-- `designTotal`（设计总耗时）由 `next_step.py` 首次调用自动开始、`phase_gate --phase design --complete` 通过时自动结束。`summary` 据此给出「未覆盖时间」（总耗时减各阶段区间并集，即主 Agent 编排与人工等待）、阶段占比排名和 worker/空闲/排队秒数。
-- `generation` 由宿主在开始读 PRD 前和 lint 通过后 `stamp`；`publish`、`cleanup` 由 `lifecycle.py` 写入同一份 `timing.metrics.jsonl`。
-- `phase_gate --phase report` 只检查实际运行的阶段：至少有一个实测阶段，且已写入的槽位均需经计时探针（`timing.py gaps` 同口径）；未运行的阶段不阻断，`summary` 中标 `unknown`。
-- 未实测的阶段保持 `unknown`，报告如实标 `unknown`，不估算。
-- 报告必须给出计划/执行/通过分子分母、失败处置、门禁状态、阶段耗时与最慢环节；无法采集标 `unknown`，不估算。阶段耗时取自 `timing.py summary`，不要另算。
-- 出现"某阶段耗时显著高于同类阶段"时，报告写明原因归类：调度未并行、每用例重复冷启动、失败重试、真实业务等待、真实诊断。
+- 计时只有两种写法，都会写入 `source`，脚本据此核对：
+  - 宿主跑命令：`python3 <本目录>/../scripts/timing.py <runDir> run --stage <阶段> --exec <实际命令及参数>`。
+  - 异步 Agent：`scheduler.py prepare` 后每次 `claim`/`finish`，每个队列轮次追加为一段。
+- 需要纯区间时用 `stamp --event start|end`。`generation` 由宿主在读 PRD 前和 lint 通过后 `stamp`；`designTotal`、`publish`、`cleanup` 由脚本自动写入。
+- 没跑过的阶段保持 `unknown`，时间只来自探针，不从会话记录反推或估算。
+- 阶段耗时与最慢环节取自 `python3 <本目录>/../scripts/timing.py <runDir> summary`（或 `--json`）。并行累计可能大于墙钟，排队时间取调度 usage。
+- 报告给出计划/执行/通过的分子分母、失败处置、门禁状态、阶段耗时与最慢环节，无法采集的标 `unknown`。
+- 某阶段耗时显著高于同类阶段时，报告写明原因归类：调度未并行、每用例重复冷启动、失败重试、真实业务等待、真实诊断。
 
 ## 反模式速查
 
@@ -84,7 +67,7 @@ lint 只查结构。业务质量由 prd-to-cases 第 5 节的独立评审子 Age
 | 每用例新开浏览器与登录 | 冷启动重复计费 | 复用角色级 context |
 | 报告只说"已通过" | 无分母、无耗时、无门禁 | 按门禁五补齐 |
 
-## 发布、清理与输入完整性硬门禁
+## 发布、清理与输入完整性
 
-- 脚本生成前用 `--phase review` 检查冻结配置与人工审批。脚本产出后用 `--phase publish` 校验本地契约，由 lifecycle.py 在锁内再次执行相同门禁并原子发布；执行前 `--phase scripts` 检查已发布哈希与真实 discovery。
-- 具体路径、状态、清理所有权、复用及统计要求统一见 [产物生命周期](lifecycle.md)。已批准的 cases.json 保持不可变。
+- 脚本生成前用 `--phase review` 检查冻结配置与人工审批。脚本产出后用 `--phase publish` 校验本地契约，lifecycle.py 在锁内再次执行相同门禁并原子发布；执行前 `--phase scripts` 检查已发布哈希与真实 discovery。
+- 路径、状态、清理所有权、复用及统计要求见 [产物生命周期](lifecycle.md)。已批准的 cases.json 保持不可变。

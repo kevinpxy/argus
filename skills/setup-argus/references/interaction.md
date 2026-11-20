@@ -38,7 +38,7 @@ ensure-run 按下列顺序返回本阶段缺的问题，每轮最多三个，依
 
 仅用例设计阶段只问模型映射；人工评审、目标、账号、并行和 Bug 通道留给用到它们的阶段。人工评审未明确时运行值保持 `true`。
 
-**模型自定义分支。** 选择「逐角色自定义」后，ensure-run 返回 `guides`。按 [模型与强度规范](models.md) 展示完整映射表，依次问映射方案、默认推理强度、是否逐角色覆盖强度；映射变化会改变强度候选时，先等映射回答。额外输入的模型先验证再接受。确认后用 `host_config.py save --overrides '<roles/defaultEffort JSON>'` 保存，再重跑 ensure-run。
+**模型自定义分支。** 选择「逐角色自定义」后，ensure-run 返回 `guides`。按 [模型与强度规范](models.md#自定义映射的三轮问题) 展示完整映射表并逐轮提问。确认后用 `host_config.py save --overrides '<roles/defaultEffort JSON>'` 保存，再重跑 ensure-run。
 
 **Bug 记录通道。** 问卷由 [bug-questions.json](bug-questions.json) 定义，按 [通道规范](../../bug-reporter/references/channels.md) 逐层展开：先问记录到在线表格、本地表格还是两者；选在线后，下一轮问飞书表格或企业微信表格、新建/复用/导入和失败策略；本地分支问 CSV 或 Excel。面向用户显示表格平台名称，技术通道留在内部配置。问卷完成只表示选项收集完成，通道能力仍为 NOT_VERIFIED，发布阶段才检查所选 CLI 的安装、身份、权限与读回。选择飞书只检测飞书路径，选择企微只检测企微路径。
 

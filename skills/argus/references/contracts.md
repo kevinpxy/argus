@@ -14,7 +14,7 @@
 
 持久化对象使用 `schemaVersion: 1`。私有目标配置格式见 [JSON Schema](schemas.json)；用例、结果和门禁格式以 `case_contract.py`、`phase_gate.py` 为准；数组文件由相应对象组成，外层聚合对象也带版本。ID 在项目内稳定唯一；内容变更升级版本/哈希。关联 ID 必须存在。JSON 为事实来源，不从自然语言报告反推状态。
 
-优先级 P0/P1/P2/P3；suite 为 ui/api/performance/security，缺省 ui。用例没有逐条审查状态，批准只来自人工用例评审门禁。执行状态 passed/failed/error/blocked/skipped/flaky/cancelled。基础设施失败 error，前置缺失 blocked，首次失败重试成功 flaky。未断言/未实现/只有截图不能 passed。视觉判断由 vision 角色完成，不能单独决定 passed；vision 不可用或视觉与业务证据冲突时保持未解决。工具状态 READY/BLOCKED/UNSUPPORTED/SKIPPED，门禁 PASSED/BLOCKED/N/A；别把不同状态空间混用。
+优先级 P0/P1/P2/P3；suite 为 ui/api/performance/security，缺省 ui。用例没有逐条审查状态，批准只来自人工用例评审门禁。执行状态 passed/failed/error/blocked/skipped/flaky/cancelled。基础设施失败 error，前置缺失 blocked，首次失败重试成功 flaky。passed 需要实际断言通过，截图只是证据。视觉判断由 vision 角色完成，与业务断言共同决定 passed；vision 不可用或视觉与业务证据冲突时保持未解决。工具状态 READY/BLOCKED/UNSUPPORTED/SKIPPED，门禁 PASSED/BLOCKED/N/A，三套状态各用各的。
 
 ## 输入冻结与计算
 
@@ -36,17 +36,17 @@ PRD sourceHash 是源文件原始字节的 SHA-256；多文件 PRD 先建立包�
 
 形式化子技能在用例评审前运行的纯模型检查属于用例设计分析，仅操作仓库外模型，不连接真实目标。模型反例的真实代码、应用、API 或数据库回放仍受本门禁约束。形式化事实与独立门禁按 [子技能](../skills/formal-verification/SKILL.md) 保存，模型状态不计入业务执行结果。
 
-从本 run 的冻结配置读取 `execution.requireHumanCaseReview`，缺省为 `true`。仅布尔值 `false` 关闭人工门禁，并在 `manifest.gates.humanCaseReview` 记录 `status=N/A` 和关闭依据。关闭依据必须符合 [本地证据契约](case-review.md#本地证据契约)，并核验初始化配置哈希与关闭授权。开关按 [配置规范](../../setup-argus/references/config.md) 保存及冻结，Agent 不得自行关闭、因用户未回答而关闭，或以“全自动”“继续测试”等泛化授权推断关闭。
+从本 run 的冻结配置读取 `execution.requireHumanCaseReview`，缺省为 `true`。仅布尔值 `false` 关闭人工门禁，并在 `manifest.gates.humanCaseReview` 记录 `status=N/A` 和关闭依据。关闭依据必须符合 [本地证据契约](case-review.md#本地证据契约)，并核验初始化配置哈希与关闭授权。开关按 [配置规范](../../setup-argus/references/config.md) 保存及冻结，只有用户针对该开关的明确授权才能关闭；未回答、「全自动」「继续测试」等泛化授权都保持开启。
 
-开关开启时，design 门禁通过后交付 `cases_tool.py render` 生成的 `cases/功能名称用例(V版本号).xlsx`（版本读不到时为 `功能名称用例.xlsx`）和 `cases/cases.md`，并列出 questions 里待拍板的事项。若所选终点包含探索、脚本或执行，明确请求人员评审本轮用例，将 `manifest.state` 设为 `awaiting_case_review`，`manifest.gates.humanCaseReview.status` 设为 `BLOCKED`，暂停验证流程。仅交付用例时记录 design_completed，humanCaseReview 保持 BLOCKED 并注明尚未请求后续验证；用例交付无需等待批准。没有实际回复、超时、空回复、仅收到文件、模型审查通过、用例条目的 approved，均不能解除此门禁。
+开关开启时，design 门禁通过后交付 `cases_tool.py render` 生成的 `cases/功能名称用例(V版本号).xlsx`（版本读不到时为 `功能名称用例.xlsx`）和 `cases/cases.md`，并列出 questions 里待拍板的事项。若所选终点包含探索、脚本或执行，明确请求人员评审本轮用例，将 `manifest.state` 设为 `awaiting_case_review`，`manifest.gates.humanCaseReview.status` 设为 `BLOCKED`，暂停验证流程。仅交付用例时记录 design_completed，humanCaseReview 保持 BLOCKED 并注明尚未请求后续验证；用例交付无需等待批准。解除门禁只认人员的明确通过回复；超时、空回复、仅收到文件、模型审查通过和用例条目的 approved 都保持 BLOCKED。
 
-只有人员查看本轮评审材料后明确表示用例评审通过并允许验证，才记录 `status=PASSED`。同一门禁对象必须保存 `runId`、`baselineHash`、`inputHash`、`artifactHashes`、`reviewer`、`reviewedAt`、`approvalRef` 和 `approvalHash`。`artifactHashes` 至少包含 `cases/cases.json`、`cases/cases.md` 和命名评审表原始字节的 SHA-256；`approvalRef` 指向 [本地证据契约](case-review.md#本地证据契约) 的证据文件，其 sourceRef 关联真实人员回复或可核验的人工审批记录，不能由 Agent 或子 Agent 代签。审批必须覆盖本轮全部选中用例与必需矩阵，未完整覆盖保持 BLOCKED。
+人员查看本轮评审材料后明确表示用例评审通过并允许验证，才记录 `status=PASSED`。门禁对象的字段、哈希与覆盖范围由 `lifecycle.approved_cases` 核对；`approvalRef` 指向 [本地证据契约](case-review.md#本地证据契约) 的证据文件，其 sourceRef 关联真实人员回复或可核验的人工审批记录，签署人只能是人员本人。
 
-在线修改、附件交回和最终版审批按 [人工评审交回与证据](case-review.md) 处理；原始审批到规范化产物的关联必须可核验。人员要求 Agent 修改业务内容时回到用例生成，重新生成评审材料并重新评审。恢复、重试、启动分片和实际执行前，核对审批对象的 runId、baselineHash、inputHash 和 artifactHashes；缺记录、记录不完整或任一内容变化时重新评审。新 run 必须取得本轮审批，不能直接复用旧 run 的通过状态。
+在线修改、附件交回和最终版审批按 [人工评审交回与证据](case-review.md) 处理；原始审批到规范化产物的关联必须可核验。人员要求 Agent 修改业务内容时回到用例生成，重新生成评审材料并重新评审。恢复、重试、启动分片和实际执行前，核对审批对象的 runId、baselineHash、inputHash 和 artifactHashes；缺记录、记录不完整或任一内容变化时重新评审。每个新 run 取得自己这一轮的审批。
 
 门禁通过后，按原顺序自动完成后续已授权步骤。关闭人工门禁时仍做来源核对、scripts 真实入口核对、权限和安全门禁。
 
-评审材料冻结后保留原始命名评审表，执行阶段复制为 `cases/results.xlsx`，按用例编号 从本次真实测试的结构化执行事实更新测试结果下拉值并读回；不得改写已审批文件。每条用例在必需矩阵有多个结果时，结果列填写「查看明细」，并在结果工作簿的明细表逐项列出矩阵、状态和证据；将「查看明细」加入结果表下拉选项。尚未执行填「未测试」。结果表仅用于阅读，不能反向覆盖 JSON 事实或作为评审通过依据；同步失败时报告未同步及原因。结果表交付副本按 Argus 报告中的命名规则命名，保留内部固定路径。
+评审材料冻结后保留原始命名评审表，执行阶段复制为 `cases/results.xlsx`，按用例编号从本次真实测试的结构化执行事实更新测试结果下拉值并读回；已审批文件保持原样。每条用例在必需矩阵有多个结果时，结果列填写「查看明细」，并在结果工作簿的明细表逐项列出矩阵、状态和证据；将「查看明细」加入结果表下拉选项。尚未执行填「未测试」。结果表仅用于阅读，事实与评审依据始终是 JSON；同步失败时报告未同步及原因。结果表交付副本按 Argus 报告中的命名规则命名，保留内部固定路径。
 
 ## 保密与授权
 
