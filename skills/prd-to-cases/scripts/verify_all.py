@@ -18,7 +18,6 @@ import argparse
 import hashlib
 import io
 import json
-import re
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -135,34 +134,9 @@ def pre_presentation_gaps(run, cases=None):
     return gaps
 
 
-_EXPLICIT_AC_RE = re.compile(r'(?:^|\|\s*|\t)\s*(AC-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+)\b', re.MULTILINE)
-
-
-def explicit_prd_acs(run):
-    """Extract explicit AC IDs (e.g. AC-6.1-01) from frozen PRD text snapshots."""
-    candidates = []
-    sources_dir = run / "cases/sources"
-    if sources_dir.is_dir():
-        candidates.extend(sorted(sources_dir.glob("prd*.md")))
-        candidates.extend(sorted(sources_dir.glob("prd*.txt")))
-    collection_dir = run / "cases/source-collection"
-    if collection_dir.is_dir():
-        candidates.extend(sorted(collection_dir.glob("*/normalized.txt")))
-    found = []
-    seen = set()
-    for path in candidates:
-        if not path.is_file():
-            continue
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        for ac_id in _EXPLICIT_AC_RE.findall(text):
-            if ac_id not in seen:
-                seen.add(ac_id)
-                found.append(ac_id)
-    return found
-
-
 def draft_gaps(run, source_id):
-    from coverage_check import scenario_granularity_gaps
+    from coverage_check import (collected_unit_gaps, explicit_ac_merge_gaps, explicit_prd_acs, rule_line_gaps,
+                                scenario_granularity_gaps)
     from decision_table import TABLE, blocking, load
     from merge_impact_candidates import evidence_errors
     from publish_review import version_status
@@ -175,6 +149,7 @@ def draft_gaps(run, source_id):
         units.extend(standalone)
     if isinstance(impact, dict):
         units.extend(impact.get("sourceUnits") or [])
+        gaps.extend(collected_unit_gaps(run / "cases", impact.get("sourceUnits") or []))
     if not units:
         gaps.append("还没有来源单元")
     for unit in units:
@@ -191,6 +166,8 @@ def draft_gaps(run, source_id):
         missing_explicit = [aid for aid in explicit_prd_acs(run) if aid not in catalog]
         if missing_explicit:
             gaps.append(f"PRD 原文显式 AC 尚未全部写入 cases/acs.json（漏抽 {len(missing_explicit)} 条）：{missing_explicit}")
+        if isinstance(impact, dict):
+            gaps.extend(rule_line_gaps(run, impact, catalog)[0])
     for duty in (impact or {}).get("obligations") or []:
         if not isinstance(duty, dict):
             continue
@@ -206,6 +183,7 @@ def draft_gaps(run, source_id):
     scenarios = read_json(run / "cases/scenarios.json")
     if isinstance(scenarios, list):
         gaps.extend(scenario_granularity_gaps(scenarios))
+        gaps.extend(explicit_ac_merge_gaps(scenarios, explicit_prd_acs(run)))
         gaps.extend(missing_scenario_ac_gaps(acs, scenarios))
     try:
         table = load(run, TABLE)

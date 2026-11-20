@@ -100,11 +100,18 @@ class NextStepAndProofTest(unittest.TestCase):
     def test_next_step_blocks_incomplete_draft_and_cases_before_presentation(self):
         write(self.run_dir / "manifest.json", {
             "runId": "r1", "projectId": "p1", "explorationMode": "none", "presentation": {"round": "1"},
+            "explorationNoneReason": "纯新增配置项，PRD 已含完整 AC",
         })
         write(self.run_dir / "cases/source-selection.json", {"selected": ["PRD"]})
         write(self.run_dir / "cases/acs.json", [{"acId": "AC-1", "text": "a"}, {"acId": "AC-2", "text": "b"}])
+        (self.run_dir / "cases/sources").mkdir(parents=True, exist_ok=True)
+        (self.run_dir / "cases/sources/prd.md").write_text("1. 开关打开后生效。\n2. 开关关闭后不生效。\n", encoding="utf-8")
         write(self.run_dir / "cases/impact-analysis.json", {
             "sources": [],
+            "sourceUnits": [
+                {"unitId": "U1", "disposition": "covered", "obligationIds": ["OB-1"], "evidenceRef": "cases/sources/prd.md:1"},
+                {"unitId": "U2", "disposition": "covered", "obligationIds": ["OB-2"], "evidenceRef": "cases/sources/prd.md:2"},
+            ],
             "obligations": [
                 {"obligationId": "OB-1", "acIds": ["AC-1"]},
                 {"obligationId": "OB-2", "acIds": ["AC-2"]},
@@ -127,6 +134,13 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertEqual(draft_blocked["status"], "BLOCKED")
         self.assertEqual(draft_blocked["currentStage"], "decision_and_scenarios")
         self.assertTrue(any("AC-2" in item for item in draft_blocked["warnings"]))
+        self.assertIn("不得只补理由凑过门禁", draft_blocked["nextCommand"])
+
+        manifest = json.loads((self.run_dir / "manifest.json").read_text(encoding="utf-8"))
+        write(self.run_dir / "manifest.json", {k: v for k, v in manifest.items() if k != "explorationNoneReason"})
+        no_reason = next_step.inspect_run(self.run_dir)
+        self.assertTrue(any("explorationNoneReason" in item for item in no_reason["warnings"]))
+        write(self.run_dir / "manifest.json", manifest)
 
         # Cover all ACs and mark generation done, but leave coverage-matrix.json missing -> stops at cases_gate
         write(self.run_dir / "cases/scenarios.json", [

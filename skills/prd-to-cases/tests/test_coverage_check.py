@@ -624,3 +624,143 @@ class CoverageScoreThresholdTest(unittest.TestCase):
         report = self.report(0.92, self.stats(92, 100), limits)
         self.assertTrue(any("综合" in gap for gap in report["gaps"]))
         self.assertEqual(self.report(0.95, self.stats(95, 100), limits)["gaps"], [])
+
+
+def use_collected_pdf_text(root, normalized):
+    """把冻结文本换成 PDF 采集产出的 normalized.txt，单元引用随之改指。"""
+    run_dir = Path(root)
+    (run_dir / "cases/sources/prd.md").unlink()
+    text = run_dir / "cases/source-collection/PRD-PDF/normalized.txt"
+    text.parent.mkdir(parents=True)
+    text.write_text(normalized, encoding="utf-8")
+    impact = json.loads((run_dir / "cases/impact-analysis.json").read_text(encoding="utf-8"))
+    for unit in impact["sourceUnits"]:
+        unit["evidenceRef"] = unit["evidenceRef"].replace("cases/sources/prd.md",
+                                                          "run://cases/source-collection/PRD-PDF/normalized.txt")
+    write(root, "impact-analysis.json", impact)
+    return impact
+
+
+class RequirementTextGateTest(unittest.TestCase):
+    def test_rule_lines_in_collected_pdf_text_are_checked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build(tmp)
+            use_collected_pdf_text(tmp, PRD + "3. 再次提交后按所选方式回到对应节点继续审批。\n")
+            done = run(tmp)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("规则行未被来源单元覆盖：source-collection/PRD-PDF/normalized.txt:3", done.stdout)
+
+    def test_collected_pdf_text_with_every_rule_covered_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build(tmp)
+            use_collected_pdf_text(tmp, PRD)
+            done = run(tmp)
+            self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_blocks_without_any_frozen_requirement_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build(tmp)
+            (Path(tmp) / "cases/sources/prd.md").unlink()
+            done = run(tmp)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("没有可核对规则行的需求文本", done.stdout)
+
+
+class CollectedUnitAlignmentTest(unittest.TestCase):
+    def collect(self, root, unit_ids):
+        path = Path(root) / "cases/source-collection/PRD-PDF/units.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps([{"unitId": uid, "disposition": "covered"} for uid in unit_ids]
+                                   + [{"unitId": "B-TITLE", "disposition": "not_applicable"}]), encoding="utf-8")
+
+    def test_blocks_when_collected_units_are_silently_collapsed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build(tmp)
+            self.collect(tmp, ["SU-1", "SU-2", "B-0003", "B-0004"])
+            done = run(tmp)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("2 个单元未进入 impact-analysis.sourceUnits", done.stdout)
+            self.assertIn("B-0003", done.stdout)
+            self.assertNotIn("B-TITLE", done.stdout)
+
+    def test_explicit_merge_needs_a_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            build(tmp)
+            self.collect(tmp, ["SU-1", "SU-2", "B-0003"])
+            impact = json.loads((Path(tmp) / "cases/impact-analysis.json").read_text(encoding="utf-8"))
+            impact["sourceUnits"][1]["mergedUnitIds"] = ["B-0003"]
+            write(tmp, "impact-analysis.json", impact)
+            done = run(tmp)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("缺少 mergeReason", done.stdout)
+
+            impact["sourceUnits"][1]["mergeReason"] = "B-0003 是 SU-2 在 PDF 换行处断开的后半句"
+            write(tmp, "impact-analysis.json", impact)
+            done = run(tmp)
+            self.assertEqual(done.returncode, 0, done.stdout)
+
+
+class ExplicitAcMergeTest(unittest.TestCase):
+    def build_two_explicit(self, root, merge_reason=None):
+        build(root, extra_ac=[{"acId": "AC-1-02", "requirementId": "REQ-1", "sourceRef": "cases/sources/prd.md:2"}])
+        prd = Path(root) / "cases/sources/prd.md"
+        prd.write_text(PRD + "| AC-1-01 | 开关默认关闭 |\n| AC-1-02 | 必须选择方式 |\n", encoding="utf-8")
+        scenario = {"scenarioId": "SCN-01", "title": "开关与方式", "acIds": ["AC-1-01", "AC-1-02"]}
+        if merge_reason:
+            scenario["mergeReason"] = merge_reason
+        write(root, "scenarios.json", [scenario])
+
+    def test_blocks_when_explicit_acs_share_a_scenario_without_reason(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.build_two_explicit(tmp)
+            done = run(tmp)
+            self.assertEqual(done.returncode, 2, done.stdout)
+            self.assertIn("合并了 2 条 PRD 显式 AC", done.stdout)
+
+    def test_merge_with_reason_passes_the_granularity_gate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.build_two_explicit(tmp, merge_reason="两条 AC 在同一次保存中同时生效，无法单独触发")
+            done = run(tmp)
+            self.assertNotIn("PRD 显式 AC", done.stdout)
+
+
+class MergeReasonQualityTest(unittest.TestCase):
+    def test_short_reused_or_oversized_merges_are_rejected(self):
+        from coverage_check import collected_unit_gaps, explicit_ac_merge_gaps, MAX_MERGED_UNITS
+        with tempfile.TemporaryDirectory() as tmp:
+            cases_dir = Path(tmp) / "cases"
+            ids = [f"B-{i}" for i in range(MAX_MERGED_UNITS + 3)]
+            (cases_dir / "source-collection/PDF").mkdir(parents=True)
+            (cases_dir / "source-collection/PDF/units.json").write_text(
+                json.dumps([{"unitId": uid, "disposition": "covered"} for uid in ids + ["U1", "U2"]]), encoding="utf-8")
+            reason = "两行是同一条规则在 PDF 换行处断开"
+            short = collected_unit_gaps(cases_dir, [{"unitId": "U1", "mergedUnitIds": ids[:1], "mergeReason": "同规则"},
+                                                    {"unitId": "U2"}])
+            self.assertTrue(any("过短" in g for g in short), short)
+            self.assertTrue(any("B-0" in g and "未进入" in g for g in short), short)
+
+            reused = collected_unit_gaps(cases_dir, [{"unitId": "U1", "mergedUnitIds": ids[:1], "mergeReason": reason},
+                                                     {"unitId": "U2", "mergedUnitIds": ids[1:2], "mergeReason": reason}])
+            self.assertTrue(any("复用同一句" in g for g in reused), reused)
+
+            big = collected_unit_gaps(cases_dir, [{"unitId": "U1", "mergedUnitIds": ids, "mergeReason": reason},
+                                                  {"unitId": "U2"}])
+            self.assertTrue(any(f"超过 {MAX_MERGED_UNITS} 个" in g for g in big), big)
+
+        scenarios = [{"scenarioId": "S1", "acIds": ["AC-1-01", "AC-1-02"], "mergeReason": "两条 AC 在同一次保存中同时生效"},
+                     {"scenarioId": "S2", "acIds": ["AC-1-03", "AC-1-04"], "mergeReason": "两条 AC 在同一次保存中同时生效"}]
+        gaps = explicit_ac_merge_gaps(scenarios, ["AC-1-01", "AC-1-02", "AC-1-03", "AC-1-04"])
+        self.assertEqual(len(gaps), 1, gaps)
+        self.assertIn("S2 与 S1 复用同一句", gaps[0])
+
+
+class DraftRuleLineTest(unittest.TestCase):
+    def test_rule_line_gaps_run_before_any_cases_exist(self):
+        from coverage_check import rule_line_gaps
+        with tempfile.TemporaryDirectory() as tmp:
+            build(tmp)
+            (Path(tmp) / "cases/cases.json").unlink()
+            impact = json.loads((Path(tmp) / "cases/impact-analysis.json").read_text(encoding="utf-8"))
+            impact["sourceUnits"][1]["obligationIds"] = ["AC-1-01"]
+            gaps, _ = rule_line_gaps(Path(tmp), impact, ["AC-1-01"])
+            self.assertEqual(gaps, ["来源单元引用未知义务 AC-1-01：sources/prd.md:2"])

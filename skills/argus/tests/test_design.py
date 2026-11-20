@@ -173,6 +173,7 @@ class DesignCompletionTest(unittest.TestCase):
             (run / "manifest.json").write_text(json.dumps({
                 "schemaVersion": 1, "runId": "run-fast", "projectId": "p",
                 "state": "design_in_progress", "explorationMode": "none",
+                "explorationNoneReason": "纯新增配置项，PRD 已含完整 AC，无存量链路",
                 "scope": {"feature": "审批配置"},
                 "versions": {"repoBaseline": {"branch": "main", "sha": "a" * 40}, "runConfigHash": "b" * 64},
                 "timing": {
@@ -285,6 +286,20 @@ class DesignCompletionTest(unittest.TestCase):
                                      "--phase", "design", "--complete"], capture_output=True, text=True)
             self.assertEqual(r_gate.returncode, 0, r_gate.stdout + r_gate.stderr)
             self.assertIn("PASSED", r_gate.stdout)
+            self.assertIn("explorationMode=none，未做源码探索", r_gate.stdout)
+            receipt = json.loads((run / "evidence/design-gate-receipt.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(receipt["skillHashes"]), {"argus", "prd-to-cases"})
+            self.assertEqual(json.loads((run / "manifest.json").read_text(encoding="utf-8"))["gates"]["design"]["skillHashes"],
+                             receipt["skillHashes"])
+
+            # explorationMode=none 不写理由时 design 门禁阻断
+            manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+            manifest.pop("explorationNoneReason")
+            (run / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+            gate = phase_gate.Gate(run)
+            gate.design()
+            self.assertTrue(any("explorationNoneReason" in g for g in gate.gaps), gate.gaps)
+            (run / "manifest.json").write_text(json.dumps(dict(manifest, explorationNoneReason="纯新增"), ensure_ascii=False), encoding="utf-8")
 
             # 5. Tampering content.json breaks from_cases integrity check
             content_path = cases_dir / "presentation/1/content.json"
@@ -321,8 +336,11 @@ class DesignCompletionTest(unittest.TestCase):
                 "caseId": "C1", "scenarioIds": ["S1"], "title": "默认关闭", "priority": "P0",
                 "steps": [{"id": "s1", "action": "打开设置"}], "assertions": [{"stepId": "s1", "expected": "显示关闭"}],
             }], ensure_ascii=False), encoding="utf-8")
+            (curr_run / "cases/sources").mkdir()
+            (curr_run / "cases/sources/prd.md").write_text("开关默认关闭\n", encoding="utf-8")
             (curr_run / "cases/impact-analysis.json").write_text(json.dumps({
-                "sourceUnits": [{"unitId": "U1", "disposition": "covered", "obligationIds": ["OB-1"]}],
+                "sourceUnits": [{"unitId": "U1", "disposition": "covered", "obligationIds": ["OB-1"],
+                                 "evidenceRef": "cases/sources/prd.md:1"}],
                 "obligations": [{"obligationId": "OB-1", "acIds": ["AC-1"]}],
             }), encoding="utf-8")
             (curr_run / "cases/coverage-matrix.json").write_text(json.dumps({

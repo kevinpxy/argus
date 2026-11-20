@@ -197,7 +197,7 @@ class EmitCasesTest(unittest.TestCase):
             (cases / "scenarios.json").write_text(json.dumps([{"scenarioId": "S1", "acIds": ["AC-1"], "title": "甲驳回"}]), encoding="utf-8")
             (cases / "impact-analysis.json").write_text(json.dumps({
                 "sources": [{"sourceId": "PRD", "sourceRef": "run://cases/sources/prd.md", "sourceHash": generation.file_hash(prd)}],
-                "sourceUnits": [{"unitId": "U1", "obligationIds": ["OB-1"], "evidenceRef": "run://cases/sources/prd.md:7-7", "sourceExcerpt": "甲驳回"}],
+                "sourceUnits": [{"unitId": "U1", "obligationIds": ["OB-1"], "evidenceRef": "run://cases/sources/prd.md:7-7", "sourceExcerpt": "甲驳回", "disposition": "covered"}],
                 "obligations": [{"obligationId": "OB-1", "acIds": ["AC-1"], "expected": "待办消失"}],
             }), encoding="utf-8")
             (cases / "decision-table.json").write_text(json.dumps({

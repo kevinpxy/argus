@@ -495,7 +495,7 @@ def build_packet(plan, task_id, *, baseline, run, prd_rel, source_id, packet_pat
     rules = [
         "回执只写 output 指向的文件。写完立刻运行 checkCommand，失败只改这份回执。",
         "sources 原样复制 copyVerbatim.sources，不要另写一份。",
-        "evidenceRef 使用 windows[].evidenceRef 的字面量，类型是字符串。sourceUnits 按业务义务组织，不为段数或行数拆分。",
+        "evidenceRef 使用 windows[].evidenceRef 的字面量，类型是字符串。sourceUnits 保留来源采集 units.json 的 unitId；多个采集单元确属同一规则时，在保留单元写 mergedUnitIds 与 mergeReason，不得静默合并。",
         "windows[].text 是所选范围的原文。这些窗口不要再打开仓库检索。",
     ]
     if catalog:

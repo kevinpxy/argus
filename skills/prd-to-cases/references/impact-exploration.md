@@ -84,7 +84,7 @@ python3 <prd-to-cases>/scripts/decision_table.py expand <runDir>
 
 | 模式 | 适用场景 | 产物与门禁 |
 |---|---|---|
-| `none`（纯 PRD） | 无源码项目、纯新增独立功能且 PRD 已含完整 AC、或仅需快速出评审表 | 跳过基线 worktree 与代码检索，直接基于 PRD 产出 `impact-analysis.json`（含 `obligations`）与决策表；不要求 `exploration.md` 与 `timing.exploration` |
+| `none`（纯 PRD） | 无源码项目、纯新增独立功能且 PRD 已含完整 AC、或仅需快速出评审表 | 跳过基线 worktree 与代码检索，直接基于 PRD 产出 `impact-analysis.json`（含 `obligations`）与决策表；不要求 `exploration.md` 与 `timing.exploration`；须在 `manifest.explorationNoneReason` 写明理由，design 门禁会提示派生组合与存量子类型未纳入覆盖 |
 | `light`（轻量摸底，默认推荐） | 有源码仓库的常规新需求或局部改动 | 1~2 分钟定向检索回答**三件事**：① PRD 提及的“沿用现有规则”现状是什么（**注：`main` 基线尚未实现本期新需求属于正常预期，严禁以“基线代码没有新字段/新枚举/新流程”或“旧实现与新 PRD 不同”为由向需求方提伪业务疑问**）；② **PRD 涉及的存量业务对象/动作/状态在源码中有哪些枚举或实现子类型**，运行 `subtype_probe.py <runDir> --scan` 辅助核查并写入 `cases/exploration/subtypes.json`（含 `usageSites` 与 `differsIn`），由基线源码校验与 `decision-table.json` 的 `expansions[kind=subtype]`（支持 `valueMap` / `equivalenceClasses`）对账；③ 有哪些跨模块调用方/消费者可能受影响（仅把真正的跨模块范围或存量风险写进 `handoffs`，无论 `receiver` 是否填模块名，设计阶段未闭环的 `handoffs` 均经 `notes_check.py` 强制进入待确认事项）。同时写出简明 `cases/exploration.md`，不强制六维全矩阵与队列计时。light 只依赖 PRD 原文的符号名，与 AC/需求整理并行：交给子 Agent 探索，主 Agent 同时整理 AC；墙钟 3 分钟，到点以 `partial` 回执交出已命中结果，缺口由主 Agent 补查，不再串行等待 |
 | `deep`（深度六维 + 隐式状态机） | 存量核心链路改造、跨模块共享状态/并发/重试/回调/定时任务、资金账务，或 PRD 规则高度缺失冲突 | 冻结 `main@SHA` detached worktree，按对象×六维矩阵 + 隐式状态机扫描执行完整探索、运行 `verify_evidence.py` 与 `assemble_baseline.py impact`，并走 `scheduler.py` 队列计时 |
 

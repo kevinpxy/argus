@@ -6,7 +6,7 @@
 
 由 prd-to-cases 的采集者完整读取 PRD 的章节、表格、原型说明及适用附件。先按来源建立 sourceUnits 清单，再提取义务；逐项记录定位和处理结果，不能由已经生成的场景反推来源清单。以 PRD 描述本次需求，以冻结 main 内的源码、规则和契约追踪既有业务。每个来源保存稳定 sourceId、kind、sourceRef 和原始字节 SHA-256；网页等来源保存可复核的内容快照。确认来源适用版本及有效性。
 
-sourceUnits 按独立规则和原表行建立，不以“入口/配置/记录”等模块摘要代替。每项保存 `sourceExcerpt` 原文及 `evidenceRef` 的章节/行/单元格；从同一冻结快照读回，核对定位和片段一致。相同规则可共享义务，但保留各来源行；标题、前置条件、预期互相矛盾时保留冲突，不按标题推定已覆盖。
+sourceUnits 按独立规则和原表行建立，不以“入口/配置/记录”等模块摘要代替。每项保存 `sourceExcerpt` 原文及 `evidenceRef` 的章节/行/单元格；从同一冻结快照读回，核对定位和片段一致。存在 `source-collection/*/units.json` 时，判为 covered 的采集单元须以原 unitId 进入 sourceUnits；确属同一规则需合并时，在保留单元写 `mergedUnitIds` 与 `mergeReason`，否则 `--draft` 与 `coverage_check.py` 阻断。相同规则可共享义务，但保留各来源行；标题、前置条件、预期互相矛盾时保留冲突，不按标题推定已覆盖。
 
 来源输入先执行 [规范化与并行提取](source-inputs.md)：统一内容块、脚本编号和分片，worker 只读本片，合并时校验全文覆盖与原文定位。`source_inputs.py merge` 自动生成候选 `units.json`，协调者核对义务并补齐 obligationIds 后再交影响分析。已有人工清单仍可用 `source_units.py` 转换 TSV。最终 `impact-analysis.json` 仍按 prd-to-cases 装配顺序，在 cover 通过后由 `assemble_baseline.py impact` 从合并候选写出。
 

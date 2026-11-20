@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 PRD_SCRIPTS = Path(__file__).resolve().parents[2] / "prd-to-cases/scripts"
 if str(PRD_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(PRD_SCRIPTS))
-from phase_gate import read_json, resolve_exploration_mode, verify_design_proof
+from phase_gate import exploration_none_reason, read_json, resolve_exploration_mode, verify_design_proof
 
 
 def _non_empty_json_list(path: Path) -> bool:
@@ -40,16 +40,26 @@ def _has_decision_table(path: Path) -> bool:
 
 def _draft_gate_gaps(run_dir: Path) -> list[str]:
     """Check pre-generation decision-table / scenario / AC completeness gates."""
-    from coverage_check import scenario_granularity_gaps
+    from coverage_check import (collected_unit_gaps, explicit_ac_merge_gaps, explicit_prd_acs, rule_line_gaps,
+                                scenario_granularity_gaps)
     import decision_table
     from verify_all import missing_scenario_ac_gaps
 
     gaps: list[str] = []
     scenarios = read_json(run_dir / "cases/scenarios.json")
     acs = read_json(run_dir / "cases/acs.json")
+    impact = read_json(run_dir / "cases/impact-analysis.json")
     table = read_json(run_dir / decision_table.TABLE)
+    manifest = read_json(run_dir / "manifest.json")
+    if resolve_exploration_mode(run_dir, manifest) == "none" and not exploration_none_reason(run_dir, manifest):
+        gaps.append("explorationMode=none 须在 manifest.explorationNoneReason 写明为何无需源码探索；有源码仓库时改用 light")
+    if isinstance(impact, dict):
+        gaps.extend(collected_unit_gaps(run_dir / "cases", impact.get("sourceUnits") or []))
+        if isinstance(acs, list):
+            gaps.extend(rule_line_gaps(run_dir, impact, [a.get("acId") for a in acs if isinstance(a, dict)])[0])
     if isinstance(scenarios, list):
         gaps.extend(scenario_granularity_gaps(scenarios))
+        gaps.extend(explicit_ac_merge_gaps(scenarios, explicit_prd_acs(run_dir)))
         gaps.extend(missing_scenario_ac_gaps(acs, scenarios))
     if isinstance(table, dict) and table.get("dimensions"):
         try:
@@ -235,7 +245,12 @@ def inspect_run(run_dir: Path) -> dict:
         warnings.extend(draft_gaps[:8])
         return step(
             "decision_and_scenarios",
-            f"python3 <prd-to-cases>/scripts/decision_table.py check {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --draft",
+            "按缺口返工后重跑校验，直到 PASSED 才能 init-plan："
+            "采集单元未进入 sourceUnits 时，按 source-collection/*/units.json 恢复原 unitId（同一规则被断行才用 mergedUnitIds，单个不超过 5 个）；"
+            "场景合并多条显式 AC 时，拆成一条 AC 一个场景（无法独立触发才写各自的 mergeReason，不少于 8 字且不复用）；"
+            "规则行未覆盖或无义务时，在 impact-analysis 为该行补来源单元并挂真实 obligationId（不是 AC 编号），义务再挂 AC。"
+            "不得只补理由凑过门禁。"
+            f"校验：python3 <prd-to-cases>/scripts/decision_table.py check {run_dir} && python3 <prd-to-cases>/scripts/verify_all.py {run_dir} --draft",
             "skills/prd-to-cases/references/impact-exploration.md",
             draft_gaps,
         )

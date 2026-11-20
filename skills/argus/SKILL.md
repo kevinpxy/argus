@@ -17,7 +17,7 @@ description: Orchestrates full PRD acceptance or selected test stages, including
 
 Web 与移动端目标配置按 [私有工作区](../setup-argus/references/storage.md) 在本机文件保存。
 
-过程要求由 [阶段门禁](references/gates.md) 强制执行；每个阶段结束前运行 `python3 <本目录>/scripts/phase_gate.py <runDir> --phase <target|dispatch|cases|execution|report>`，BLOCKED 时停在该阶段。
+过程要求由 [阶段门禁](references/gates.md) 强制执行；每个阶段结束前运行 `python3 <本目录>/scripts/phase_gate.py <runDir> --phase <target|dispatch|cases|execution|report>`，BLOCKED 时停在该阶段：按 gaps 与 `next_step.py` 的 nextCommand 返工产物并重跑同一门禁，同一阶段连续 3 轮仍 BLOCKED 才停下向用户报告剩余缺口；返工只能修产物，不能为过门禁而补空泛理由或改门禁。
 
 移动端先自动探测补齐，只引导用户补充无法确定的必填项。
 

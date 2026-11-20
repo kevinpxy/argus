@@ -54,16 +54,121 @@ def rules(path):
     return found
 
 
-def refs(unit):
-    """evidenceRef → [(start, end)]，只保留指向 PRD 快照的引用。"""
+def rule_texts(cases_dir):
+    """冻结的需求文本快照：sources/prd*.md、sources/prd*.txt 与 source-collection/*/normalized.txt。"""
+    sources = cases_dir / 'sources'
+    found = sorted(sources.glob('prd*.md')) + sorted(sources.glob('prd*.txt'))
+    found += sorted((cases_dir / 'source-collection').glob('*/normalized.txt'))
+    return [path for path in found if path.is_file()]
+
+
+def text_key(cases_dir, path):
+    return path.relative_to(cases_dir).as_posix()
+
+
+def points_to(ref, cases_dir, path):
+    key = text_key(cases_dir, path)
+    return ref == path.name or ref.endswith('/' + key) or ref == key or (
+        path.parent.name == 'sources' and ref.endswith('/' + path.name))
+
+
+def refs(unit, cases_dir, path):
+    """evidenceRef → 指向该需求文本的 [(start, end)]。"""
     spans = []
     for part in str(unit.get('evidenceRef') or '').split(';'):
         match = REF.match(part.strip())
-        if not match or 'prd' not in match.group(1):
+        if not match or not points_to(match.group(1), cases_dir, path):
             continue
         start = int(match.group(2))
         spans.append((start, int(match.group(3) or start)))
     return spans
+
+
+_EXPLICIT_AC_RE = re.compile(r'(?:^|\|\s*|\t)\s*(AC-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+)\b', re.MULTILINE)
+
+
+def explicit_prd_acs(run):
+    """PRD 冻结文本里显式写出的 AC 编号（如 AC-6.1-01），按出现顺序去重。"""
+    found = []
+    for path in rule_texts(run / 'cases'):
+        for ac_id in _EXPLICIT_AC_RE.findall(path.read_text(encoding='utf-8', errors='ignore')):
+            if ac_id not in found:
+                found.append(ac_id)
+    return found
+
+
+MAX_MERGED_UNITS = 5
+MIN_REASON_CHARS = 8
+
+
+def merge_reason_gaps(merges, label):
+    """merges: [(对象 ID, 合并理由)] → (gaps, 理由不合格的对象 ID)。理由须具体（不少于 8 字）且不得在多处合并间复用同一句。"""
+    gaps = []
+    bad = set()
+    seen = {}
+    for owner, reason in merges:
+        text = str(reason or '').strip()
+        if not text:
+            gaps.append(f'{label} {owner} 有合并但缺少 mergeReason')
+        elif len(text) < MIN_REASON_CHARS:
+            gaps.append(f'{label} {owner} 的 mergeReason 过短（不少于 {MIN_REASON_CHARS} 字），须说明为何无法独立验证')
+        elif text in seen:
+            gaps.append(f'{label} {owner} 与 {seen[text]} 复用同一句 mergeReason，每处合并须给出各自的依据')
+        else:
+            seen[text] = owner
+            continue
+        bad.add(owner)
+    return gaps, bad
+
+
+def collected_unit_gaps(cases_dir, impact_units):
+    """来源采集里判为 covered 的单元必须原样进入影响分析，或被某个单元以 mergedUnitIds + mergeReason 显式合并。"""
+    kept = {u.get('unitId') for u in impact_units if isinstance(u, dict)}
+    merged = {}
+    gaps = []
+    merging = [u for u in impact_units if isinstance(u, dict) and u.get('mergedUnitIds')]
+    reason_gaps, bad = merge_reason_gaps([(u.get('unitId'), u.get('mergeReason')) for u in merging], '来源单元')
+    gaps.extend(reason_gaps)
+    for unit in merging:
+        if len(unit['mergedUnitIds']) > MAX_MERGED_UNITS:
+            gaps.append(f'来源单元 {unit.get("unitId")} 合并了 {len(unit["mergedUnitIds"])} 个采集单元，'
+                        f'超过 {MAX_MERGED_UNITS} 个；按独立规则和原表行拆回')
+        elif unit.get('unitId') not in bad:
+            for uid in unit['mergedUnitIds']:
+                merged[uid] = unit.get('unitId')
+    lost = []
+    for path in sorted((cases_dir / 'source-collection').glob('*/units.json')):
+        rows = json.loads(path.read_text(encoding='utf-8'))
+        rows = rows.get('units', []) if isinstance(rows, dict) else rows
+        for row in rows:
+            if isinstance(row, dict) and row.get('disposition') == 'covered':
+                uid = row.get('unitId')
+                if uid not in kept and uid not in merged:
+                    lost.append(uid)
+    if lost:
+        gaps.append(f'来源采集判为 covered 的 {len(lost)} 个单元未进入 impact-analysis.sourceUnits，'
+                    f'也未被 mergedUnitIds 显式合并：{lost[:8]}{" …" if len(lost) > 8 else ""}；'
+                    '保留原 unitId，或在合并单元写 mergedUnitIds 与 mergeReason')
+    return gaps
+
+
+def explicit_ac_merge_gaps(scenarios, explicit_ids):
+    """PRD 显式 AC 默认一个场景一条；同一场景绑定多条显式 AC 时必须写 mergeReason。"""
+    explicit = set(explicit_ids)
+    gaps = []
+    merges = []
+    for scenario in scenarios or []:
+        if not isinstance(scenario, dict):
+            continue
+        bound = [a for a in dict.fromkeys(scenario.get('acIds') or []) if a in explicit]
+        if len(bound) < 2:
+            continue
+        if not str(scenario.get('mergeReason') or '').strip():
+            gaps.append(f'场景 {scenario.get("scenarioId")} 合并了 {len(bound)} 条 PRD 显式 AC {bound} 但缺少 mergeReason；'
+                        '显式 AC 默认一条一个场景，确需合并时写明为何无法独立验证')
+        else:
+            merges.append((scenario.get('scenarioId'), scenario.get('mergeReason')))
+    return gaps + merge_reason_gaps(merges, '场景')[0]
 
 
 def title_key(text):
@@ -262,6 +367,59 @@ def history_hints(run, cases, previous, latest_approved, warnings):
     return {'baseline': str(workbook), 'onlyPrevious': sorted(old - new), 'onlyCurrent': sorted(new - old)}
 
 
+def rule_line_gaps(run, impact, ac_ids, lenient_rules=False):
+    """需求文本编号规则行 → 来源单元 → 义务 → AC 的追溯链；只依赖冻结前产物，--draft 与用例门禁共用。"""
+    cases_dir = run / 'cases'
+    gaps = []
+    warnings = []
+    rule_notes = (load(cases_dir / 'rule-coverage.json', 'cases/rule-coverage.json', required=False) or {}).get('lines') or {}
+    for line, note in rule_notes.items():
+        if not re.fullmatch(r'(?:.+:)?\d+', str(line)):
+            gaps.append(f'rule-coverage.json 行号非法：{line}')
+            continue
+        if note.get('disposition') not in RULE_DISPOSITIONS:
+            gaps.append(f'rule-coverage.json 处置非法：{line} disposition={note.get("disposition")}')
+        elif not (note.get('reason') or '').strip():
+            gaps.append(f'rule-coverage.json 缺理由：{line}')
+
+    units = impact.get('sourceUnits') or []
+    obligations = {o['obligationId']: o for o in impact.get('obligations') or []}
+
+    texts = rule_texts(cases_dir)
+    checked = [path for path in texts if any(refs(u, cases_dir, path) for u in units)]
+    if not texts:
+        gaps.append('没有可核对规则行的需求文本（cases/sources/prd*.md、prd*.txt 或 source-collection/*/normalized.txt）')
+    elif not checked:
+        gaps.append('来源单元的 evidenceRef 没有指向任何冻结需求文本：'
+                    + '、'.join(text_key(cases_dir, path) for path in texts))
+    for index, path in enumerate(checked):
+        label = text_key(cases_dir, path)
+        for line, text in rules(path):
+            if f'{label}:{line}' in rule_notes or (index == 0 and str(line) in rule_notes):
+                continue
+            sink = warnings if lenient_rules else gaps
+            covering = [u for u in units if any(a <= line <= b for a, b in refs(u, cases_dir, path))]
+            if not covering:
+                sink.append(f'规则行未被来源单元覆盖：{label}:{line} {text[:40]}')
+                continue
+            if not any(u.get('disposition') in SETTLED for u in covering):
+                sink.append(f'规则行未定论（{covering[0].get("disposition")}）：{label}:{line} {text[:40]}')
+                continue
+            if not any(u.get('disposition') == 'covered' for u in covering):
+                continue
+            linked = [o for u in covering for o in (u.get('obligationIds') or [])]
+            if not linked:
+                sink.append(f'规则已覆盖但无义务：{label}:{line} {text[:40]}')
+                continue
+            for obligation_id in linked:
+                obligation = obligations.get(obligation_id)
+                if obligation is None:
+                    sink.append(f'来源单元引用未知义务 {obligation_id}：{label}:{line}')
+                elif not [a for a in obligation.get('acIds') or [] if a in ac_ids]:
+                    sink.append(f'{obligation_id} 没有验收标准：{label}:{line} {text[:40]}')
+    return gaps, warnings
+
+
 def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=False, *,
           for_review=False, latest_approved=False):
     cases_dir = run / 'cases'
@@ -293,44 +451,13 @@ def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=Fals
                 gaps.append(f'{case["caseId"]} 引用未知场景：{sid}')
     gaps.extend(scenario_granularity_gaps(scenarios, cases))
 
-    rule_notes = (load(cases_dir / 'rule-coverage.json', 'cases/rule-coverage.json', required=False) or {}).get('lines') or {}
-    for line, note in rule_notes.items():
-        if not str(line).isdigit():
-            gaps.append(f'rule-coverage.json 行号非法：{line}')
-            continue
-        if note.get('disposition') not in RULE_DISPOSITIONS:
-            gaps.append(f'rule-coverage.json 处置非法：prd.md:{line} disposition={note.get("disposition")}')
-        elif not (note.get('reason') or '').strip():
-            gaps.append(f'rule-coverage.json 缺理由：prd.md:{line}')
-
     units = impact['sourceUnits']
     obligations = {o['obligationId']: o for o in impact['obligations']}
-
-    prd_paths = sorted(cases_dir.glob('sources/prd*.md'))
-    if prd_paths:
-        for line, text in rules(prd_paths[0]):
-            if str(line) in rule_notes:
-                continue
-            sink = warnings if lenient_rules else gaps
-            covering = [u for u in units if any(a <= line <= b for a, b in refs(u))]
-            if not covering:
-                sink.append(f'规则行未被来源单元覆盖：prd.md:{line} {text[:40]}')
-                continue
-            if not any(u.get('disposition') in SETTLED for u in covering):
-                sink.append(f'规则行未定论（{covering[0].get("disposition")}）：prd.md:{line} {text[:40]}')
-                continue
-            if not any(u.get('disposition') == 'covered' for u in covering):
-                continue
-            linked = [o for u in covering for o in (u.get('obligationIds') or [])]
-            if not linked:
-                sink.append(f'规则已覆盖但无义务：prd.md:{line} {text[:40]}')
-                continue
-            for obligation_id in linked:
-                obligation = obligations.get(obligation_id)
-                if obligation is None:
-                    sink.append(f'来源单元引用未知义务 {obligation_id}：prd.md:{line}')
-                elif not [a for a in obligation.get('acIds') or [] if a in ac_ids]:
-                    sink.append(f'{obligation_id} 没有验收标准：prd.md:{line} {text[:40]}')
+    rule_gaps, rule_warnings = rule_line_gaps(run, impact, ac_ids, lenient_rules)
+    gaps.extend(rule_gaps)
+    warnings.extend(rule_warnings)
+    gaps.extend(collected_unit_gaps(cases_dir, units))
+    gaps.extend(explicit_ac_merge_gaps(scenarios, explicit_prd_acs(run)))
 
     if matrix:
         stats = matrix_report(cases_dir, cases, gaps, warnings, allow_large)

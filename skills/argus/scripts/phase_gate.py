@@ -106,6 +106,31 @@ def resolve_exploration_mode(run_dir: Path, manifest: dict | None = None) -> str
     return "light"
 
 
+def exploration_none_reason(run_dir: Path, manifest: dict | None) -> str:
+    for source in (manifest, read_json(run_dir / "cases/impact-analysis.json")):
+        if isinstance(source, dict) and str(source.get("explorationNoneReason") or "").strip():
+            return str(source["explorationNoneReason"]).strip()
+    return ""
+
+
+NONE_NOTICE = "注意：explorationMode=none，未做源码探索；存量子类型与派生组合未纳入覆盖，用例数只反映 PRD 显式规则"
+
+
+def skill_hashes() -> dict[str, str]:
+    """记录生成本轮用例时 argus 与 prd-to-cases 的技能版本，便于跨 run 比对产出差异。"""
+    skills = Path(__file__).resolve().parents[2]
+    result = {}
+    for name in ("argus", "prd-to-cases"):
+        root = skills / name
+        files = [root / "SKILL.md"] + sorted((root / "references").rglob("*.md")) + sorted((root / "scripts").glob("*.py"))
+        h = hashlib.sha256()
+        for path in files:
+            if path.is_file():
+                h.update(path.relative_to(root).as_posix().encode() + b"\0" + path.read_bytes())
+        result[name] = h.hexdigest()
+    return result
+
+
 def stringify(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
@@ -176,6 +201,9 @@ class Gate:
         raw_mode = (self.manifest or {}).get("explorationMode")
         if raw_mode is not None:
             self.need(raw_mode in EXPLORATION_MODES, f"manifest.explorationMode 非法：{raw_mode!r}（仅支持 none/light/deep）")
+        if mode == "none":
+            self.need(bool(exploration_none_reason(self.run_dir, self.manifest)),
+                      "explorationMode=none 须在 manifest.explorationNoneReason 写明为何无需源码探索（未探索时派生组合与存量子类型不在覆盖范围内）")
         # 计时只用于耗时分析，缺失即「耗时未知」，不决定用例能否交付；耗时由报告门禁核对。
         # 分片留有领取队列回执时，仍核对任务齐全、产物属于本轮且全部完成。
         round_id = str(((self.manifest or {}).get("presentation") or {}).get("round", "1"))
@@ -778,6 +806,7 @@ def complete_design(run_dir):
                 hashes, proof = compute_design_proof(run_dir, current)
                 completed_at = datetime.now(timezone.utc).isoformat()
                 receipt_rel = "evidence/design-gate-receipt.json"
+                skills = skill_hashes()
                 (run_dir / receipt_rel).parent.mkdir(parents=True, exist_ok=True)
                 save(run_dir / receipt_rel, {
                     "schemaVersion": 1,
@@ -787,6 +816,7 @@ def complete_design(run_dir):
                     "completedAt": completed_at,
                     "artifactHashes": hashes,
                     "gateProof": proof,
+                    "skillHashes": skills,
                 })
                 current["state"] = "design_completed"
                 current.setdefault("gates", {})["design"] = {
@@ -794,6 +824,7 @@ def complete_design(run_dir):
                     "receiptRef": receipt_rel,
                     "gateProof": proof,
                     "completedAt": completed_at,
+                    "skillHashes": skills,
                 }
                 save(run_dir / "manifest.json", current)
                 close_design_total(run_dir)
@@ -828,12 +859,16 @@ def main() -> int:
         return 2
 
     status = "PASSED" if not gate.gaps else "BLOCKED"
+    notices = [NONE_NOTICE] if args.phase == "design" and resolve_exploration_mode(run_dir, gate.manifest) == "none" else []
     if args.json:
-        print(json.dumps({"phase": args.phase, "status": status, "gaps": gate.gaps}, ensure_ascii=False, indent=2))
+        print(json.dumps({"phase": args.phase, "status": status, "gaps": gate.gaps, "notices": notices},
+                         ensure_ascii=False, indent=2))
     else:
         print(f"[{args.phase}] {status}")
         for gap in gate.gaps:
             print(f"  - {gap}")
+        for notice in notices:
+            print(f"  ! {notice}")
     return 0 if status == "PASSED" else 2
 
 
