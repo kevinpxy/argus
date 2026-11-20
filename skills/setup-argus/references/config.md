@@ -10,11 +10,11 @@
 
 configPath 是唯一配置文件位置，runConfigPath 是产物目录的不可变 argus-model.json 快照。当前 Agent 原有全局设置与业务项目只读；JSON 记录选择不表示主会话已切换。继承别名规范化为 mode=delegate、model=inherit-parent，角色条目整体替换。
 
-已有项目创建新 run 按 [复用入口](../SKILL.md#新-run-复用入口) 执行：Agent 生成 UUID，传 `--project-id <已有ID> --run-id <UUID>`，不加 `--init`，不再提交已保存的 overrides；同一会话明确开始独立新任务时加 `--new-task`。这样读取最新持久设置并只写新快照；恢复原 run 则直接读取原快照，不运行此命令。只有实际保存用户确认的配置变更时才使用 `--init`。
+新 run 统一按 [复用入口](../SKILL.md#新-run-复用入口) 调用 `host_config.py ensure-run --stage <阶段>`：它只返回本阶段缺的问题，回答立即保存，配置齐全才读取最新持久设置并写新快照；同一会话明确开始独立新任务时加 `--new-task`。恢复原 run 直接读取原快照，不运行此命令。保存用户确认的配置变更而不启动测试时用 `--init --config-only`。
 
 ## 人工用例评审开关
 
-`execution.requireHumanCaseReview` 默认 `true`，旧配置缺少字段时同样开启。普通 setup 对尚未明确选择的用户按 [阻塞问答](interaction.md#问答顺序) 引导选择，推荐“是”；等待实际回答后才保存。开启时生成用例后按 [人工用例评审门禁](../../argus/references/contracts.md#人工用例评审门禁) 等待人员批准。
+`execution.requireHumanCaseReview` 默认 `true`，旧配置缺少字段时同样开启。未明确保存时，ensure-run 在探索、脚本或执行阶段返回 `human_case_review` 问题，按 [阻塞问答](interaction.md#问答顺序) 引导选择，推荐“是”；等待实际回答后才保存。开启时生成用例后按 [人工用例评审门禁](../../argus/references/contracts.md#人工用例评审门禁) 等待人员批准。
 
 选择关闭时保留真实用户授权记录；保存为后续默认值须明确授权该保存范围。每个 run 按 [评审证据契约](../../argus/references/case-review.md#本地证据契约) 关联关闭依据，单独的持久 false 不证明授权。
 
@@ -24,7 +24,7 @@ configPath 是唯一配置文件位置，runConfigPath 是产物目录的不可�
 
 ## Web 辅助选择
 
-`execution.webAssistant` 仅接受 `none` 或 `ego`，缺省执行效果为 `none`。缺失字段与明确选择 none 不同：仅 macOS 的 Web/both setup 对缺失字段按 [ego 引导](ego.md) 提问；未回答不保存默认答案。通过现有 --project-overrides 保存项目偏好，沿用 execution 优先级并展示最终来源；若顶层覆盖与回答冲突，先澄清覆盖范围。配置选择随新 run 冻结，不代表依赖 READY 或安装授权。系统限制与能力状态按 ego 引导单独记录，不改写历史快照。
+`execution.webAssistant` 仅接受 `none` 或 `ego`，缺省执行效果为 `none`。缺失字段与明确选择 none 不同：仅 macOS 的 Web/both 探索或执行阶段，ensure-run 对缺失字段返回 `web_assistant` 问题；未回答不保存默认答案。回答保存为项目偏好，沿用 execution 优先级并展示最终来源；若顶层覆盖与回答冲突，先澄清覆盖范围。配置选择随新 run 冻结，不代表依赖 READY 或安装授权。系统限制与能力状态按 ego 引导单独记录，不改写历史快照。
 
 ## 并发与恢复
 
@@ -86,6 +86,6 @@ doctor 需列实际工具版本/targetFingerprint/testedAt/证据路径；只发
 
 ## 生成与执行并发
 
-普通 setup 在未保存 `execution.parallelEnabled` 时结构化询问“是否启用测试并行执行？”：否（推荐，固定串行）、是（按实际资源动态计算）。已有明确选择复用；未回答不写默认选择。启用时说明需在本机私有文件准备角色/租户专用账号池，并可填写正整数 `maxConcurrency` 用户上限；不要求在聊天提供密码。按现有 --overrides / --project-overrides 保存回答，顶层 execution 仍高于项目设置，显示最终值与来源，冲突先解决保存范围。只读 doctor 不提问。
+未保存 `execution.parallelEnabled` 时，ensure-run 在执行阶段返回 `parallel_enabled` 问题“是否启用测试并行执行？”：否（推荐，固定串行）、是（按实际资源动态计算）。已有明确选择复用；未回答不写默认选择。启用时说明需在本机私有文件准备角色/租户专用账号池，并可填写正整数 `maxConcurrency` 用户上限；不要求在聊天提供密码。回答保存为项目设置，顶层 execution 仍高于项目设置，显示最终值与来源，冲突先解决保存范围。只读 doctor 不提问。
 
 新 run 缺失或 false 固定 executionConcurrency=1。启用后上限优先级为 maxConcurrency > 旧 executionConcurrency > 旧 workers；无上限时依据实际资源。新默认不注入 workers，已有 workers=2 不构成并行授权。generationConcurrency 保持独立。布尔开关严格校验，四个并发数值字段仅接受正整数，拒绝布尔值和字符串。runConfigPath 冻结用户设置；实际 executionConcurrency 在新 run 的资源/任务就绪后由 [共享调度规划器](../../argus/references/scheduling.md#新-run-执行规划必需) 计算并冻结到 queue/plan.json。运行中不改写；历史计划原样恢复。

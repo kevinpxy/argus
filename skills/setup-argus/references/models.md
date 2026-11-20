@@ -38,7 +38,7 @@ host_config.py 的 JSON 含 modelMapping/defaultEffort/detectedModels；--format
 
 ## 阻塞问答
 
-按 [交互规范](interaction.md) 选择可用的问答工具并等待实际回答，每轮最多三个独立问题：
+ensure-run 的 `model_mapping` 问题提供「全部继承当前会话」与「逐角色自定义」。选择自定义后，按 [交互规范](interaction.md) 选择可用的问答工具并等待实际回答，每轮最多三个独立问题：
 
 1. 映射方案：保留上表/采用建议映射、全部继承当前会话、逐角色自定义。推荐方案必须来自已发现能力，保留明确已保存的选择；用户可输入额外模型，但验证可用后才能接受。
 2. 默认推理强度：展示本次映射共同支持的档位，以及可执行的 session/model-default。high 只有在所选模型支持且符合用户偏好时才能推荐。session 表示读取当前轮真实强度；model-default 表示不传强度，由模型默认决定。

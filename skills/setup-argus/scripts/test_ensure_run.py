@@ -1,0 +1,138 @@
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = str(Path(__file__).with_name("host_config.py"))
+DARWIN = os.uname().sysname == "Darwin"
+
+
+class EnsureRunTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.project = self.root / "app"
+        self.project.mkdir()
+        self.config = self.root / "runtime" / "argus-model.json"
+        self.project_dir = self.root / "state" / "projects" / "app"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_ensure(self, *extra, session="s1"):
+        command = [sys.executable, SCRIPT, "ensure-run", "--host", "claude", "--project", str(self.project),
+                   "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
+                   "--session-id", session, *extra]
+        result = subprocess.run(command, capture_output=True, text=True)
+        return result.returncode, json.loads(result.stdout)
+
+    def ids(self, report):
+        return [question["id"] for question in report["questions"]]
+
+    def test_first_case_design_asks_only_model_mapping_then_creates_run(self):
+        code, report = self.run_ensure("--stage", "cases")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["status"], "NEEDS_INPUT")
+        self.assertEqual(self.ids(report), ["model_mapping"])
+        self.assertFalse((self.project_dir / "runs").exists())
+
+        code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "全部继承当前会话（推荐）"}')
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["status"], "READY")
+        saved = json.loads(self.config.read_text())
+        self.assertEqual(saved["roles"]["generation"]["model"], "inherit-parent")
+        snapshot = Path(report["runConfigPath"])
+        self.assertTrue(snapshot.is_file())
+        self.assertEqual(report["workspacePath"], str(snapshot.parent))
+        self.assertEqual(report["privateFiles"], [])
+        self.assertFalse((self.project_dir / "setup-answers.json").exists())
+
+    def test_configured_project_goes_straight_to_ready_without_rewriting_config(self):
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}')
+        before = self.config.read_bytes()
+        code, report = self.run_ensure("--stage", "cases", session="s2")
+        self.assertEqual(report["status"], "READY", report)
+        self.assertFalse(report["sessionRunReused"])
+        self.assertEqual(self.config.read_bytes(), before)
+        code, again = self.run_ensure("--stage", "cases", session="s2")
+        self.assertTrue(again["sessionRunReused"])
+        self.assertEqual(again["runId"], report["runId"])
+
+    def test_execute_stage_collects_answers_across_rounds_and_reports_private_files(self):
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web")
+        first_round = self.ids(report)
+        self.assertLessEqual(len(first_round), 3)
+        self.assertEqual(first_round[:3], ["model_mapping", "human_case_review", "parallel_enabled"])
+
+        self.run_ensure("--stage", "execute", "--platform", "web", "--answers",
+                        '{"model_mapping": "inherit", "human_case_review": "no", "parallel_enabled": "no"}')
+        saved = json.loads(self.config.read_text())
+        self.assertIs(saved["projects"]["app"]["execution"]["requireHumanCaseReview"], False)
+
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web")
+        expected = (["web_assistant"] if DARWIN else []) + ["bug_destination"]
+        self.assertEqual(self.ids(report), expected)
+
+        answers = {"bug_destination": "local"}
+        if DARWIN:
+            answers["web_assistant"] = "none"
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web", "--answers", json.dumps(answers))
+        self.assertEqual(self.ids(report), ["local_format"])
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web", "--answers", '{"local_format": "CSV"}')
+        self.assertEqual(report["status"], "READY", report)
+        project = json.loads(self.config.read_text())["projects"]["app"]
+        self.assertEqual(project["delivery"]["mode"], "local")
+        self.assertEqual(project["bugPublisher"]["localFormat"], "csv")
+        self.assertIs(report["effective"]["requireHumanCaseReview"], False)
+
+        files = {entry["file"]: entry for entry in report["privateFiles"]}
+        self.assertEqual(files["web-private.json"]["status"], "TEMPLATE_CREATED")
+        self.assertIn("baseUrl", files["web-private.json"]["missingFields"])
+        self.assertEqual((self.project_dir / "web-private.json").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(files["mysql-private.json"]["status"], "NOT_CONFIGURED")
+        self.assertFalse(files["mysql-private.json"]["blocking"])
+        self.assertFalse((self.project_dir / "mysql-private.json").exists())
+
+    def test_existing_private_file_is_not_overwritten(self):
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}')
+        web = self.project_dir / "web-private.json"
+        web.write_text(json.dumps({"baseUrl": "https://test.example", "accounts": {}}))
+        web.chmod(0o600)
+        self.run_ensure("--stage", "explore", "--platform", "web", "--answers",
+                        json.dumps({"human_case_review": "yes", "web_assistant": "none"}))
+        code, report = self.run_ensure("--stage", "explore", "--platform", "web")
+        self.assertEqual(report["status"], "READY", report)
+        self.assertEqual(report["privateFiles"][0]["status"], "FILLED")
+        self.assertEqual(json.loads(web.read_text())["baseUrl"], "https://test.example")
+
+    def test_custom_model_answer_points_to_guide_until_roles_are_saved(self):
+        code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "custom"}')
+        self.assertEqual(report["status"], "NEEDS_INPUT")
+        self.assertEqual(report["questions"], [])
+        self.assertEqual(report["guides"], [{"id": "model_mapping", "guide": "references/models.md"}])
+        saved = subprocess.run([sys.executable, SCRIPT, "--host", "claude", "--project", str(self.project),
+                                "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
+                                "--init", "--config-only", "--overrides",
+                                '{"schemaVersion": 1, "roles": {"generation": {"mode": "delegate", "model": "m1"}}}'],
+                               capture_output=True, text=True)
+        self.assertEqual(saved.returncode, 0, saved.stdout)
+        code, report = self.run_ensure("--stage", "cases")
+        self.assertEqual(report["status"], "READY", report)
+
+    def test_rejects_invalid_answer_and_missing_platform(self):
+        code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "maybe"}')
+        self.assertEqual(code, 2)
+        self.assertEqual(report["reason"], "invalid answer: model_mapping")
+        code, report = self.run_ensure("--stage", "execute")
+        self.assertEqual(code, 2)
+        self.assertEqual(report["reason"], "platform is required for this stage")
+        code, report = self.run_ensure("--stage", "cases", "--init")
+        self.assertEqual(code, 2)
+        self.assertFalse(self.config.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

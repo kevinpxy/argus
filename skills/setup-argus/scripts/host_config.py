@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bug_questions import DEFINITIONS as BUG_QUESTIONS, next_questions as next_bug_questions
 from prune_runs import prune_state_root
 
 PATHS = {
@@ -540,6 +541,215 @@ def mapping_markdown(report):
     return "\n".join(lines)
 
 
+STAGES = ("cases", "explore", "scripts", "execute", "publish")
+TARGET_STAGES = {"explore", "execute"}
+BUG_STAGES = {"execute", "publish"}
+ROLE_NAMES = ("reasoning", "generation", "exploration", "bug_analysis", "vision")
+
+
+def execution_choice(key):
+    return lambda runtime, project: key in runtime.get("execution", {}) or key in project.get("execution", {})
+
+
+def boolean_options(key, yes, no, recommended):
+    options = [{"value": "yes", "label": yes[0], "description": yes[1], "patch": {"execution": {key: True}}},
+               {"value": "no", "label": no[0], "description": no[1], "patch": {"execution": {key: False}}}]
+    return options if recommended == "yes" else options[::-1]
+
+
+INHERIT_ROLES = {r: {"mode": "delegate", "model": "inherit-parent"} for r in ROLE_NAMES}
+INHERIT_ROLES["vision"] = {**INHERIT_ROLES["vision"], "requires": ["image-input"]}
+
+# 每项设置：适用阶段、是否已显式保存、问题文本与选项补丁。新增按需设置只改这张表。
+SETTINGS = (
+    {"id": "model_mapping", "stages": {"cases", "explore", "scripts", "execute"}, "scope": "runtime",
+     "answered": lambda runtime, project: "roles" in runtime,
+     "header": "模型映射", "question": "Argus 各测试角色使用哪套模型？",
+     "options": [
+         {"value": "inherit", "label": "全部继承当前会话（推荐）",
+          "description": "五个角色都用当前会话的模型和推理强度，随会话切换。",
+          "patch": {"defaultEffort": "session", "roles": INHERIT_ROLES}},
+         {"value": "custom", "label": "逐角色自定义", "description": "按角色分别选择模型和推理强度。",
+          "guide": "references/models.md"}]},
+    {"id": "human_case_review", "stages": {"explore", "scripts", "execute"}, "scope": "project",
+     "answered": execution_choice("requireHumanCaseReview"),
+     "header": "用例评审", "question": "生成的用例是否需要人工评审后才能开始验证？",
+     "options": boolean_options("requireHumanCaseReview", ("是（推荐）", "评审通过后才探索和执行。"),
+                                ("否", "跳过人工评审门禁，并记录本次关闭授权。"), "yes")},
+    {"id": "parallel_enabled", "stages": {"execute"}, "scope": "project",
+     "answered": execution_choice("parallelEnabled"),
+     "header": "并行执行", "question": "是否启用测试并行执行？",
+     "options": boolean_options("parallelEnabled", ("是", "按实际资源动态并行，需在私有文件准备专用账号池。"),
+                                ("否（推荐）", "固定串行执行。"), "no")},
+    {"id": "web_assistant", "stages": TARGET_STAGES, "scope": "project",
+     "when": lambda context: context["platform"] in {"web", "both"} and context["darwin"],
+     "answered": execution_choice("webAssistant"),
+     "header": "ego 辅助", "question": "是否使用 ego 辅助探索页面和排查失败？",
+     "options": [
+         {"value": "none", "label": "仅 Playwright（推荐）", "description": "只用隔离的 Playwright。",
+          "patch": {"execution": {"webAssistant": "none"}}},
+         {"value": "ego", "label": "Playwright + ego 辅助", "description": "需要本机安装 Ego Lite，断言仍由 Playwright 负责。",
+          "patch": {"execution": {"webAssistant": "ego"}}}]},
+)
+
+
+def choose(definition, raw):
+    for option in definition["options"]:
+        if raw in (option["value"], option["label"]):
+            return option
+    raise ValueError("invalid answer: " + definition["id"])
+
+
+def asked(definition):
+    return {"id": definition["id"], "header": definition["header"], "question": definition["question"],
+            "options": [{"label": o["label"], "description": o["description"]} for o in definition["options"]]}
+
+
+def parse_answers(value):
+    if value is None:
+        return {}
+    data = json.loads(value if value.lstrip().startswith("{") else Path(value).read_text())
+    if not isinstance(data, dict):
+        raise ValueError("answers must be a JSON object")
+    return data
+
+
+def create_private(path, data):
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        return False
+    with os.fdopen(fd, "w") as stream:
+        stream.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    return True
+
+
+def blank_fields(data, fields, prefix=""):
+    return [prefix + f for f in fields if data.get(f) in ("", None)]
+
+
+def web_fields(data):
+    accounts = data.get("accounts")
+    if not isinstance(accounts, dict):
+        return [*blank_fields(data, ["baseUrl"]), "accounts"]
+    return [*blank_fields(data, ["baseUrl"]),
+            *[f for role, account in accounts.items()
+              for f in blank_fields(account if isinstance(account, dict) else {}, ["username", "password"], f"accounts.{role}.")]]
+
+
+def private_file(project_dir, name, blocking, template=None, check=None):
+    path = project_dir / name
+    entry = {"file": name, "path": str(path), "blocking": blocking}
+    created = template is not None and create_private(path, template)
+    if not path.is_file():
+        return {**entry, "status": "MISSING" if blocking else "NOT_CONFIGURED"}
+    try:
+        data = json.loads(path.read_text())
+        missing = check(data) if check else []
+    except (ValueError, AttributeError):
+        return {**entry, "status": "UNREADABLE"}
+    if path.stat().st_mode & 0o077:
+        entry["issues"] = ["permissions-not-0600"]
+    return {**entry, "status": "TEMPLATE_CREATED" if created else "INCOMPLETE" if missing else "FILLED",
+            "missingFields": missing}
+
+
+def private_files(project_dir, stage, platform):
+    """只创建本阶段必需的 Web 模板；Mobile 与 MySQL 只报告状态，不创建、不连接。"""
+    files = []
+    if stage in TARGET_STAGES and platform in {"web", "both"}:
+        files.append(private_file(project_dir, "web-private.json", True,
+                                  {"baseUrl": "", "accounts": {"default": {"username": "", "password": ""}}}, web_fields))
+    if stage in TARGET_STAGES and platform in {"mobile", "both"}:
+        files.append(private_file(project_dir, "mobile-private.json", True))
+    if stage == "execute":
+        files.append(private_file(project_dir, "mysql-private.json", False,
+                                  check=lambda data: blank_fields(data, ["host", "database", "username", "password"])))
+    return files
+
+
+def auto_prune(state_root):
+    if os.environ.get("ARGUS_AUTO_PRUNE", "1") == "0":
+        return None
+    retention_hours = float(os.environ.get("ARGUS_AUTO_PRUNE_HOURS", "168"))
+    if retention_hours <= 0:
+        return None
+    pruned = prune_state_root(state_dir=state_root, older_than_hours=retention_hours, apply=True)
+    if not (pruned["totalPrunedProjects"] or pruned["totalPrunedRuns"] or pruned["totalPrunedSessions"]):
+        return None
+    return {"projects": pruned["totalPrunedProjects"], "runs": pruned["totalPrunedRuns"],
+            "sessions": pruned["totalPrunedSessions"], "bytesFreed": pruned["totalBytesFreed"]}
+
+
+def ensure_run(project, host, stage, platform, answers, session, records, runtime_dir=None, state_dir=None,
+               project_id=None, session_id=None, new_task=False):
+    """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。"""
+    if stage in TARGET_STAGES and platform is None:
+        raise ValueError("platform is required for this stage")
+    paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)
+    if paths["configPath"] is None:
+        raise ValueError("select a runtime before initializing")
+    project_id = paths["projectId"]
+    pending_path = paths["projectDir"] / "setup-answers.json"
+    pending = {**load_json(pending_path).get("answers", {}), **answers}
+    saved = agent_settings(load_json(paths["configPath"]))
+    runtime = {k: v for k, v in saved.items() if k != "projects"}
+    project_entry = saved["projects"].get(project_id, {})
+    context = {"platform": platform, "darwin": os.uname().sysname == "Darwin"}
+    patches = {"runtime": {}, "project": {}}
+    questions, guides, consumed = [], [], set()
+    for definition in SETTINGS:
+        key = definition["id"]
+        if (stage not in definition["stages"] or not definition.get("when", lambda _: True)(context)
+                or definition["answered"](runtime, project_entry)):
+            consumed.add(key)
+        elif key not in pending:
+            questions.append(asked(definition))
+        elif "patch" in (option := choose(definition, pending[key])):
+            patches[definition["scope"]] = merge(patches[definition["scope"]], option["patch"])
+            consumed.add(key)
+        else:
+            guides.append({"id": key, "guide": option["guide"]})
+    if stage in BUG_STAGES and "mode" not in project_entry.get("delivery", {}):
+        bug = next_bug_questions({"schemaVersion": 1, "suggestedTableName": f"{project_id} Bug 记录",
+                                  "answers": {k: v for k, v in pending.items() if k in BUG_QUESTIONS}})
+        if bug["status"] == "AWAITING_USER":
+            questions.extend(bug["questions"])
+        else:
+            patches["project"] = merge(patches["project"], bug["projectOverrides"])
+            consumed |= set(BUG_QUESTIONS)
+    if patches["runtime"] or patches["project"]:
+        configure(project, host, runtime_dir, {"schemaVersion": 1, **patches["runtime"]}, initialize=True,
+                  state_dir=state_dir, project_overrides={"schemaVersion": 1, **patches["project"]},
+                  project_id=project_id, config_only=True)
+    pending = {k: v for k, v in pending.items() if k not in consumed}
+    if pending:
+        write_json(pending_path, {"schemaVersion": 1, "answers": pending})
+        pending_path.chmod(0o600)
+    else:
+        pending_path.unlink(missing_ok=True)
+    base = {"schemaVersion": 1, "stage": stage, "platform": platform, "projectId": project_id,
+            "projectDir": str(paths["projectDir"]), "configPath": str(paths["configPath"])}
+    if questions or guides:
+        return {**base, "status": "NEEDS_INPUT", "questions": questions[:3], "guides": guides}
+    config, sources, _, snapshot, run_id, reused = configure_session(
+        project, host, runtime_dir, None, False, str(uuid.uuid4()), session, state_dir, None, None,
+        project_id, session_id, new_task)
+    execution = config["execution"]
+    report = {**base, "status": "READY", "runId": run_id, "runConfigPath": str(snapshot),
+              "runConfigHash": hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+              "workspacePath": str(snapshot.parent), "sessionRunReused": reused,
+              "agentSlots": host_agent_slots(host, records),
+              "effective": {"requireHumanCaseReview": execution.get("requireHumanCaseReview", True),
+                            "parallelEnabled": execution.get("parallelEnabled", False),
+                            "webAssistant": execution.get("webAssistant", "none"),
+                            "deliveryMode": config["delivery"]["mode"]},
+              "privateFiles": private_files(paths["projectDir"], stage, platform)}
+    if not reused and (pruned := auto_prune(sources["stateRoot"])):
+        report["autoPruned"] = pruned
+    return report
+
+
 def load_override(value):
     if value is None:
         return None
@@ -556,6 +766,10 @@ def load_override(value):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("command", nargs="?", choices=["ensure-run"], help="Create or reuse a run, asking only for this stage's missing settings")
+    p.add_argument("--stage", choices=STAGES, help="ensure-run: the workflow stage about to start")
+    p.add_argument("--platform", choices=["web", "mobile", "api", "both"], help="ensure-run: target platform for explore/execute")
+    p.add_argument("--answers", help="ensure-run: JSON object of question id to chosen label or value")
     p.add_argument("--host", choices=[*PATHS, "unknown"], default="unknown", help="Use session metadata, not model-name guesses")
     p.add_argument("--config", type=Path, action="append", help="Explicit config source(s), in documented low-to-high precedence")
     p.add_argument("--profile")
@@ -606,23 +820,20 @@ def main():
         catalog = load_json(args.model_catalog) if args.model_catalog else None
         stage = "workspace-and-argus-config"
         session_id = args.session_id or ((os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")) if args.host == "codex" else None)
+        if args.command == "ensure-run":
+            if args.stage is None or args.init or args.config_only or args.run_id or overrides or project_overrides:
+                raise ValueError("ensure-run takes --stage and rejects --init/--config-only/--run-id/overrides")
+            stage = "ensure-run"
+            print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform, parse_answers(args.answers),
+                                        session, records, args.runtime_dir, args.state_dir, args.project_id,
+                                        session_id, args.new_task), ensure_ascii=False, indent=2))
+            return 0
         config, sources, runtime_path, snapshot, run_id, reused = configure_session(
             args.project, args.host, args.runtime_dir,
             overrides, args.init, args.run_id, session,
             args.state_dir, project_overrides, catalog, args.project_id, session_id, args.new_task,
             config_only=args.config_only)
-        auto_pruned = None
-        if not args.config_only and not reused and snapshot is not None and os.environ.get("ARGUS_AUTO_PRUNE", "1") != "0":
-            retention_hours = float(os.environ.get("ARGUS_AUTO_PRUNE_HOURS", "168"))
-            if retention_hours > 0:
-                pruned = prune_state_root(state_dir=sources["stateRoot"], older_than_hours=retention_hours, apply=True)
-                if pruned["totalPrunedProjects"] or pruned["totalPrunedRuns"] or pruned["totalPrunedSessions"]:
-                    auto_pruned = {
-                        "projects": pruned["totalPrunedProjects"],
-                        "runs": pruned["totalPrunedRuns"],
-                        "sessions": pruned["totalPrunedSessions"],
-                        "bytesFreed": pruned["totalBytesFreed"],
-                    }
+        auto_pruned = auto_prune(sources["stateRoot"]) if not args.config_only and not reused and snapshot is not None else None
         stage = "report-generation"
         delivery_status = publication_status(config)
         tla_env = os.environ.get("TLA2TOOLS")
@@ -663,8 +874,12 @@ def main():
             "existing session run snapshot is missing",
             "invalid runId", "override file missing", "unsupported Argus config version",
             "cannot combine --config-only with --run-id",
+            "ensure-run takes --stage and rejects --init/--config-only/--run-id/overrides",
+            "platform is required for this stage", "answers must be a JSON object",
+            "select a runtime before initializing",
         }
-        reason = str(exc) if str(exc) in safe_reasons else "inspect the indicated stage and local configuration"
+        safe = str(exc) in safe_reasons or re.fullmatch(r"invalid (answer|choice): [a-z_]+", str(exc))
+        reason = str(exc) if safe else "inspect the indicated stage and local configuration"
         print(json.dumps({"schemaVersion": 1, "status": "BLOCKED", "stage": stage,
                           "errorType": type(exc).__name__, "reason": reason}))
         return 2

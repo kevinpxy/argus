@@ -72,8 +72,8 @@ def inspect_run(run_dir: Path) -> dict:
     if not isinstance(manifest, dict):
         return step(
             "init",
-            "python3 <setup-argus>/scripts/... (创建 runDir 与 manifest.json，并冻结 main@SHA)",
-            "skills/setup-argus/SKILL.md",
+            "python3 <setup-argus>/scripts/host_config.py ensure-run --host <宿主> --stage <阶段> (返回 runId 与快照后写 manifest.json)",
+            "skills/setup-argus/SKILL.md#新-run-复用入口",
             ["manifest.json"],
         )
     completed.append("init")
