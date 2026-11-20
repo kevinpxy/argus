@@ -993,17 +993,15 @@ def main():
         fill_receipt(run_dir, args.round)
         manifest_path = run_dir / 'manifest.json'
         if manifest_path.is_file():
-            from timing import SOURCE as TIMING_SOURCE, update as timing_update
+            from timing import merge_segment, update as timing_update
             ended = max(_time.time(), from_cases_started + 0.001)
             wall_ms = max(0.1, round((_time.monotonic() - from_cases_started_mono) * 1000, 1))
-            timing_update(manifest_path, lambda t: t.__setitem__('presentation', {
-                'startedAt': datetime.fromtimestamp(from_cases_started, timezone.utc).isoformat(),
-                'endedAt': datetime.fromtimestamp(ended, timezone.utc).isoformat(),
-                'wallMs': wall_ms,
-                'source': TIMING_SOURCE,
-                'probe': 'render_review_table.py',
-                'mode': 'from_cases',
-            }))
+            timing_update(manifest_path, lambda t: merge_segment(
+                t, 'presentation', f'from_cases:{args.round}',
+                {'startedAt': datetime.fromtimestamp(from_cases_started, timezone.utc).isoformat(),
+                 'endedAt': datetime.fromtimestamp(ended, timezone.utc).isoformat(),
+                 'wallMs': wall_ms},
+                probe='render_review_table.py', mode='from_cases'))
     print(f'{xlsx} cases={len(units)} rows={len(sheet_rows)}; cases.md lines={md_lines}; '
           f'mapping={round_dir / "mapping.json"}')
 

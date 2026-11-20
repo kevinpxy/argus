@@ -727,8 +727,11 @@ class Gate:
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
         timing = self.manifest.get("timing") or {}
-        absent = [stage for stage in STAGES if stage not in timing]
-        self.need(not absent, "manifest.timing 缺少阶段：" + ", ".join(absent))
+        from timing import gaps as timing_gaps
+        found, completed = timing_gaps(self.run_dir, self.manifest)
+        self.need(bool(completed), "没有任何实测计时（manifest.timing 为空或全部未经计时探针）")
+        for message in found:
+            self.need(False, message)
         report = self.run_dir / "report.md"
         if self.need(report.is_file(), "缺少 report.md"):
             text = report.read_text(encoding="utf-8", errors="ignore")
@@ -749,6 +752,15 @@ PHASES = {
     "report": "report",
 }
 
+
+
+def close_design_total(run_dir):
+    """Best effort: the delivery wall clock ends when the design gate passes; timing never fails the gate."""
+    try:
+        from timing import stamp
+        stamp(run_dir / "manifest.json", "designTotal", "end")
+    except (OSError, ValueError, json.JSONDecodeError, ImportError):
+        pass
 
 
 def complete_design(run_dir):
@@ -784,6 +796,7 @@ def complete_design(run_dir):
                     "completedAt": completed_at,
                 }
                 save(run_dir / "manifest.json", current)
+                close_design_total(run_dir)
         return gate
 
 

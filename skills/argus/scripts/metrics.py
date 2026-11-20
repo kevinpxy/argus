@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
-"""Measure host-owned stages and aggregate observed costs; missing data stays unknown."""
-import argparse
+"""Append stage events to the run timing log and aggregate observed costs; missing data stays unknown."""
 import fcntl
 import json
-import subprocess
 import time
 from pathlib import Path
 
@@ -43,29 +41,3 @@ def summarize(path):
             if any("contractErrorRetries" in e for e in events) else "unknown",
             "historicalReworkSeconds": "unknown", "comparableReworkSeconds": "unknown",
             "note": "Observed event sums, not end-to-end wall time; host stages must be measured explicitly."}
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("log", type=Path)
-    parser.add_argument("--stage", choices=STAGES)
-    parser.add_argument("command", nargs=argparse.REMAINDER)
-    args = parser.parse_args()
-    if not args.stage:
-        print(json.dumps(summarize(args.log), ensure_ascii=False, indent=2))
-        return 0
-    command = args.command[1:] if args.command[:1] == ["--"] else args.command
-    if not command:
-        parser.error("a measured command is required")
-    started = time.monotonic()
-    try:
-        result = subprocess.run(command)
-        record(args.log, args.stage, started, "PASSED" if result.returncode == 0 else "FAILED")
-        return result.returncode
-    except OSError:
-        record(args.log, args.stage, started, "FAILED")
-        raise
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

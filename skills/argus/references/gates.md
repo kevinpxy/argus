@@ -61,9 +61,13 @@
 - `manifest.timing` 按阶段记录墙钟与等待时间。设计交付必须完整记录 `input`、`exploration`、`generation`、`evidence`、`presentation`；其他阶段用 `targetProbe`、`planGate`、`caseReview`、`execution`、`diagnosis`、`publish`。没跑过的阶段不要补时间，不从会话记录反推。无固定分钟目标或超时降级，计时不能替代原门禁。
 - 计时只有两种合法写法，都会写入 `source` 标记；缺 `source` 的槽位在手写后补或事后回填，`timing.py gaps` 直接判 BLOCKED，`phase_gate --phase design` 不放行：
   - 宿主跑命令：`python3 <本目录>/../scripts/timing.py <runDir> run --stage <阶段> --exec <实际命令及参数>`。它在子进程前 `stamp start`、finally `stamp end`，并写 `wallMs`（单调时钟）到 `manifest.timing[阶段]` 与 `timing.metrics.jsonl`。
-  - 异步 Agent：`scheduler.py prepare` 后每次 `claim`/`finish`。首个 claim 打开阶段 `startedAt`；全部任务回收后写入 `endedAt`、`wallMs`。`source=timing.py`、`probe=scheduler.py` 和队列 plan/state 引用供门禁核对真实领取区间。仍在进行时写 `progress.done/total`，不写 `endedAt`。每次回收另写任务实测耗时、attempt 和结果，重试保留首次开始时间。
+  - 异步 Agent：`scheduler.py prepare` 后每次 `claim`/`finish`。每个队列轮次记为 `segments` 中的一段（键 `queue:<plan>`），追加不覆盖；全部段结束后 `endedAt` 取最晚结束，`wallMs` 为各段区间并集（段间空闲不计）。`source=timing.py`、`probe=scheduler.py` 和队列 plan/state 引用供门禁核对真实领取区间。仍在进行时写 `progress.done/total`，不写 `endedAt`。每次回收另写任务实测耗时、attempt 和结果，重试保留首次开始时间。
 - 需要纯区间时用 `stamp --event start|end`（同样带 `source`）；`stamp` 不做跨进程耗时，`wallMs` 只在同一进程内的 `run` 或调度器回收时才有。
 - 看分阶段耗时与最慢环节：`python3 <本目录>/../scripts/timing.py <runDir> summary` 或 `--json`。`observedMs` 优先取真实任务累计，包含失败和重试且不重复累计外层命令。JSON 同时给出任务数、attempts、retries、failures。并行任务累计可能大于墙钟；排队时间取调度 usage，不能只用二者相减推断。
+- 所有写入方只追加 `segments`，不覆盖已有 stamp 或队列轮次；计时自身出错只在 stderr 告警，不阻断被包装的业务命令。时间戳统一为 UTC。
+- `designTotal`（设计总耗时）由 `next_step.py` 首次调用自动开始、`phase_gate --phase design --complete` 通过时自动结束。`summary` 据此给出「未覆盖时间」（总耗时减各阶段区间并集，即主 Agent 编排与人工等待）、阶段占比排名和 worker/空闲/排队秒数。
+- `exploration` 由宿主在真实开始/结束时 `stamp`；`input`、`generation`、`presentation` 由脚本与 scheduler 自动打点；`publish`、`cleanup` 由 `lifecycle.py` 写入同一份 `timing.metrics.jsonl`。
+- `phase_gate --phase report` 只检查实际运行的阶段：至少有一个实测阶段，且已写入的槽位均需经计时探针（`timing.py gaps` 同口径）；未运行的阶段不阻断，`summary` 中标 `unknown`。
 - 未实测的阶段保持 `unknown`，报告如实标 `unknown`，不估算。
 - 报告必须给出计划/执行/通过分子分母、失败处置、门禁状态、阶段耗时与最慢环节；无法采集标 `unknown`，不估算。阶段耗时取自 `timing.py summary`，不要另算。
 - 出现"某阶段耗时显著高于同类阶段"时，报告写明原因归类：调度未并行、每用例重复冷启动、失败重试、真实业务等待、真实诊断。

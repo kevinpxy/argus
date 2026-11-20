@@ -88,6 +88,42 @@ def _generation_done(run_dir: Path, manifest: dict | None = None) -> bool:
     return _non_empty_json_list(run_dir / "cases/cases.json")
 
 
+# 各步骤的计时方式：auto 由脚本自动打点，host 须宿主在真实开始/结束时 stamp。
+AUTO_TIMED = {
+    "source_selection": ("input", "source_inputs.py 在 prepare/check 时自动打点"),
+    "acs_extraction": ("input", "source_inputs.py 在 prepare/check 时自动打点"),
+    "prepare_generation": ("generation", "scheduler claim/finish 自动记录每个队列区间"),
+    "generation": ("generation", "scheduler claim/finish 自动记录每个队列区间"),
+    "presentation": ("presentation", "render_review_table.py 与 scheduler 自动记录"),
+    "design_gate": ("designTotal", "phase_gate.py --complete 通过时自动结束"),
+}
+HOST_TIMED = {"exploration": "exploration"}
+
+
+def timing_hint(run_dir: Path, stage: str):
+    if stage in AUTO_TIMED:
+        name, note = AUTO_TIMED[stage]
+        return {"stage": name, "mode": "auto", "note": note}
+    if stage in HOST_TIMED:
+        name = HOST_TIMED[stage]
+        base = f"python3 <argus>/scripts/timing.py {run_dir} stamp --stage {name}"
+        return {"stage": name, "mode": "host", "start": f"{base} --event start",
+                "end": f"{base} --event end", "note": "真实开始前 start，探索全部回收后 end；队列区间由 scheduler 自动补入"}
+    return None
+
+
+def start_design_total(run_dir: Path) -> None:
+    """Best effort: open the design-delivery wall clock on the first guided call."""
+    manifest = read_json(run_dir / "manifest.json")
+    if not isinstance(manifest, dict) or manifest.get("state") == "design_completed":
+        return
+    try:
+        import timing
+        timing.stamp(run_dir / "manifest.json", "designTotal", "start")
+    except (OSError, ValueError, json.JSONDecodeError):
+        pass
+
+
 def inspect_run(run_dir: Path) -> dict:
     manifest = read_json(run_dir / "manifest.json")
     completed: list[str] = []
@@ -107,6 +143,7 @@ def inspect_run(run_dir: Path) -> dict:
             "nextCommand": command,
             "readDoc": doc,
             "warnings": warnings,
+            "timing": timing_hint(run_dir, stage),
         }
 
     if not isinstance(manifest, dict):
@@ -274,6 +311,7 @@ def main() -> int:
     if not run_dir.is_dir():
         print(f"run 目录不存在：{run_dir}", file=sys.stderr)
         return 1
+    start_design_total(run_dir)
     report = inspect_run(run_dir)
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))
@@ -286,6 +324,12 @@ def main() -> int:
             print(f"  WARNING: {warn}")
         print(f"  next: {report['nextCommand']}")
         print(f"  doc:  {report['readDoc']}")
+        hint = report["timing"]
+        if hint:
+            print(f"  timing[{hint['stage']}]: {hint['note']}")
+            for event in ("start", "end"):
+                if event in hint:
+                    print(f"    {event}: {hint[event]}")
     return 2 if report["warnings"] else 0
 
 

@@ -205,10 +205,14 @@ def command_ac(run, prd, source_id, bindings, baseline):
 
 def command_cover(run, prd, acs_name):
     path = prd_file(run, prd)
-    must = [row["ref"] for row in load_rows(path.read_text(encoding="utf-8"), prd) if row["must"]]
+    prd_text = path.read_text(encoding="utf-8")
+    must = [row["ref"] for row in load_rows(prd_text, prd) if row["must"]]
     acs = json.loads(safe_path(run, acs_name).read_text(encoding="utf-8"))
     cited = set()
+    catalog = set()
     for item in acs if isinstance(acs, list) else []:
+        if isinstance(item, dict) and item.get("acId"):
+            catalog.add(item["acId"])
         for part in str(item.get("sourceRef", "")).split(";"):
             ref = part.strip().removeprefix("run://")
             if ref:
@@ -219,7 +223,13 @@ def command_cover(run, prd, acs_name):
     missing = [ref for ref in must if ref not in cited]
     if missing:
         raise ValueError("Must/校验行没有 AC: " + ", ".join(missing))
-    print(json.dumps({"must": len(must), "status": "PASSED"}, ensure_ascii=False))
+    explicit_acs = list(dict.fromkeys(
+        re.findall(r"(?:^|\|\s*|\t)\s*(AC-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+)\b", prd_text, re.MULTILINE)
+    ))
+    missing_explicit = [aid for aid in explicit_acs if aid not in catalog]
+    if missing_explicit:
+        raise ValueError("PRD 原文显式 AC 尚未写入 acs.json: " + ", ".join(missing_explicit))
+    print(json.dumps({"must": len(must), "explicitAcs": len(explicit_acs), "status": "PASSED"}, ensure_ascii=False))
 
 
 def one(candidates, group):

@@ -197,6 +197,35 @@ class SourceInputTests(unittest.TestCase):
         self.assertEqual(res['blocks'], 150)
         self.assertGreaterEqual(res['tasks'], 4)
 
+    def test_prepare_merges_tiny_subheadings_and_autostamps_input_timing(self):
+        (self.run / 'manifest.json').write_text(json.dumps({'runId': 'r1', 'timing': {}}), encoding='utf-8')
+        lines = []
+        for idx in range(1, 7):
+            lines.append((f'3.{idx} 小节标题{idx}', {'page': 1, 'line': len(lines) + 1}))
+            lines.append((f'规则描述 {idx}', {'page': 1, 'line': len(lines) + 1}))
+        prd_pdf = self.run / 'prd.pdf'
+        prd_pdf.write_bytes(b'%PDF-1.4 dummy')
+        root = self.run / 'cases/source-collection/PDF'
+        with patch.object(mod, 'normalized', return_value=iter(lines)):
+            res = mod.prepare(prd_pdf, 'PDF', root, 8000, max_blocks=40)
+        # 6 tiny 2-line subheadings (12 blocks total) should merge into 1 balanced task rather than 6 micro-tasks
+        self.assertEqual(res['tasks'], 1)
+        manifest = json.loads((self.run / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['timing']['input']['source'], 'timing.py')
+        self.assertIn('startedAt', manifest['timing']['input'])
+        self.assertNotIn('endedAt', manifest['timing']['input'])
+
+        plan = json.loads((root / 'plan.json').read_text(encoding='utf-8'))
+        for task in plan['tasks']:
+            packet = json.loads((root / task['packet']).read_text(encoding='utf-8'))
+            result = packet['resultContract']
+            for row in result['assessments']:
+                row.update(disposition='covered', reason='原文规则', rules=['规则'])
+            mod.store(root / task['result'], result)
+        mod.merge(root, self.run)
+        manifest_after = json.loads((self.run / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertIn('endedAt', manifest_after['timing']['input'])
+
 
 if __name__ == '__main__':
     unittest.main()

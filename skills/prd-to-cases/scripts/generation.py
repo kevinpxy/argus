@@ -541,22 +541,33 @@ def init_plan(run, out_dir=None, spec=None, max_cases=4, run_id=None, init_queue
                 task["group"] = row["group"].strip()
             tasks.append(task)
     else:
-        for chunk_idx, start in enumerate(range(0, len(all_scenario_ids), max_cases), 1):
-            sids = all_scenario_ids[start:start + max_cases]
-            cids, ac_ids = [], []
-            for offset, sid in enumerate(sids, start + 1):
-                cids.append(f"CASE-{offset:02d}")
+        buckets = []
+        for offset, sid in enumerate(all_scenario_ids, 1):
+            scn = scenario_by_id[sid]
+            grp = scn.get("group").strip() if isinstance(scn.get("group"), str) and scn["group"].strip() else ""
+            if buckets and buckets[-1][0] == grp and len(buckets[-1][1]) < max_cases:
+                buckets[-1][1].append((offset, sid))
+            else:
+                buckets.append((grp, [(offset, sid)]))
+        for chunk_idx, (grp, pairs) in enumerate(buckets, 1):
+            sids = [sid for _, sid in pairs]
+            cids = [f"CASE-{offset:02d}" for offset, _ in pairs]
+            ac_ids = []
+            for sid in sids:
                 for aid in scenario_by_id[sid].get("acIds") or []:
                     if aid not in ac_ids:
                         ac_ids.append(aid)
-            tasks.append({
+            task = {
                 "taskId": f"gen-{chunk_idx:02d}",
                 "scenarioIds": sids,
                 "acIds": ac_ids,
                 "caseIds": cids,
                 "dependsOn": [],
                 "outputFiles": ["cases.json", "notes.md"],
-            })
+            }
+            if grp:
+                task["group"] = grp
+            tasks.append(task)
 
     baseline_files = {}
     for name in ("acs.json", "scenarios.json", "impact-analysis.json", "decision-table.json"):
@@ -814,19 +825,17 @@ def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=4,
             if all(r.get("status") == "completed" for r in qstate["tasks"].values()) and (run / "manifest.json").is_file():
                 from datetime import datetime, timezone
                 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
-                from timing import SOURCE as TIMING_SOURCE, update as timing_update
+                from timing import merge_segment, update as timing_update
                 all_rows = list(qstate["tasks"].values())
                 s_min = min(r["startedAt"] for r in all_rows)
                 e_max = max(r["finishedAt"] for r in all_rows)
-                timing_update(run / "manifest.json", lambda t: t.__setitem__("generation", {
-                    "startedAt": datetime.fromtimestamp(s_min, timezone.utc).isoformat(),
-                    "endedAt": datetime.fromtimestamp(e_max, timezone.utc).isoformat(),
-                    "wallMs": round((e_max - s_min) * 1000, 1),
-                    "source": TIMING_SOURCE,
-                    "probe": "scheduler.py",
-                    "queueStateRef": str(qstate_path.resolve()),
-                    "queuePlanRef": str(qplan_path.resolve()),
-                }))
+                timing_update(run / "manifest.json", lambda t: merge_segment(
+                    t, "generation", "queue:" + str(qplan_path.resolve()),
+                    {"startedAt": datetime.fromtimestamp(s_min, timezone.utc).isoformat(),
+                     "endedAt": datetime.fromtimestamp(e_max, timezone.utc).isoformat(),
+                     "wallMs": round((e_max - s_min) * 1000, 1)},
+                    probe="scheduler.py", queueStateRef=str(qstate_path.resolve()),
+                    queuePlanRef=str(qplan_path.resolve())))
 
     _sync_manifest_generation(
         run,

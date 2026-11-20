@@ -151,53 +151,85 @@ def context_for(blocks, group):
             'next': neighbor(last), 'tableHeaders': headers[-4:]}
 
 
-_HEADING_RE = re.compile(
+_TOP_HEADING_RE = re.compile(
     r'^(?:'
     r'\s{0,3}#{1,6}\s+(.+)'
     r'|\s*(第[一二三四五六七八九十百]+[章节部分](?:\s+.*)?)'
     r'|\s*([一二三四五六七八九十]+、\s*\S.{0,50})'
-    r'|\s*(\d+(?:\.\d+){1,3}\s+[^\d\s].{0,50})'
     r')$'
 )
+_SUB_HEADING_RE = re.compile(r'^\s*(\d+(?:\.\d+){1,3}\s+[^\d\s].{0,50})$')
+
+
+def _detect_heading_with_level(text):
+    first_line = text.splitlines()[0].strip() if text else ''
+    if not first_line or len(first_line) > 64 or first_line.endswith(('。', '；', ';', '，', ',')):
+        return '', 0
+    match = _TOP_HEADING_RE.match(first_line)
+    if match:
+        return next((g.strip() for g in match.groups() if g), ''), 1
+    match = _SUB_HEADING_RE.match(first_line)
+    if match:
+        return match.group(1).strip(), 2
+    return '', 0
 
 
 def _detect_heading(text):
-    first_line = text.splitlines()[0].strip() if text else ''
-    if not first_line or len(first_line) > 64 or first_line.endswith(('。', '；', ';', '，', ',')):
-        return ''
-    match = _HEADING_RE.match(first_line)
-    if not match:
-        return ''
-    return next((g.strip() for g in match.groups() if g), '')
+    return _detect_heading_with_level(text)[0]
 
 
-def prepare(source, source_id, out, max_chars, max_blocks=70):
+def _auto_stamp_input(anchor, event):
+    """Best-effort timing stamp for the input stage when run inside an Argus runDir."""
+    resolved = Path(anchor).resolve()
+    run_dir = next((p for p in (resolved, *resolved.parents) if (p / 'manifest.json').is_file()), None)
+    if run_dir is None:
+        return
+    import sys
+    argus_scripts = str(Path(__file__).resolve().parents[2] / 'argus/scripts')
+    if argus_scripts not in sys.path:
+        sys.path.insert(0, argus_scripts)
+    try:
+        import timing
+        timing.stamp(run_dir / 'manifest.json', 'input', event)
+    except (OSError, ValueError, json.JSONDecodeError, ImportError):
+        pass
+
+
+def prepare(source, source_id, out, max_chars, max_blocks=40):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', source_id) or max_chars < 1 or max_blocks < 1:
         raise ValueError('source-id 须为安全标识，max-chars 与 max-blocks 须为正整数')
     source = source.resolve()
     run = next((parent for parent in out.resolve().parents if (parent / 'cases/source-selection.json').is_file()), None)
     if run is not None:
         check_selection(run, source_id, digest(source.read_bytes()))
-    blocks, heading, line = [], '', 1
+    _auto_stamp_input(out, 'start')
+    blocks, levels, heading, level, line = [], [], '', 0, 1
     for original, locator in normalized(source):
         if not original.strip():
             continue
-        detected = _detect_heading(original)
+        detected, detected_level = _detect_heading_with_level(original)
         if detected:
-            heading = detected
+            heading, level = detected, detected_level
         end = line + original.count('\n')
         blocks.append({'blockId': f'{source_id}-B{len(blocks) + 1:05d}', 'text': original,
                        'heading': heading, 'locator': locator, 'normalizedLine': line, 'normalizedLineEnd': end})
+        levels.append(level)
         line = end + 1
     if not blocks:
         raise ValueError('来源无可提取文本，须补采集或 OCR 核验')
     text_bytes = ('\n'.join(block['text'] for block in blocks) + '\n').encode()
+    min_blocks = min(15, max(1, max_blocks // 3))
+    min_chars = min(1500, max(1, max_chars // 4))
     slices, current, size = [], [], 0
-    for block in blocks:
+    for block, blk_level in zip(blocks, levels):
+        heading_changed = current and block['heading'] != current[-1]['heading']
+        should_break_heading = heading_changed and (
+            blk_level == 1 or len(current) >= min_blocks or size >= min_chars
+        )
         if current and (
             size + len(block['text']) > max_chars
             or len(current) >= max_blocks
-            or block['heading'] != current[-1]['heading']
+            or should_break_heading
         ):
             slices.append(current)
             current, size = [], 0
@@ -205,6 +237,15 @@ def prepare(source, source_id, out, max_chars, max_blocks=70):
         size += len(block['text'])
     if current:
         slices.append(current)
+    # Fold a tiny trailing sub-section (<= 4 blocks) into the previous slice when within limits.
+    if len(slices) >= 2 and len(slices[-1]) <= 4:
+        tail_level = levels[len(blocks) - len(slices[-1])]
+        prev_chars = sum(len(b['text']) for b in slices[-2])
+        tail_chars = sum(len(b['text']) for b in slices[-1])
+        if (tail_level != 1
+                and len(slices[-2]) + len(slices[-1]) <= max_blocks
+                and prev_chars + tail_chars <= max_chars):
+            slices[-2].extend(slices.pop())
     tasks = []
     for number, group in enumerate(slices, 1):
         task_id = f'{source_id}-extract-{number:03d}'
@@ -315,6 +356,7 @@ def merge(root, run, task_id=None):
                                     'sourceHash': plan['sourceHash'], 'candidates': candidates})
     store(root / 'questions.json', {'schemaVersion': 1, 'sourceId': source_id,
                                     'sourceHash': plan['sourceHash'], 'questions': questions})
+    _auto_stamp_input(run, 'end')
     return {'status': 'READY_FOR_REVIEW', 'blocks': len(seen), 'units': str(root / 'units.json'),
             'candidates': str(root / 'extraction.json'), 'questions': str(root / 'questions.json'),
             'questionCount': len(questions)}
@@ -330,8 +372,8 @@ def main():
     command.add_argument('--input', type=Path, required=True)
     command.add_argument('--source-id', required=True)
     command.add_argument('--out-dir', type=Path, required=True)
-    command.add_argument('--max-chars', type=int, default=12000)
-    command.add_argument('--max-blocks', type=int, default=70)
+    command.add_argument('--max-chars', type=int, default=8000)
+    command.add_argument('--max-blocks', type=int, default=40)
     command = commands.add_parser('merge')
     command.add_argument('--out-dir', type=Path, required=True)
     command.add_argument('--run', type=Path, required=True)

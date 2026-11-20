@@ -628,6 +628,19 @@ class GenerationTests(unittest.TestCase):
         self.assertEqual(events[-1]["command"], "evaluate")
         self.assertIn("stale generation state", events[-1]["reason"])
 
+    def test_init_plan_without_spec_groups_by_scenario_group(self):
+        run = self._setup_mini_run()
+        scenarios = json.loads((run / "cases/scenarios.json").read_text(encoding="utf-8"))
+        scenarios[0]["group"] = "配置开关"
+        scenarios[1]["group"] = "驳回流转"
+        (run / "cases/scenarios.json").write_text(json.dumps(scenarios, ensure_ascii=False), encoding="utf-8")
+        res = generation.init_plan(run, check_draft_gate=False)
+        plan = json.loads(Path(res["plan"]).read_text(encoding="utf-8"))
+        self.assertEqual([(t["taskId"], t.get("group"), t["scenarioIds"]) for t in plan["tasks"]], [
+            ("gen-01", "配置开关", ["S1"]),
+            ("gen-02", "驳回流转", ["S2"]),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()

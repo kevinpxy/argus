@@ -150,5 +150,70 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertTrue(any("coverage-matrix.json" in item for item in cases_blocked["warnings"]))
 
 
+    def test_cli_starts_design_total_once_and_leaves_other_fields(self):
+        write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1", "explorationMode": "none"})
+        for _ in range(2):
+            with patch.object(sys, "argv", ["next_step.py", str(self.run_dir)]):
+                next_step.main()
+        saved = json.loads((self.run_dir / "manifest.json").read_text(encoding="utf-8"))
+        slot = saved["timing"]["designTotal"]
+        self.assertEqual(len(slot["segments"]), 1, "重复调用只保留第一次开始")
+        self.assertNotIn("endedAt", slot)
+        self.assertEqual(saved["projectId"], "p1")
+
+    def test_inspect_run_itself_never_writes_the_manifest(self):
+        write(self.run_dir / "manifest.json", {"runId": "r1"})
+        before = (self.run_dir / "manifest.json").read_text(encoding="utf-8")
+        next_step.inspect_run(self.run_dir)
+        self.assertEqual((self.run_dir / "manifest.json").read_text(encoding="utf-8"), before)
+
+    def test_complete_design_closes_design_total_and_keeps_proof_valid(self):
+        import timing
+        write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1", "state": "in_progress",
+                                               "presentation": {"round": "1"}})
+        write(self.run_dir / "cases/cases.json", [{"caseId": "C1"}])
+        write(self.run_dir / "cases/presentation/1/receipt.json", {"status": "PASSED"})
+        timing.stamp(self.run_dir / "manifest.json", "designTotal", "start")
+        with patch.object(phase_gate.Gate, "design", return_value=None):
+            phase_gate.complete_design(self.run_dir)
+        saved = json.loads((self.run_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["state"], "design_completed")
+        self.assertIn("endedAt", saved["timing"]["designTotal"])
+        self.assertGreaterEqual(saved["timing"]["designTotal"]["wallMs"], 0)
+        self.assertEqual(phase_gate.verify_design_proof(self.run_dir, saved), [])
+
+    def test_next_step_reports_how_each_stage_is_timed(self):
+        write(self.run_dir / "cases/source-selection.json", {"selected": ["PRD"]})
+        write(self.run_dir / "cases/acs.json", [{"acId": "AC-1"}])
+        write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1", "explorationMode": "light"})
+        hint = next_step.inspect_run(self.run_dir)["timing"]
+        self.assertEqual(hint["stage"], "exploration")
+        self.assertIn("--stage exploration --event start", hint["start"])
+        self.assertIn("--stage exploration --event end", hint["end"])
+        write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1"})
+        (self.run_dir / "cases/source-selection.json").unlink()
+        auto = next_step.inspect_run(self.run_dir)["timing"]
+        self.assertEqual(auto["stage"], "input")
+        self.assertEqual(auto["mode"], "auto")
+
+    def report_gaps(self):
+        gate = phase_gate.Gate(self.run_dir)
+        gate.report()
+        return gate.gaps
+
+    def test_report_gate_checks_only_stages_that_ran(self):
+        import timing
+        write(self.run_dir / "report.md", "计划 执行 通过 门禁 耗时")
+        write(self.run_dir / "manifest.json", {"runId": "r1"})
+        self.assertTrue(any("没有任何实测计时" in g for g in self.report_gaps()))
+        timing.stamp(self.run_dir / "manifest.json", "execution", "start")
+        timing.stamp(self.run_dir / "manifest.json", "execution", "end")
+        self.assertEqual(self.report_gaps(), [], "未运行的阶段不阻断")
+        manifest = json.loads((self.run_dir / "manifest.json").read_text(encoding="utf-8"))
+        manifest["timing"]["publish"] = {"startedAt": "2026-01-01T00:00:00+00:00", "endedAt": "2026-01-01T00:01:00+00:00"}
+        write(self.run_dir / "manifest.json", manifest)
+        self.assertTrue(any("publish" in g and "无计时探针" in g for g in self.report_gaps()))
+
+
 if __name__ == "__main__":
     unittest.main()

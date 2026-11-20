@@ -22,18 +22,22 @@ import json
 import sys
 import subprocess
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from phase_gate import STAGES  # noqa: E402
 
-ALLOWED = STAGES + ("evidence", "presentation")
+ALLOWED = STAGES + ("evidence", "presentation", "cleanup", "designTotal")
 SOURCE = "timing.py"
 
 
 def now():
-    return datetime.now().astimezone().isoformat(timespec="microseconds")
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
+def _ts(value):
+    return datetime.fromisoformat(value).timestamp()
 
 
 def update(path, mutate):
@@ -59,53 +63,79 @@ def slot_of(timing, stage):
     return slot
 
 
+def _union_ms(segments):
+    spans = sorted((_ts(s["startedAt"]), _ts(s["endedAt"])) for s in segments)
+    total, edge = 0.0, None
+    for a, b in spans:
+        a = a if edge is None else max(a, edge)
+        if b > a:
+            total += b - a
+        edge = b if edge is None else max(edge, b)
+    return round(total * 1000, 1)
+
+
+def fold(slot):
+    """Derive the stage-level view from its segments; segments are the record."""
+    segments = slot.get("segments") or []
+    for stale in ("startMono", "endMono"):
+        slot.pop(stale, None)
+    if not segments:
+        return slot
+    slot["startedAt"] = min((s["startedAt"] for s in segments), key=_ts)
+    if all(s.get("endedAt") for s in segments):
+        slot["endedAt"] = max((s["endedAt"] for s in segments), key=_ts)
+        only = segments[0] if len(segments) == 1 else None
+        slot["wallMs"] = only["wallMs"] if only and "wallMs" in only else _union_ms(segments)
+    else:
+        slot.pop("endedAt", None)
+        slot.pop("wallMs", None)
+    return slot
+
+
+def merge_segment(timing, stage, key, segment, **fields):
+    """Add or refresh one measured interval of a stage without erasing the others.
+
+    Every writer (stamp, run, scheduler, generation, render) goes through here, so a
+    later round or a different probe can never replace what was already measured.
+    """
+    slot = slot_of(timing, stage)
+    segments = slot.setdefault("segments", [])
+    if not segments and slot.get("source") == SOURCE and slot.get("startedAt"):
+        segments.append({"key": "legacy", **{k: slot[k] for k in ("startedAt", "endedAt", "wallMs") if k in slot}})
+    for index, existing in enumerate(segments):
+        if existing.get("key") == key:
+            segments[index] = {**existing, **segment, "key": key}
+            break
+    else:
+        segments.append({"key": key, **segment})
+    slot.update(source=SOURCE, **fields)
+    return fold(slot)
+
+
+def _open_stamp(slot):
+    return next((s for s in reversed(slot.get("segments") or [])
+                 if s["key"].split(":")[0] in ("stamp", "legacy") and not s.get("endedAt")), None)
+
+
 def stamp(path, stage, event):
     if stage not in ALLOWED:
         raise ValueError("未知阶段：" + stage)
-    started = time.monotonic()
+    mono = time.monotonic()
 
     def mutate(timing):
         slot = slot_of(timing, stage)
         if event == "start":
-            if "startedAt" not in slot:
-                slot["startedAt"] = now()
-                slot["source"] = SOURCE
-                slot["startMono"] = started
+            if _open_stamp(slot) is None:
+                count = sum(s["key"].startswith("stamp:") for s in slot.get("segments") or [])
+                merge_segment(timing, stage, f"stamp:{count + 1}", {"startedAt": now(), "startMono": mono})
             return slot
-        if not slot.get("startedAt"):
+        opened = _open_stamp(slot)
+        if opened is None:
             raise ValueError(f"{stage} 还没有开始时间")
-        slot["endedAt"] = now()
-        slot["source"] = SOURCE
-        slot["endMono"] = started
-        if "startMono" in slot:
-            slot["wallMs"] = round((started - slot["startMono"]) * 1000, 1)
-        return slot
-
-    return update(path, mutate)
-
-
-def queue_boundary(path, stage, moment, task, attempt, worker):
-    """Open or cross a stage whose start or end is owned by a queue claim."""
-    from metrics import record
-
-    def mutate(timing):
-        slot = slot_of(timing, stage)
-        origin = {"task": task, "attempt": attempt, "worker": worker}
-        if moment == "claim" and "startedAt" not in slot:
-            slot["startedAt"] = now()
-            slot["source"] = SOURCE
-            slot["boundary"] = "claimed"
-            slot["claim"] = origin
-        elif moment == "finish" and slot.get("startedAt") and "endedAt" not in slot:
-            slot["endedAt"] = now()
-            slot["source"] = SOURCE
-            slot["boundary"] = "reclaimed"
-            slot["reclaim"] = origin
-            started = datetime.fromisoformat(slot["startedAt"])
-            slot["wallMs"] = round((datetime.fromisoformat(slot["endedAt"]) - started).total_seconds() * 1000, 1)
-            record(path.parent / "timing.metrics.jsonl", stage, None, "PASSED",
-                   slotMs=slot["wallMs"], task=task, source=SOURCE)
-        return slot
+        closed = {"endedAt": now(), "endMono": mono}
+        if "startMono" in opened:
+            closed["wallMs"] = round((mono - opened["startMono"]) * 1000, 1)
+        return merge_segment(timing, stage, opened["key"], closed)
 
     return update(path, mutate)
 
@@ -128,15 +158,37 @@ def gaps(run, manifest):
     return found, completed
 
 
+def _usage_ms(rows, key):
+    seen = [r["usage"][key] for r in rows
+            if isinstance(r.get("usage"), dict) and isinstance(r["usage"].get(key), (int, float))]
+    return round(sum(seen) * 1000, 3) if seen else "unknown"
+
+
+def _intervals(slot):
+    segments = slot.get("segments") or [slot]
+    return [(_ts(seg["startedAt"]), _ts(seg["endedAt"])) for seg in segments
+            if seg.get("startedAt") and seg.get("endedAt")]
+
+
+def _covered_ms(spans, low, high):
+    total, edge = 0.0, low
+    for a, b in sorted((max(a, low), min(b, high)) for a, b in spans):
+        if b > max(a, edge):
+            total += b - max(a, edge)
+        edge = max(edge, b)
+    return round(total * 1000, 1)
+
+
 def summary(run, manifest):
     from metrics import summarize
 
     log = run / "timing.metrics.jsonl"
     events = summarize(log)["stages"]
     records = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    timing = manifest.get("timing") or {}
     rows = []
     for stage in ALLOWED:
-        slot = (manifest.get("timing") or {}).get(stage) or {}
+        slot = timing.get(stage) or {}
         measured = slot.get("wallMs")
         observed = (events.get(stage) or {}).get("durationMs")
         observed = observed if isinstance(observed, (int, float)) else None
@@ -147,21 +199,69 @@ def summary(run, manifest):
                      "status": "measured" if slot.get("source") == SOURCE and slot.get("endedAt") else "unknown",
                      "wallMs": measured if isinstance(measured, (int, float)) else "unknown",
                      "observedMs": observed if observed is not None else "unknown",
+                     "workerMs": _usage_ms(tasks, "workerSeconds"),
+                     "idleMs": _usage_ms(tasks, "agentIdleSeconds"),
+                     "queueMs": _usage_ms(tasks, "queueSeconds"),
+                     "segments": len(slot.get("segments") or []) or ("unknown" if not slot else 1),
                      "tasks": len({row['task'] for row in tasks}) if tasks else (events.get(stage) or {}).get("count", "unknown"),
                      "attempts": len(tasks) if tasks else (events.get(stage) or {}).get("count", "unknown"),
                      "retries": sum(row.get('attempt', 1) > 1 for row in tasks) if tasks else "unknown",
                      "failures": sum(row.get('status') != 'PASSED' for row in tasks) if tasks else "unknown"})
-    measured_rows = [row for row in rows if row["status"] == "measured" and isinstance(row["wallMs"], (int, float))]
-    slowest = max(measured_rows, key=lambda row: row["wallMs"], default=None)
+    envelope = next(row for row in rows if row["stage"] == "designTotal")
+    total = envelope["wallMs"] if envelope["status"] == "measured" else "unknown"
+    stages = [row for row in rows if row["stage"] != "designTotal" and row["status"] == "measured"
+              and isinstance(row["wallMs"], (int, float))]
+    ranking = [{"stage": row["stage"], "wallMs": row["wallMs"],
+                "share": round(row["wallMs"] / total, 3) if isinstance(total, (int, float)) and total else "unknown"}
+               for row in sorted(stages, key=lambda row: row["wallMs"], reverse=True)]
+    uncovered = "unknown"
+    if isinstance(total, (int, float)):
+        outer = timing["designTotal"]
+        spans = [span for row in stages for span in _intervals(timing[row["stage"]])]
+        uncovered = round(total - _covered_ms(spans, _ts(outer["startedAt"]), _ts(outer["endedAt"])), 1)
     return {"stages": rows,
-            "slowest": ({"stage": slowest["stage"], "wallMs": slowest["wallMs"]} if slowest else "unknown"),
-            "note": "墙钟为调度区间；observedMs 为各阶段任务的实测累计，二者不等说明存在排队或空闲"}
+            "designTotalMs": total,
+            "uncoveredMs": uncovered,
+            "ranking": ranking,
+            "slowest": ({"stage": ranking[0]["stage"], "wallMs": ranking[0]["wallMs"]} if ranking else "unknown"),
+            "note": "墙钟为调度区间并集；observedMs 为各任务实测累计，worker/idle/queue 取调度 usage；"
+                    "uncoveredMs = 设计总耗时 − 各阶段区间并集，即主 Agent 编排与人工等待；缺数据保持 unknown"}
+
+
+def run_measured(path, run, stage, command):
+    """Run the real command; timing is best effort and never changes what runs or its exit code."""
+    def warn(exc):
+        print(f"timing.py: 计时未记录（{stage}）：{exc}", file=sys.stderr)
+
+    timed = False
+    try:
+        if not path.is_file():
+            raise ValueError("缺少 manifest.json")
+        stamp(path, stage, "start")
+        timed = True
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        warn(exc)
+    started = time.monotonic()
+    status = "ERROR"
+    try:
+        result = subprocess.run(command, check=False)
+        status = "PASSED" if result.returncode == 0 else "FAILED"
+        return result.returncode
+    finally:
+        if timed:
+            try:
+                stamp(path, stage, "end")
+                from metrics import record
+                record(run / "timing.metrics.jsonl", stage, started, status,
+                       slotMs=round((time.monotonic() - started) * 1000, 1), source=SOURCE)
+            except (OSError, ValueError, json.JSONDecodeError) as exc:
+                warn(exc)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
-    parser.add_argument("command", choices=("stamp", "show", "run", "summary"))
+    parser.add_argument("command", choices=("stamp", "show", "run", "summary", "gaps"))
     parser.add_argument("--stage")
     parser.add_argument("--event", choices=("start", "end"))
     parser.add_argument("--json", action="store_true", help="summary 输出机器可读 JSON")
@@ -169,7 +269,7 @@ def main():
                         help="run 模式执行的实际命令；记录真实起止及退出状态")
     args = parser.parse_args()
     path = args.run.resolve() / "manifest.json"
-    if not path.is_file():
+    if not path.is_file() and args.command != "run":
         print(json.dumps({"status": "BLOCKED", "reason": "缺少 manifest.json"}, ensure_ascii=False))
         return 2
     try:
@@ -177,35 +277,38 @@ def main():
             if not args.stage or not args.argv:
                 parser.error("run requires --stage and --exec COMMAND")
             command = args.argv[1:] if args.argv[:1] == ["--"] else args.argv
-            stamp(path, args.stage, "start")
-            started = time.monotonic()
-            status = "ERROR"
-            try:
-                result = subprocess.run(command, check=False)
-                status = "PASSED" if result.returncode == 0 else "FAILED"
-                return result.returncode
-            finally:
-                slot = stamp(path, args.stage, "end")
-                from metrics import record
-                record(args.run / "timing.metrics.jsonl", args.stage, started, status,
-                       slotMs=slot.get("wallMs"), source=SOURCE)
+            return run_measured(path, args.run, args.stage, command)
         if args.command == "show":
             manifest = json.loads(path.read_text(encoding="utf-8"))
             print(json.dumps(manifest.get("timing") or {}, ensure_ascii=False, indent=2))
             return 0
+        if args.command == "gaps":
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            found, completed = gaps(args.run.resolve(), manifest)
+            print(json.dumps({"status": "BLOCKED" if found else "PASSED", "gaps": found,
+                              "measured": completed}, ensure_ascii=False))
+            return 2 if found else 0
         if args.command == "summary":
             manifest = json.loads(path.read_text(encoding="utf-8"))
             report = summary(args.run.resolve(), manifest)
             if args.json:
                 print(json.dumps(report, ensure_ascii=False, indent=2))
             else:
-                print(f"{'阶段':<14}{'状态':<10}{'墙钟':>10}{'实测累计':>12}{'任务数':>8}")
+                def secs(value):
+                    return f"{value / 1000:.1f}s" if isinstance(value, (int, float)) else "unknown"
+
+                print(f"{'阶段':<14}{'状态':<10}{'墙钟':>10}{'实测累计':>10}{'worker':>10}{'空闲':>9}{'排队':>9}{'任务':>8}")
                 for row in report["stages"]:
-                    wall = f"{row['wallMs'] / 1000:.1f}s" if isinstance(row["wallMs"], (int, float)) else "unknown"
-                    seen = f"{row['observedMs'] / 1000:.1f}s" if isinstance(row["observedMs"], (int, float)) else "unknown"
-                    print(f"{row['stage']:<14}{row['status']:<10}{wall:>10}{seen:>12}{str(row['tasks']):>8}")
-                print("\n最慢阶段：" + (f"{report['slowest']['stage']} ({report['slowest']['wallMs'] / 1000:.1f}s)"
-                                   if report["slowest"] != "unknown" else "unknown"))
+                    print(f"{row['stage']:<14}{row['status']:<10}{secs(row['wallMs']):>10}{secs(row['observedMs']):>10}"
+                          f"{secs(row['workerMs']):>10}{secs(row['idleMs']):>9}{secs(row['queueMs']):>9}"
+                          f"{str(row['tasks']):>8}")
+                print(f"\n设计总耗时：{secs(report['designTotalMs'])}；"
+                      f"未覆盖（主 Agent 编排/人工等待）：{secs(report['uncoveredMs'])}")
+                for item in report["ranking"][:3]:
+                    share = item["share"] if item["share"] == "unknown" else f"{item['share']:.0%}"
+                    print(f"  最慢 {item['stage']}：{secs(item['wallMs'])}（占总耗时 {share}）")
+                if not report["ranking"]:
+                    print("最慢阶段：unknown")
             return 0
         if not args.stage or not args.event:
             parser.error("stamp 需要 --stage 和 --event")

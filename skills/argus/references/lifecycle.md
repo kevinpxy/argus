@@ -39,18 +39,18 @@ python3 lifecycle.py RUN cleanup TASK --attempt 1
 
 清理只接受脚本计划中的 taskId、正整数 attempt、精确所有权和 stopped 标记；拒绝符号链接。目录已不存在时幂等成功。源文件、回执、harness、报告与证据均不在清理范围；浏览器认证资源只有明确置于此任务临时目录、停止进程且确认不再用于恢复后才可清理。其他位置的资源保留并报告。
 
-发布与清理共用 run 锁，事件写 lifecycle.jsonl，计时写 metrics.jsonl；保留锁文件以免并发创建不同锁 inode。普通文件权限不是恶意 Worker 的沙箱：宿主必须落实独占目录及停止写入，绕过入口执行 rm 不受该程序保护。
+发布与清理共用 run 锁，事件写 lifecycle.jsonl，计时写 timing.metrics.jsonl；保留锁文件以免并发创建不同锁 inode。普通文件权限不是恶意 Worker 的沙箱：宿主必须落实独占目录及停止写入，绕过入口执行 rm 不受该程序保护。
 
 ## 统计与恢复
 
-generation.py --metrics RUN/metrics.jsonl 自动记录 validation；lifecycle.py 自动记录 publish/cleanup；jev.py --metrics RUN/metrics.jsonl 记录实际网络调用数、失败、调用前拒绝、耗时、usage 和契约错误重试数（内部不重试）。默认日志在各命令输出目录，编排时显式传统一日志路径。
+generation.py --metrics RUN/timing.metrics.jsonl 自动记录 validation；lifecycle.py 自动记录 publish/cleanup；jev.py --metrics RUN/timing.metrics.jsonl 记录实际网络调用数、失败、调用前拒绝、耗时、usage 和契约错误重试数（内部不重试）。默认日志在各命令输出目录，编排时显式传统一日志路径。
 
-宿主生成和 Playwright 执行是外部阶段，用包装器记录其真实进程耗时：
+宿主生成和 Playwright 执行是外部阶段，用 `timing.py run` 记录其真实进程耗时，汇总用 `timing.py summary`：
 
 ```sh
-python3 metrics.py --stage generation RUN/metrics.jsonl -- <生成命令及参数>
-python3 metrics.py --stage playwright RUN/metrics.jsonl -- <runner命令及参数>
-python3 metrics.py RUN/metrics.jsonl
+python3 timing.py RUN run --stage generation --exec <生成命令及参数>
+python3 timing.py RUN run --stage execution --exec <runner命令及参数>
+python3 timing.py RUN summary
 ```
 
 宿主子 Agent 无可包装命令时，在调度开始/完成的真实时间记录同结构事件。每个操作只选一个计时边界，避免父子耗时重复计入；并发事件时长求和不是总墙钟。manifest.timing 保留全流程起止时间。统计缺失为 unknown，不补零；Token 只有 provider 返回 total_tokens 时求和，缺任一调用用量则总量 unknown。宿主重试须另记 contractErrorRetries，内部零次不代表外部零次。

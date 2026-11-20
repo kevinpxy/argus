@@ -183,6 +183,42 @@ class VerifyAllTest(unittest.TestCase):
             gaps = json.loads(result.stdout)["gaps"]
             self.assertTrue(any("P0 场景未进入决策表 covered 行" in gap and "SCN-1" in gap for gap in gaps), gaps)
 
+    def test_draft_blocks_missing_explicit_prd_ac_ids(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = root / "cases"
+            (cases / "sources").mkdir(parents=True)
+            (cases / "sources/prd.txt").write_text(
+                "AC-6.1-01\t前置\t动作\t结果\nAC-6.1-02\t前置2\t动作2\t结果2\n",
+                encoding="utf-8",
+            )
+            (cases / "sources/units.json").write_text(json.dumps([
+                {"unitId": "U1", "evidenceRef": "prd.txt:1"}
+            ]), encoding="utf-8")
+            (cases / "acs.json").write_text(json.dumps([
+                {"acId": "AC-6.1-01", "text": "规则1"}
+            ]), encoding="utf-8")
+            (cases / "scenarios.json").write_text(json.dumps([
+                {"scenarioId": "SCN-1", "acIds": ["AC-6.1-01"], "priority": "P0"}
+            ]), encoding="utf-8")
+            (cases / "impact-analysis.json").write_text(json.dumps({
+                "sources": [],
+                "obligations": [{"obligationId": "OB-1", "text": "规则1", "expected": "结果1", "acIds": ["AC-6.1-01"]}],
+            }), encoding="utf-8")
+            (cases / "decision-table.json").write_text(json.dumps({
+                "schemaVersion": 1,
+                "dimensions": [{"name": "分支", "values": ["默认", "例外"]}],
+                "rows": [
+                    {"values": {"分支": "默认"}, "status": "covered", "scenarios": ["SCN-1"], "expected": "结果1"},
+                    {"values": {"分支": "例外"}, "status": "not_applicable", "reason": "本期不涉及例外路径"},
+                ],
+            }), encoding="utf-8")
+            result = subprocess.run([sys.executable, str(SCRIPT), str(root), "--draft"],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            gaps = json.loads(result.stdout)["gaps"]
+            self.assertTrue(any("AC-6.1-02" in gap and "漏抽" in gap for gap in gaps), gaps)
+
 
 if __name__ == "__main__":
     unittest.main()

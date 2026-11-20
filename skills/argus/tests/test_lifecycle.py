@@ -357,7 +357,8 @@ class LifecycleTests(unittest.TestCase):
         for result in results:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(lifecycle.execution_cases(self.run)), 2)
-        self.assertEqual(summarize(self.run / "metrics.jsonl")["stages"]["publish"]["count"], 4)
+        self.assertEqual(summarize(self.run / "timing.metrics.jsonl")["stages"]["publish"]["count"], 4)
+        self.assertEqual(summarize(self.run / "timing.metrics.jsonl")["stages"]["cleanup"]["count"], 4)
 
     def test_binding_preserves_approved_cases_and_resume_after_later_error(self):
         approved = (self.run / "cases/cases.json").read_bytes()
@@ -375,16 +376,8 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual((self.run / "cases/cases.json").read_bytes(), approved)
         self.assertEqual((self.run / "harness/tests/1.spec.ts").stat().st_mtime_ns, first)
 
-    def test_metrics_wrapper_and_unknown_costs(self):
-        log = self.run / "measured.jsonl"
-        for stage, code in (("generation", 0), ("playwright", 3)):
-            result = subprocess.run([sys.executable, "-B", str(SCRIPTS / "metrics.py"), "--stage", stage,
-                                     str(log), "--", sys.executable, "-c", f"raise SystemExit({code})"],
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, code, result.stderr)
-        report = summarize(log)
-        self.assertEqual(report["stages"]["generation"]["count"], 1)
-        self.assertIsInstance(report["stages"]["playwright"]["durationMs"], float)
+    def test_unknown_costs_stay_unknown(self):
+        report = summarize(self.run / "absent.jsonl")
         self.assertEqual(report["stages"]["jev"]["totalTokens"], "unknown")
         self.assertEqual(report["comparableReworkSeconds"], "unknown")
 

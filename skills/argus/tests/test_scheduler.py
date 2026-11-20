@@ -154,6 +154,33 @@ class SchedulerTests(unittest.TestCase):
             self.assertEqual(timing['failures'], 1)
             self.assertGreater(timing['observedMs'], 0)
 
+    def test_timing_keeps_stamped_start_and_every_queue_round(self):
+        import timing
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / "manifest.json"
+            manifest.write_text("{}")
+            timing.stamp(manifest, "generation", "start")
+            stamped = json.loads(manifest.read_text())["timing"]["generation"]["startedAt"]
+            for name, base in (("first", 1000), ("second", 5000)):
+                plan = scheduler.design_plan({"slices": [{"name": "one", "output": "one.json"}]}, "run", 1)
+                plan.update(timingRun=str(root), timingStage="generation")
+                path = root / f"{name}.json"
+                path.write_text(json.dumps(plan))
+                queue = Queue(path, root / f"{name}.state.json", root / f"{name}.leases.json")
+                claim = queue.operate("claim", worker="a", now=base)
+                queue.operate("finish", task_id="one", token=claim["token"], outcome="completed",
+                              stopped=True, evidence="ok", now=base + 10)
+            timing.stamp(manifest, "generation", "end")
+            slot = json.loads(manifest.read_text())["timing"]["generation"]
+            self.assertEqual(slot["startedAt"], "1970-01-01T00:16:40+00:00", "最早开始必须保留")
+            queues = [seg for seg in slot["segments"] if seg["key"].startswith("queue:")]
+            self.assertEqual(len(queues), 2, "两轮队列都要留下区间")
+            self.assertNotEqual(stamped, slot["startedAt"])
+            self.assertEqual(slot["source"], "timing.py")
+            self.assertIn("endedAt", slot)
+            self.assertNotIn("progress", slot)
+
     def test_queue_wait_is_measured_from_enqueue(self):
         queue = self.queue([task('one'), task('two')], generation=1)
         first = queue.operate('claim', worker='a', now=100)

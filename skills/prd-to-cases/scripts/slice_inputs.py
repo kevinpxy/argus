@@ -207,7 +207,6 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units, ou
     group_arg = f" --group {group}" if group else " --group <2~8字业务模块大类>"
     tsv_path = gen_dir / f"{tid}.rows.tsv"
     notes_path = gen_dir / f"{tid}.notes.md"
-    out_cases_path = gen_dir / tid / "1/cases.json"
 
     contract = (root / "shared-contract.md").read_text(encoding="utf-8").strip()
     quality = (root / "assertion-quality.md").read_text(encoding="utf-8").strip()
@@ -243,13 +242,9 @@ def generation_markdown(run, task, cases, scenarios, acs, obligations, units, ou
         "CASE-01\tSCN-01\t开关默认关闭\tP0\tui\t\t模型已发布|操作人已登录\tCASE-01-S1\tsetup\t打开流程模型更多设置\t\t打开入口无需断言\trun://cases/source-collection/PRD-PDF/normalized.txt:10-12\t",
         "CASE-01\t\t\t\t\t\t\tCASE-01-S2\taction\t查看「允许驳回后继续审批」开关状态\t开关展示且默认处于关闭状态\t\trun://cases/source-collection/PRD-PDF/normalized.txt:10-12\trun://cases/source-collection/PRD-PDF/normalized.txt:10-12",
         "```",
-        f"2. 写 `{tsv_path}` 与 `{notes_path}`（无待确认项写 `无`），然后依次执行：",
+        f"2. 只写 `{tsv_path}` 与 `{notes_path}`（无待确认项写 `无`；**严禁**手动创建或写入 `{tid}/<attempt>/` 子目录），然后运行一条原子命令完成校验、落盘与封存：",
         "```sh",
-        f"mkdir -p {out_cases_path.parent}",
-        f"python3 {scripts_dir / 'emit_cases.py'} --tsv {tsv_path} --ac-ids {','.join(ac_ids)}{group_arg} --check",
-        f"python3 {scripts_dir / 'emit_cases.py'} --tsv {tsv_path} --ac-ids {','.join(ac_ids)}{group_arg} --out {out_cases_path}",
-        f"cp {notes_path} {out_cases_path.parent / 'notes.md'}",
-        f"python3 {scripts_dir / 'generation.py'} {gen_dir / 'plan.json'} {gen_dir / 'state.json'} --root {gen_dir} --seal {tid} --gaps '[]'",
+        f"python3 {scripts_dir / 'emit_cases.py'} --tsv {tsv_path} --ac-ids {','.join(ac_ids)}{group_arg} --notes {notes_path} --root {gen_dir} --seal {tid}",
         "```",
         "3. 评审文案禁用词（禁止出现在 `title`/`fixtures`/`steps`/`expected` 中）：`待确认`、`确认前不采用`、`不以…作为通过条件`、`申请单号`、`造数标签`、`读回`、`第几条`、`版本号`、`接口`、`请求体`。",
         "",

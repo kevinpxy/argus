@@ -174,7 +174,7 @@ def event(run, operation, task, started, status, **details):
     with safe_path(run, "lifecycle.jsonl").open("a") as output:
         output.write(json.dumps(record, ensure_ascii=False) + "\n")
     from metrics import record as measure
-    measure(safe_path(run, "metrics.jsonl"), operation, started, status)
+    measure(safe_path(run, "timing.metrics.jsonl"), operation, started, status)
     return record
 
 

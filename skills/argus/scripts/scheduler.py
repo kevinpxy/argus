@@ -235,28 +235,33 @@ class Queue:
                 from datetime import datetime, timezone
                 stage = self.plan['timingStage']
                 manifest_path = Path(run) / 'manifest.json'
-                from timing import SOURCE, update
+                from timing import SOURCE, merge_segment, update
                 def measure(timing):
                     attempts = list(rows.values()) + state['history']
                     started = [r['startedAt'] for r in attempts if 'startedAt' in r]
                     if started:
-                        slot = {'startedAt': datetime.fromtimestamp(min(started), timezone.utc).isoformat(),
-                                'source': SOURCE, 'probe': 'scheduler.py',
-                                'queueStateRef': str(self.state_path.resolve()),
-                                'queuePlanRef': str(self.plan_path.resolve())}
+                        segment = {'startedAt': datetime.fromtimestamp(min(started), timezone.utc).isoformat()}
+                        progress = None
                         if all(r['status'] in ('completed', 'failed', 'cancelled') for r in rows.values()):
                             finished = [r['finishedAt'] for r in attempts if 'finishedAt' in r]
                             if finished:
-                                slot['endedAt'] = datetime.fromtimestamp(max(finished), timezone.utc).isoformat()
-                                slot['wallMs'] = round((max(finished) - min(started)) * 1000, 1)
+                                segment['endedAt'] = datetime.fromtimestamp(max(finished), timezone.utc).isoformat()
+                                segment['wallMs'] = round((max(finished) - min(started)) * 1000, 1)
                         elif any(r['status'] == 'running' for r in rows.values()):
                             # 进度起止：阶段仍在进行，open 标记实际完成了多少任务
-                            slot['progress'] = {'done': sum(r['status'] == 'completed' for r in rows.values()),
-                                                'total': len(rows)}
+                            progress = {'done': sum(r['status'] == 'completed' for r in rows.values()),
+                                        'total': len(rows)}
+                        refs = {'probe': 'scheduler.py', 'queueStateRef': str(self.state_path.resolve()),
+                                'queuePlanRef': str(self.plan_path.resolve())}
                         if stage == 'input':
-                            timing.setdefault(stage, {}).setdefault('queues', {})[str(self.plan_path.resolve())] = slot
-                        else:
-                            timing[stage] = slot
+                            timing.setdefault(stage, {}).setdefault('queues', {})[str(self.plan_path.resolve())] = {
+                                **segment, 'source': SOURCE, **refs, **({'progress': progress} if progress else {})}
+                            return timing[stage]
+                        # 每个队列是该阶段的一段区间：不覆盖主 Agent 已打的开始点，也不丢上一轮
+                        slot = merge_segment(timing, stage, 'queue:' + refs['queuePlanRef'], segment, **refs)
+                        slot.pop('progress', None)
+                        if progress:
+                            slot['progress'] = progress
                         return slot
                 update(manifest_path, measure)
                 if operation == 'finish':

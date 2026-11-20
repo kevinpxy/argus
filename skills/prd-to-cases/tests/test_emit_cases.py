@@ -185,6 +185,69 @@ class EmitCasesTest(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stdout)
             self.assertEqual(json.loads(out.read_text(encoding="utf-8"))[0]["review"]["group"], "驳回流程")
 
+    def test_atomic_seal_writes_cases_notes_and_receipt_in_one_command(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp).resolve()
+            cases = run / "cases"
+            (cases / "sources").mkdir(parents=True)
+            prd = cases / "sources/prd.md"
+            prd.write_text("# 审批配置 V1.0\n\n| 版本 | 日期 | 说明 |\n| --- | --- | --- |\n| V1.0 | 2026-11-19 | 初始 |\n\n1. 甲驳回。\n", encoding="utf-8")
+            (run / "manifest.json").write_text(json.dumps({"schemaVersion": 1, "runId": "r1"}), encoding="utf-8")
+            (cases / "acs.json").write_text(json.dumps([{"acId": "AC-1", "text": "开关关闭", "sourceRef": "run://cases/sources/prd.md:7-7"}]), encoding="utf-8")
+            (cases / "scenarios.json").write_text(json.dumps([{"scenarioId": "S1", "acIds": ["AC-1"], "title": "甲驳回"}]), encoding="utf-8")
+            (cases / "impact-analysis.json").write_text(json.dumps({
+                "sources": [{"sourceId": "PRD", "sourceRef": "run://cases/sources/prd.md", "sourceHash": generation.file_hash(prd)}],
+                "sourceUnits": [{"unitId": "U1", "obligationIds": ["OB-1"], "evidenceRef": "run://cases/sources/prd.md:7-7", "sourceExcerpt": "甲驳回"}],
+                "obligations": [{"obligationId": "OB-1", "acIds": ["AC-1"], "expected": "待办消失"}],
+            }), encoding="utf-8")
+            (cases / "decision-table.json").write_text(json.dumps({
+                "dimensions": [{"name": "d", "values": ["a", "b"]}],
+                "rows": [
+                    {"values": {"d": "a"}, "status": "covered", "scenarios": ["S1"], "expected": "待办消失"},
+                    {"values": {"d": "b"}, "status": "not_applicable", "reason": "不涉及该分支"},
+                ],
+            }), encoding="utf-8")
+            spec_path = run / "spec.json"
+            spec_path.write_text(json.dumps({"tasks": [
+                {"taskId": "G1", "group": "驳回流程", "scenarioIds": ["S1"], "caseIds": ["C1"]},
+            ]}), encoding="utf-8")
+            init_res = generation.init_plan(run, spec=json.loads(spec_path.read_text()), check_draft_gate=True)
+            gen_dir = Path(init_res["plan"]).parent
+
+            tsv = gen_dir / "G1.rows.tsv"
+            notes = gen_dir / "G1.notes.md"
+            notes.write_text("无待确认事项\n", encoding="utf-8")
+            # Invalid TSV must fail cleanly without creating attempt dir
+            tsv.write_text(self.sample().replace("甲驳回", "长" * 43), encoding="utf-8")
+            bad = subprocess.run([sys.executable, str(SCRIPT), "--tsv", str(tsv), "--notes", str(notes),
+                                  "--root", str(gen_dir), "--seal", "G1"], capture_output=True, text=True)
+            self.assertEqual(bad.returncode, 2, bad.stdout)
+            self.assertFalse((gen_dir / "G1/1").exists())
+
+            # TSV placed inside attempt dir must be rejected before writing
+            stray_dir = gen_dir / "G1/1"
+            stray_dir.mkdir(parents=True)
+            stray_tsv = stray_dir / "G1.rows.tsv"
+            stray_tsv.write_text(self.sample(), encoding="utf-8")
+            bad_loc = subprocess.run([sys.executable, str(SCRIPT), "--tsv", str(stray_tsv), "--notes", str(notes),
+                                      "--root", str(gen_dir), "--seal", "G1"], capture_output=True, text=True)
+            self.assertEqual(bad_loc.returncode, 2, bad_loc.stdout)
+            self.assertIn("独占输出目录", json.loads(bad_loc.stdout)["reason"])
+            stray_tsv.unlink()
+
+            # Valid TSV seals atomically in one call
+            tsv.write_text(self.sample(), encoding="utf-8")
+            ok = subprocess.run([sys.executable, str(SCRIPT), "--tsv", str(tsv), "--notes", str(notes),
+                                 "--root", str(gen_dir), "--seal", "G1"], capture_output=True, text=True)
+            self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+            payload = json.loads(ok.stdout)
+            self.assertEqual(payload["status"], "PASSED")
+            self.assertEqual(payload["attempt"], 1)
+            self.assertTrue((gen_dir / "G1/1/cases.json").is_file())
+            self.assertTrue((gen_dir / "G1/1/notes.md").is_file())
+            self.assertTrue((gen_dir / "G1/1/result.json").is_file())
+            self.assertEqual(json.loads((gen_dir / "G1/1/cases.json").read_text(encoding="utf-8"))[0]["review"]["group"], "驳回流程")
+
     def test_cheatsheet_quotes_the_script_headers_and_errors(self):
         text = (ROOT / "references/script-cheatsheet.md").read_text(encoding="utf-8")
         units = importlib.util.spec_from_file_location("source_units", ROOT / "scripts/source_units.py")
