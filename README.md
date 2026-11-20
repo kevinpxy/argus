@@ -173,6 +173,7 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 | [setup-argus](skills/setup-argus/SKILL.md) | 配置模型、目标、工作区和缺陷交付方式 |
 | [prd-rewrite](skills/prd-rewrite/SKILL.md) | 独立整理或更新需求 Markdown，保留原意、例外与来源 |
 | [prd-to-cases](skills/prd-to-cases/SKILL.md) | 冻结验收场景，生成测试用例和矩阵 |
+| [prd-to-cases-lite](skills/prd-to-cases-lite/SKILL.md) | 精简版：从 PRD 直接生成评审用例表，含独立评审，不做决策表与深度探索 |
 | [coverage-check](skills/coverage-check/SKILL.md) | 已取消。人工评审通过即接受执行 |
 | [decision-router](skills/decision-router/SKILL.md) | 使用 Jev 处理分类和语义判断 |
 | [web-e2e-test](skills/web-e2e-test/SKILL.md) | 执行 Web、H5 和 API 测试 |
@@ -201,6 +202,7 @@ skills/
   setup-argus/        环境与模型配置
   prd-rewrite/ 独立需求整理
   prd-to-cases/       场景与用例设计
+  prd-to-cases-lite/  精简版用例设计
   coverage-check/     已取消的覆盖门禁说明
   decision-router/    语义判断与路由
   web-e2e-test/       Web 和 API 测试

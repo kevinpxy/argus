@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""prd-to-cases-lite 的唯一脚本：结构检查（lint）与评审表渲染（render）。
+
+用法：
+  python3 cases_tool.py lint   <cases.json>
+  python3 cases_tool.py render <cases.json> [--out <目录>]
+
+lint 只做便宜的结构检查，不判断业务对错；业务质量由评审子 Agent 与人工评审负责。
+"""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+RESULT_OPTIONS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
+PRIORITIES = {'P0', 'P1', 'P2', 'P3'}
+EVASIVE = re.compile(r'待确认|待定|TBD|确认前|以实际为准|视情况')
+CASE_FIELDS = ('id', 'group', 'title', 'priority', 'rules', 'preconditions', 'steps', 'expected')
+
+
+def _norm(text):
+    return re.sub(r'[\s，。、,.;；：:「」“”"\'（）()]', '', str(text))
+
+
+def _strings(value):
+    return isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)
+
+
+def lint(data):
+    """返回 (errors, warnings)。errors 非空即不可出表。"""
+    errors, warnings = [], []
+    if not str(data.get('feature') or '').strip():
+        errors.append('feature: 功能名称不能为空')
+
+    rules = data.get('rules') or []
+    if not rules:
+        errors.append('rules: 需列出 PRD 中需要验证的规则条款')
+    rule_ids = set()
+    for i, rule in enumerate(rules):
+        rid = rule.get('id')
+        if not rid or not str(rule.get('text') or '').strip() or not str(rule.get('ref') or '').strip():
+            errors.append(f'rules[{i}]: id、ref（PRD 章节）、text 均不能为空')
+        if rid in rule_ids:
+            errors.append(f'rules[{i}]: 规则编号 {rid} 重复')
+        rule_ids.add(rid)
+
+    cases = data.get('cases') or []
+    if not cases:
+        errors.append('cases: 没有用例')
+    case_ids, titles, covered = set(), {}, set()
+    for i, case in enumerate(cases):
+        where = f"cases[{i}]({case.get('id', '?')})"
+        for field in CASE_FIELDS:
+            if field not in case:
+                errors.append(f'{where}: 缺少字段 {field}')
+        cid = case.get('id')
+        if cid in case_ids:
+            errors.append(f'{where}: 用例编号重复')
+        case_ids.add(cid)
+        if case.get('priority') not in PRIORITIES:
+            errors.append(f'{where}: priority 只能是 P0~P3')
+        for field in ('group', 'title'):
+            if not str(case.get(field) or '').strip():
+                errors.append(f'{where}: {field} 不能为空')
+        for field in ('steps', 'expected'):
+            if not _strings(case.get(field)):
+                errors.append(f'{where}: {field} 必须是非空字符串列表')
+        if not isinstance(case.get('preconditions'), list):
+            errors.append(f'{where}: preconditions 必须是列表（可为空）')
+        for text in case.get('expected') or []:
+            if isinstance(text, str) and EVASIVE.search(text):
+                errors.append(f'{where}: 预期「{text}」含回避判定的措辞；按工作假设写明确结果，分歧写进 questions')
+        refs = case.get('rules') or []
+        if not refs:
+            errors.append(f'{where}: rules 至少关联一条规则')
+        for ref in refs:
+            if ref not in rule_ids:
+                errors.append(f'{where}: 关联了不存在的规则 {ref}')
+            covered.add(ref)
+        key = _norm(case.get('title', ''))
+        if key and key in titles:
+            errors.append(f'{where}: 标题与 {titles[key]} 相同，合并或写出差异')
+        titles.setdefault(key, cid)
+
+    excluded = {}
+    for i, item in enumerate(data.get('outOfScope') or []):
+        if item.get('rule') not in rule_ids or not str(item.get('reason') or '').strip():
+            errors.append(f'outOfScope[{i}]: 需引用已有规则并写明不测原因')
+        excluded[item.get('rule')] = item
+    for rid in sorted(rule_ids - covered - set(excluded), key=str):
+        errors.append(f'规则 {rid} 没有用例覆盖，也没有写进 outOfScope')
+    for rid in sorted(covered & set(excluded), key=str):
+        warnings.append(f'规则 {rid} 同时有用例和 outOfScope，确认是否部分不测')
+
+    for i, q in enumerate(data.get('questions') or []):
+        for field in ('topic', 'question', 'assumption'):
+            if not str(q.get(field) or '').strip():
+                errors.append(f'questions[{i}]: {field} 不能为空')
+        for cid in q.get('cases') or []:
+            if cid not in case_ids:
+                errors.append(f'questions[{i}]: 引用了不存在的用例 {cid}')
+    return errors, warnings
+
+
+def _numbered(items):
+    return '\n'.join(f'{n}. {text}' for n, text in enumerate(items, 1))
+
+
+def deliverable_name(data):
+    version = str(data.get('version') or '').strip()
+    return f"{data['feature']}用例({version}).xlsx" if version else f"{data['feature']}用例.xlsx"
+
+
+def render_markdown(data):
+    rule_ref = {r['id']: r['ref'] for r in data['rules']}
+    lines = [f"# {data['feature']}用例", '']
+    if data.get('source'):
+        lines += [f"来源：{data['source']}" + (f"（{data['version']}）" if data.get('version') else ''), '']
+    lines += [f"用例 {len(data['cases'])} 条，规则 {len(data['rules'])} 条，待确认 {len(data.get('questions') or [])} 条。", '']
+    group = None
+    for case in data['cases']:
+        if case['group'] != group:
+            group = case['group']
+            lines += [f'## {group}', '']
+        refs = '、'.join(rule_ref.get(r, r) for r in case['rules'])
+        lines += [f"### {case['id']} {case['title']}", '', f"{case['priority']} · 需求条款：{refs}", '']
+        if case['preconditions']:
+            lines += ['**前置条件**', '', _numbered(case['preconditions']), '']
+        lines += ['**操作步骤**', '', _numbered(case['steps']), '', '**预期结果**', '', _numbered(case['expected']), '']
+    if data.get('questions'):
+        lines += ['## 待确认事项', '', '| 主题 | 问题 | 当前按此编写 | 影响用例 |', '| --- | --- | --- | --- |']
+        for q in data['questions']:
+            cells = [q['topic'], q['question'], q['assumption'], '、'.join(q.get('cases') or [])]
+            lines.append('| ' + ' | '.join(c.replace('|', '\\|').replace('\n', ' ') for c in cells) + ' |')
+        lines.append('')
+    if data.get('outOfScope'):
+        lines += ['## 本轮不测', '']
+        lines += [f"- {rule_ref.get(o['rule'], o['rule'])}：{o['reason']}" for o in data['outOfScope']]
+        lines.append('')
+    return '\n'.join(lines)
+
+
+def render_xlsx(data, path):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.worksheet.datavalidation import DataValidation
+
+    rule_ref = {r['id']: r['ref'] for r in data['rules']}
+    thin = Side(style='thin', color='BFBFBF')
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    head_fill = PatternFill('solid', fgColor='DDEBF7')
+    wrap = Alignment(wrap_text=True, vertical='top')
+
+    def sheet(ws, headers, widths, rows):
+        ws.append(headers)
+        for col, width in enumerate(widths, 1):
+            ws.column_dimensions[ws.cell(1, col).column_letter].width = width
+            cell = ws.cell(1, col)
+            cell.font, cell.fill, cell.border = Font(bold=True), head_fill, border
+            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        for row in rows:
+            ws.append(row)
+            r = ws.max_row
+            lines = max(str(v).count('\n') + 1 for v in row)
+            ws.row_dimensions[r].height = max(20, 16 * lines)
+            for col in range(1, len(headers) + 1):
+                ws.cell(r, col).alignment, ws.cell(r, col).border = wrap, border
+        ws.freeze_panes = 'A2'
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = '用例主表'
+    rows = [[c['group'], c['id'], c['title'], c['priority'], _numbered(c['preconditions']),
+             _numbered(c['steps']), _numbered(c['expected']),
+             '、'.join(rule_ref.get(r, r) for r in c['rules']), '未测试'] for c in data['cases']]
+    sheet(ws, ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果'],
+          [14, 10, 32, 7, 34, 42, 46, 14, 10], rows)
+    start = 2
+    for r in range(3, ws.max_row + 2):
+        if r > ws.max_row or ws.cell(r, 1).value != ws.cell(start, 1).value:
+            if r - 1 > start:
+                ws.merge_cells(start_row=start, start_column=1, end_row=r - 1, end_column=1)
+            start = r
+    if ws.max_row > 1:
+        dv = DataValidation(type='list', formula1='"' + ','.join(RESULT_OPTIONS) + '"', allow_blank=False)
+        ws.add_data_validation(dv)
+        dv.add(f'I2:I{ws.max_row}')
+
+    if data.get('questions'):
+        qs = wb.create_sheet('待确认事项')
+        sheet(qs, ['主题', '问题', '当前按此编写', '影响用例'], [16, 50, 46, 16],
+              [[q['topic'], q['question'], q['assumption'], '、'.join(q.get('cases') or [])]
+               for q in data['questions']])
+    wb.save(path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('command', choices=['lint', 'render'])
+    parser.add_argument('cases')
+    parser.add_argument('--out', help='render 输出目录，默认与 cases.json 同目录')
+    args = parser.parse_args(argv)
+
+    data = json.loads(Path(args.cases).read_text(encoding='utf-8'))
+    errors, warnings = lint(data)
+    for w in warnings:
+        print(f'WARN  {w}')
+    for e in errors:
+        print(f'ERROR {e}')
+    if errors:
+        print(f'FAILED：{len(errors)} 个问题，修改 cases.json 后重跑')
+        return 1
+    if args.command == 'lint':
+        print(f"OK：{len(data['cases'])} 条用例覆盖 {len(data['rules'])} 条规则")
+        return 0
+
+    out = Path(args.out) if args.out else Path(args.cases).parent
+    out.mkdir(parents=True, exist_ok=True)
+    md = out / 'cases.md'
+    md.write_text(render_markdown(data), encoding='utf-8')
+    xlsx = out / deliverable_name(data)
+    render_xlsx(data, xlsx)
+    print(f'评审表：{xlsx}\n阅读版：{md}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
