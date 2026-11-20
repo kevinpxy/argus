@@ -16,7 +16,7 @@
 | 覆盖 | `python3 <本技能>/scripts/assemble_baseline.py cover --run <runDir> --prd <相对路径> --acs cases/acs.json` |
 | 影响分析 | `python3 <本技能>/scripts/assemble_baseline.py impact --run <runDir> --prd <相对路径> --source-id <ID> --candidates <merged.json> --check`；完整校验通过后去掉 `--check` 发布 |
 | 存量枚举与分支探针 | `python3 <本技能>/scripts/subtype_probe.py <runDir> --scan`（扫描引用源码中的分支枚举）与 `--verify`（对照 `<runDir>/baseline` 核验 `subtypes.json`） |
-| 决策表（分母门禁） | `python3 <本技能>/scripts/decision_table.py check <runDir>`，不通过不派发探索 |
+| 决策表（分母门禁） | `python3 <本技能>/scripts/decision_table.py check <runDir>`，探索完成后、场景冻结前跑，不通过不冻结场景 |
 | 决策表展开组合矩阵 | `python3 <本技能>/scripts/decision_table.py expand <runDir>`，用例合并后跑，写出 `coverage-matrix.json` 和 `assumptions.md` |
 | 探索任务包 | `python3 <本技能>/scripts/generation.py packet --task <taskId> --plan <plan.json> --baseline <基线工作树> --run <runDir> --prd <相对路径> --source-id <ID> --out cases/exploration/packets/<taskId>.json` |
 | 探索回执自检 | 任务包里的 `checkCommand`（`merge_impact_candidates.py --task <taskId> --check <回执> --packet <任务包>`） |
