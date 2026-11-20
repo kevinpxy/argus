@@ -172,19 +172,12 @@ class Gate:
             self.gaps.extend(f"{name}: {gap}" for gap in result["gaps"])
         self.presentation_delivery()
         self._formal_verification()
-        from datetime import datetime
-        from timing import gaps as timing_gaps
-        for gap in timing_gaps(self.run_dir, self.manifest or {})[0]:
-            self.gaps.append(gap)
         mode = resolve_exploration_mode(self.run_dir, self.manifest)
         raw_mode = (self.manifest or {}).get("explorationMode")
         if raw_mode is not None:
             self.need(raw_mode in EXPLORATION_MODES, f"manifest.explorationMode 非法：{raw_mode!r}（仅支持 none/light/deep）")
-        required_stages = (
-            ("input", "generation", "presentation") if mode == "none"
-            else ("input", "exploration", "generation", "presentation") if mode == "light"
-            else ("input", "exploration", "generation", "evidence", "presentation")
-        )
+        # 计时只用于耗时分析，缺失即「耗时未知」，不决定用例能否交付；耗时由报告门禁核对。
+        # 分片留有领取队列回执时，仍核对任务齐全、产物属于本轮且全部完成。
         round_id = str(((self.manifest or {}).get("presentation") or {}).get("round", "1"))
         pres_receipt = read_json(self.run_dir / f"cases/presentation/{round_id}/receipt.json") or {}
         pres_from_cases = isinstance(pres_receipt, dict) and pres_receipt.get("mode") == "from_cases"
@@ -192,77 +185,67 @@ class Gate:
             queued_stages = ("exploration", "generation") if mode == "deep" else ("generation",)
         else:
             queued_stages = ("exploration", "generation", "presentation") if mode == "deep" else ("generation", "presentation")
-        for stage in required_stages:
-            slot = (self.manifest or {}).get("timing", {}).get(stage, {})
+        for stage in queued_stages:
+            slot = (self.manifest or {}).get("timing", {}).get(stage) or {}
+            queue_ref = slot.get("queueStateRef")
+            queue_plan_ref = slot.get("queuePlanRef")
+            if not (queue_ref and queue_plan_ref):
+                continue
             try:
-                start = datetime.fromisoformat(slot["startedAt"])
-                end = datetime.fromisoformat(slot["endedAt"])
-                self.need(end > start, f"{stage} 计时必须覆盖实际工作区间")
-                if stage in queued_stages:
-                    queue_ref = slot.get("queueStateRef")
-                    queue_plan_ref = slot.get("queuePlanRef")
-                    self.need(bool(queue_ref and queue_plan_ref), f"{stage} 缺少实际领取队列计时证据")
-                    if queue_ref and queue_plan_ref:
-                        queue_path = Path(queue_ref).resolve()
-                        plan_path = Path(queue_plan_ref).resolve()
-                        if not self.need(queue_path.is_relative_to(self.run_dir) and plan_path.is_relative_to(self.run_dir),
-                                         f"{stage} 队列证据必须在本 run"):
+                queue_path = Path(queue_ref).resolve()
+                plan_path = Path(queue_plan_ref).resolve()
+                if not self.need(queue_path.is_relative_to(self.run_dir) and plan_path.is_relative_to(self.run_dir),
+                                 f"{stage} 队列证据必须在本 run"):
+                    continue
+                queue = read_json(queue_path) or {}
+                plan = read_json(plan_path) or {}
+                self.need(queue.get("planHash") == digest(plan), f"{stage} 队列计划不一致")
+                self.need(plan.get("runId") == self.manifest.get("runId")
+                          and plan.get("timingStage") == stage,
+                          f"{stage} 队列不属于本 run/阶段")
+                round_id = str((self.manifest.get("presentation") or {}).get("round", "1"))
+                gen_info = (self.manifest.get("generation") or {}) if isinstance(self.manifest, dict) else {}
+                gen_plan_ref = gen_info.get("planRef") or gen_info.get("planPath") or "cases/generation/plan.json"
+                source_ref = ("cases/exploration/plan.json" if stage == "exploration" else
+                              gen_plan_ref if stage == "generation" else
+                              f"cases/presentation/{round_id}/plan.json")
+                source = read_json(safe_path(self.run_dir, source_ref)) or {}
+                from scheduler import design_plan
+                expected_plan = design_plan(source, self.manifest.get("runId"),
+                                            plan.get("generationConcurrency"))
+                self.need(plan.get("inputHash") == digest(source)
+                          and plan.get("tasks") == expected_plan["tasks"],
+                          f"{stage} 队列与当前分片计划不一致")
+
+                task_rows = queue.get("tasks") or {}
+                self.need(set(task_rows) == {task["taskId"] for task in expected_plan["tasks"]},
+                          f"{stage} 队列回执任务集合不一致")
+                if stage in ('generation', 'presentation'):
+                    # shortcut: mtime rejects stale outputs, not rewritten ones; use host execution receipts for provenance.
+                    output_root = safe_path(self.run_dir, source_ref).parent
+                    for task in expected_plan['tasks']:
+                        row = task_rows.get(task['taskId'], {})
+                        if row.get('status') != 'completed':
                             continue
-                        queue = read_json(queue_path) or {}
-                        plan = read_json(plan_path) or {}
-                        self.need(queue.get("planHash") == digest(plan), f"{stage} 队列计划不一致")
-                        self.need(plan.get("runId") == self.manifest.get("runId")
-                                  and plan.get("timingStage") == stage,
-                                  f"{stage} 队列不属于本 run/阶段")
-                        round_id = str((self.manifest.get("presentation") or {}).get("round", "1"))
-                        gen_info = (self.manifest.get("generation") or {}) if isinstance(self.manifest, dict) else {}
-                        gen_plan_ref = gen_info.get("planRef") or gen_info.get("planPath") or "cases/generation/plan.json"
-                        source_ref = ("cases/exploration/plan.json" if stage == "exploration" else
-                                      gen_plan_ref if stage == "generation" else
-                                      f"cases/presentation/{round_id}/plan.json")
-                        source = read_json(safe_path(self.run_dir, source_ref)) or {}
-                        from scheduler import design_plan
-                        expected_plan = design_plan(source, self.manifest.get("runId"),
-                                                    plan.get("generationConcurrency"))
-                        self.need(plan.get("inputHash") == digest(source)
-                                  and plan.get("tasks") == expected_plan["tasks"],
-                                  f"{stage} 队列与当前分片计划不一致")
-
-                        task_rows = queue.get("tasks") or {}
-                        self.need(set(task_rows) == {task["taskId"] for task in expected_plan["tasks"]},
-                                  f"{stage} 队列回执任务集合不一致")
-                        if stage in ('generation', 'presentation'):
-                            # shortcut: mtime rejects stale outputs, not rewritten ones; use host execution receipts for provenance.
-                            output_root = safe_path(self.run_dir, source_ref).parent
-                            for task in expected_plan['tasks']:
-                                row = task_rows.get(task['taskId'], {})
-                                if row.get('status') != 'completed':
-                                    continue
-                                for output in task['outputs']:
-                                    if stage == 'generation':
-                                        tid, name = output.split('/', 1)
-                                        path = safe_path(output_root, f"{tid}/{row.get('attempt')}/{name}")
-                                    else:
-                                        path = safe_path(self.run_dir, output)
-                                    self.need(path.is_file() and path.stat().st_mtime >= row['startedAt'],
-                                              f"{stage} 分片产物缺失或早于领取：{task['taskId']} / {output}")
-                        rows = list(task_rows.values())
-                        self.need(bool(rows) and all(row.get("status") == "completed" for row in rows),
-                                  f"{stage} 队列尚未全部完成")
-                        if rows:
-                            attempts = rows + (queue.get("history") or [])
-                            self.need(abs(start.timestamp() - min(row.get("startedAt", 0) for row in attempts)) <= 0.000001
-                                      and abs(end.timestamp() - max(row.get("finishedAt", 0) for row in attempts)) <= 0.000001,
-                                      f"{stage} 时间与实际领取/回收不一致")
-                        if slot.get("boundary") in ("claimed", "reclaimed"):
-                            origin = slot.get("claim" if slot["boundary"] == "claimed" else "reclaim") or {}
-                            known = {task["taskId"] for task in expected_plan["tasks"]}
-                            self.need(origin.get("task") in known and type(origin.get("attempt")) is int
-                                      and bool(origin.get("worker")),
-                                      f"{stage} 阶段边界未由实际任务领取打开/收尾")
-
+                        for output in task['outputs']:
+                            if stage == 'generation':
+                                tid, name = output.split('/', 1)
+                                path = safe_path(output_root, f"{tid}/{row.get('attempt')}/{name}")
+                            else:
+                                path = safe_path(self.run_dir, output)
+                            self.need(path.is_file() and path.stat().st_mtime >= row['startedAt'],
+                                      f"{stage} 分片产物缺失或早于领取：{task['taskId']} / {output}")
+                rows = list(task_rows.values())
+                self.need(bool(rows) and all(row.get("status") == "completed" for row in rows),
+                          f"{stage} 队列尚未全部完成")
+                if slot.get("boundary") in ("claimed", "reclaimed"):
+                    origin = slot.get("claim" if slot["boundary"] == "claimed" else "reclaim") or {}
+                    known = {task["taskId"] for task in expected_plan["tasks"]}
+                    self.need(origin.get("task") in known and type(origin.get("attempt")) is int
+                              and bool(origin.get("worker")),
+                              f"{stage} 阶段边界未由实际任务领取打开/收尾")
             except (KeyError, ValueError, TypeError):
-                self.gaps.append(f"{stage} 缺少有效开始/结束时间")
+                self.gaps.append(f"{stage} 队列回执无法解析")
 
     # --- 门禁二：并行调度 ---
     def dispatch(self) -> None:

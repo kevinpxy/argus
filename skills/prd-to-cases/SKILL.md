@@ -100,7 +100,7 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 
 - 先通过 dispatch，来源和影响回执未变则复用。
 - 生成回执里的未覆盖义务，以及没有场景或没有用例的验收标准：原文和预期已经写明的，只为这些 ID 追加生成。预期不明、冲突或 needs_clarification 不编造，写入待确认事项。
-- 出表前运行 `decision_table.py expand <runDir>` 重建覆盖矩阵，再运行 `python3 <本目录>/scripts/verify_all.py <runDir> --cases`。覆盖检查核对编号规则行→来源单元→义务→AC→场景→带断言用例，以及组合矩阵与决策表的一致性、适用维度、二维组合定论、取值代表和 `out_of_scope` 签署。规则义务与组合矩阵按 5:3 计算综合覆盖率，两项和综合的默认阈值均为 0.9，可在 `argus-model.json` 的 `coverage` 中设置。矩阵分母只扣 `not_applicable`，`out_of_scope` 和 `unknown` 计为未覆盖。待确认组合按 [待确认事项契约](references/pending-items.md) 提示。量词和集合预期按来源核对，口径未定写入待确认事项。发现缺口时补用例、补矩阵格，或将未关联来源单元的编号条款写入 `cases/rule-coverage.json`（`covered_elsewhere`、`duplicate`、`not_applicable`、`out_of_scope` 均需理由）。
+- 出表前运行 `decision_table.py expand <runDir>` 重建覆盖矩阵，再运行 `python3 <本目录>/scripts/verify_all.py <runDir> --cases`。覆盖检查核对编号规则行→来源单元→义务→AC→场景→带断言用例，以及组合矩阵与决策表的一致性、适用维度、二维组合定论、取值代表和 `out_of_scope` 签署。规则义务与组合矩阵按 5:3 计算综合覆盖率，两项默认阈值均为 0.9；综合阈值仅在显式配置得比两项更严格时才单独判定，可在 `argus-model.json` 的 `coverage` 中设置。矩阵分母只扣 `not_applicable`，`out_of_scope` 和 `unknown` 计为未覆盖。待确认组合按 [待确认事项契约](references/pending-items.md) 提示。量词和集合预期按来源核对，口径未定写入待确认事项。发现缺口时补用例、补矩阵格，或将未关联来源单元的编号条款写入 `cases/rule-coverage.json`（`covered_elsewhere`、`duplicate`、`not_applicable`、`out_of_scope` 均需理由）。
 - **历史对比按需执行。** 「新建 runId」「重新生成用例」只走本轮门禁。用户明确要求版本对比或保留已评审回归场景时，合并后在 `verify_all.py --cases` 加 `--previous <指定历史评审表.xlsx>`。用户未指定版本时用 `--latest-approved` 选择同项目、同功能最近一份人工评审通过的表。找不到时报告基线缺失，由用户指定对比版本。
 - 对比时读历史表的完整前置、步骤和预期（含「（续）」行），对照本轮 `cases.json` 的条件、操作及断言。同标题也检查业务内容。把独立的覆盖判断集中提交 Jev，结合表格行、本轮 caseId 和断言核实。将新增、已保留、缺失和冲突写入 `cases/history-diff.md`，列出历史表路径、对应证据和处置。脚本的 `historyDiff` 只提示标题差异，历史对比独立于覆盖评分和阶段门禁。遗漏本轮义务或用户明确要求保留的回归场景时，按本轮覆盖规则补齐。规则冲突或证据不足时列入待确认事项。
 - 对照 AC 的 Given/Then 核对测试数据、步骤和断言；原文明确的遗漏补齐。未知、冲突或影响探索发现但未解决的问题写入待确认事项供人工评审，不编造预期。已有实现与规则冲突写观察，不改成正确预期。
@@ -124,7 +124,7 @@ Must/校验行指：表头含必填、校验或 Must 且单元格为「是」，
 
 ## 完成条件
 
-交付前必须运行 `python3 <本技能>/../argus/scripts/phase_gate.py <runDir> --phase design --complete`；它通过后才写 design_completed。严禁在 `runDir` 自建批量生成脚本（如 `scripts/build_cases.py`）绕过分片、去重或门禁，也不得手工改写 `manifest.json` 冒充完成；最终交付时须附上该命令的实际 `PASSED` 输出。用例及评审表派发使用 scheduler.prepare/claim/finish，领取和回收自动记录计时。输入与影响探索仍在真实开始/结束边界 stamp；缺失就记 unknown 并保持未完成，不在结束后补打。仅设计终点不要求人工批准、页面地图或 runner discovery。
+交付前必须运行 `python3 <本技能>/../argus/scripts/phase_gate.py <runDir> --phase design --complete`；它通过后才写 design_completed。严禁在 `runDir` 自建批量生成脚本（如 `scripts/build_cases.py`）绕过分片、去重或门禁，也不得手工改写 `manifest.json` 冒充完成；最终交付时须附上该命令的实际 `PASSED` 输出。用例及评审表派发使用 scheduler.prepare/claim/finish，领取和回收自动记录计时。输入与影响探索仍在真实开始/结束边界 stamp；缺失就记 unknown，不在结束后补打。计时只用于耗时分析，缺失不阻断用例交付；分片的领取回执仍须齐全且属于本轮。仅设计终点不要求人工批准、页面地图或 runner discovery。
 
 - 完成：每个场景可追到已确认的 PRD、业务规则或影响义务，全部必需用例有有效断言，范围内义务预期明确且影响门禁通过，`coverage_check.py`、`assertion_check.py` 和 `notes_check.py`（含跨模块 `handoffs` 闭环校验）无未处置缺口，规则-义务、组合矩阵和综合覆盖率均达标，JSON 与人工评审表一致。`deliverables/` 中恰有一个命名评审表且与 `cases/cases.xlsx` 同字节。
 - 源变更后旧映射失效。

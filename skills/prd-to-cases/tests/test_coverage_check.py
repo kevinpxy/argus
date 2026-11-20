@@ -598,3 +598,29 @@ class PhaseGateWiringTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CoverageScoreThresholdTest(unittest.TestCase):
+    def setUp(self):
+        from coverage_check import DEFAULT_THRESHOLDS, coverage_report
+        self.report = coverage_report
+        self.defaults = dict(DEFAULT_THRESHOLDS)
+
+    def stats(self, covered, total):
+        return {"total": total, "notApplicable": 0, "covered": covered}
+
+    def test_both_parts_exactly_at_threshold_pass(self):
+        report = self.report(0.9, self.stats(9, 10), self.defaults)
+        self.assertEqual(report["gaps"], [])
+
+    def test_score_is_not_a_separate_gate_when_not_stricter_than_parts(self):
+        report = self.report(0.8, self.stats(10, 10), self.defaults)
+        self.assertEqual(len(report["gaps"]), 1)
+        self.assertIn("规则", report["gaps"][0])
+        self.assertNotIn("综合", report["gaps"][0])
+
+    def test_stricter_score_threshold_still_blocks(self):
+        limits = dict(self.defaults, score=0.95)
+        report = self.report(0.92, self.stats(92, 100), limits)
+        self.assertTrue(any("综合" in gap for gap in report["gaps"]))
+        self.assertEqual(self.report(0.95, self.stats(95, 100), limits)["gaps"], [])

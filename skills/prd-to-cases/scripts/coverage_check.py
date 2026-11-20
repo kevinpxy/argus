@@ -409,9 +409,11 @@ def coverage_report(rule_ratio, stats, limits):
     weight = sum(part[2] for part in parts)
     score = sum(ratio * share for _, ratio, share, _ in parts) / weight if weight else 0.0
     gaps = []
+    # 浮点加权会把 0.9/0.9 算成 0.8999…；比较前取整，避免临界值误判。
     short = [f'{PART_LABELS[key]} {ratio:.0%}（要求 {limit:.0%}）'
-             for key, ratio, _, limit in parts if ratio < limit]
-    if score < limits['score']:
+             for key, ratio, _, limit in parts if round(ratio, 6) < limit]
+    # 加权平均不低于最小分项：综合阈值不高于各分项阈值时它不新增判断，只在显式更严格时生效。
+    if limits['score'] > min(part[3] for part in parts) and round(score, 6) < limits['score']:
         short.append(f'综合 {score:.0%}（要求 {limits["score"]:.0%}）')
     if short:
         gaps.append('覆盖率未达阈值：' + ' / '.join(short))

@@ -66,14 +66,23 @@ class DesignCompletionTest(unittest.TestCase):
             gate = phase_gate.Gate(run)
             gate.design()
             self.assertTrue(any("presentation 分片产物缺失或早于领取" in gap for gap in gate.gaps))
+            os.utime(run / "one.json", None)
+            # 计时缺失或记为 unknown 只代表耗时未知，不阻断用例交付。
             for stage in ("input", "exploration", "generation", "evidence", "presentation"):
-                with self.subTest(missing_probe=stage):
-                    manifest["timing"][stage].pop("source")
-                    (run / "manifest.json").write_text(json.dumps(manifest))
-                    gate = phase_gate.Gate(run)
-                    gate.design()
-                    self.assertTrue(any(gap.startswith(f"{stage} 无计时探针记录") for gap in gate.gaps))
-                    manifest["timing"][stage]["source"] = SOURCE
+                with self.subTest(missing_timing=stage):
+                    saved = manifest["timing"][stage]
+                    for slot in ({k: v for k, v in saved.items() if k not in ("source", "startedAt", "endedAt")},
+                                 {"status": "unknown", "reason": "未测"}):
+                        manifest["timing"][stage] = slot
+                        (run / "manifest.json").write_text(json.dumps(manifest))
+                        gate = phase_gate.Gate(run)
+                        gate.design()
+                        self.assertEqual(gate.gaps, [])
+                    manifest["timing"][stage] = saved
+            # 去掉全部时间戳后，分片队列回执的完整性仍须核对。
+            for slot in manifest["timing"].values():
+                for key in ("source", "startedAt", "endedAt"):
+                    slot.pop(key, None)
             (run / "manifest.json").write_text(json.dumps(manifest))
             state_path = run / "generation.state.json"
             state = json.loads(state_path.read_text())
