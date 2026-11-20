@@ -10,7 +10,9 @@ from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 
-from host_config import configure, host_agent_slots, inspect_config, load_override, project_settings, runtime_overrides, workspace_paths
+from config_schema import load_override, project_settings, runtime_overrides
+from discovery import host_agent_slots, inspect_config
+from workspace import configure, workspace_paths
 
 
 class RunIdTests(unittest.TestCase):
@@ -386,7 +388,7 @@ class ParallelConfigTests(unittest.TestCase):
             self.assertEqual(validator(good)['execution'], good['execution'])
 
     def test_no_implicit_workers_and_override_precedence(self):
-        from host_config import initial_config
+        from config_schema import initial_config
         self.assertNotIn('workers', initial_config()['execution'])
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
