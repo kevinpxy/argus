@@ -195,7 +195,7 @@ def _auto_stamp_input(anchor, event):
         pass
 
 
-def prepare(source, source_id, out, max_chars, max_blocks=40):
+def prepare(source, source_id, out, max_chars, max_blocks=40, slots=None):
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', source_id) or max_chars < 1 or max_blocks < 1:
         raise ValueError('source-id 须为安全标识，max-chars 与 max-blocks 须为正整数')
     source = source.resolve()
@@ -246,6 +246,8 @@ def prepare(source, source_id, out, max_chars, max_blocks=40):
                 and len(slices[-2]) + len(slices[-1]) <= max_blocks
                 and prev_chars + tail_chars <= max_chars):
             slices[-2].extend(slices.pop())
+    if slots is not None and len(slices) > slots:
+        slices = pack_slices(slices, slots, max_chars, max_blocks)
     tasks = []
     for number, group in enumerate(slices, 1):
         task_id = f'{source_id}-extract-{number:03d}'
@@ -362,6 +364,22 @@ def merge(root, run, task_id=None):
             'questionCount': len(questions)}
 
 
+def pack_slices(slices, slots, max_chars, max_blocks):
+    """Merge adjacent heading slices toward full waves of host slots, never past the size limits."""
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'argus/scripts'))
+    from slots import effective_slots, pack
+
+    slots = effective_slots(slots)
+    chars = [sum(len(block['text']) for block in group) for group in slices]
+    for cap in (-(-sum(chars) // slots), max_chars):  # one full wave first, then fewest full waves
+        merged = [[block for i in indexes for block in slices[i]] for indexes in pack(chars, slots, cap)]
+        if all(sum(len(block['text']) for block in group) <= max_chars and len(group) <= max_blocks
+               for group in merged):
+            return merged if len(merged) < len(slices) else slices
+    return slices
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
@@ -374,6 +392,7 @@ def main():
     command.add_argument('--out-dir', type=Path, required=True)
     command.add_argument('--max-chars', type=int, default=8000)
     command.add_argument('--max-blocks', type=int, default=40)
+    command.add_argument('--slots', type=int, help='宿主子 Agent 有效槽位；给出时把相邻小片合并到整波，不超过 max-chars/max-blocks')
     command = commands.add_parser('merge')
     command.add_argument('--out-dir', type=Path, required=True)
     command.add_argument('--run', type=Path, required=True)
@@ -386,7 +405,7 @@ def main():
         if args.command == 'select':
             result = select_sources(json.loads(args.config.read_text(encoding='utf-8')), args.run.resolve())
         else:
-            result = prepare(args.input, args.source_id, args.out_dir.resolve(), args.max_chars, args.max_blocks) if args.command == 'prepare' else merge(args.out_dir.resolve(), args.run.resolve(), getattr(args, 'task', None))
+            result = prepare(args.input, args.source_id, args.out_dir.resolve(), args.max_chars, args.max_blocks, args.slots) if args.command == 'prepare' else merge(args.out_dir.resolve(), args.run.resolve(), getattr(args, 'task', None))
     except (OSError, ValueError, KeyError, TypeError, ImportError, subprocess.CalledProcessError, zipfile.BadZipFile, ET.ParseError) as exc:
         parser.exit(2, f'BLOCKED: {exc}\n')
     print(json.dumps(result, ensure_ascii=False))

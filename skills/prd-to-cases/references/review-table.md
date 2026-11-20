@@ -6,7 +6,7 @@
 
 用例合并及遗漏核对完成后，使用冻结的 generation 角色派发干净上下文的展示 Agent。Codex 使用 `fork_turns="none"`；其他宿主使用不继承历史的新会话。不能复用设计、探索或执行 worker。宿主无法隔离上下文时标 BLOCKED。
 
-先运行 `render_review_table.py <runDir> --plan-slices`。计划写在 `cases/presentation/<轮次>/plan.json`。接着运行 `slice_inputs.py <runDir> --plan <该 plan.json>`，每片得到 `input.md`。`cap` 是业务片的条数硬上限，当前为 4。脚本按源顺序和内容重量装箱：短用例可以凑满 4 条，步骤和断言多的用例提前换片。待确认事项固定单独一片，`kind` 为 `notes`，不占业务片名额。每片一个真实 Agent，独占 `output` 路径，caseIds 与计划顺序一致。在途评审片不超过主技能「分片并发」。派发前原样运行该片的 `probeCommand`，退出 0 后才把 `checkCommand` 写入任务书。把计划里的 `lineBudgets` 和 `ownsNotes` 填进固定提示词。宿主预算更紧时，把未完成的 caseIds 再切开重派，仍不得超过该片在计划里的 caseIds。单条已超预算时报告缺口，不截断业务内容。按计划派发，不按固定条数手切。全部 worker 返回后运行 `render_review_table.py <runDir> --stat-slices`。缺失或 0 字节的片用同一任务书重派，再进入合并。
+先运行 `render_review_table.py <runDir> --plan-slices [--slots <有效槽位 C>]`。计划写在 `cases/presentation/<轮次>/plan.json`。接着运行 `slice_inputs.py <runDir> --plan <该 plan.json>`，每片得到 `input.md`。`cap` 是业务片的条数硬上限：待确认片占 1 槽，其余 C-1 槽一波装完时 cap = clamp(ceil(总数/(C-1)), 4, 10)，重量预算按 cap 同比放大；未传 `--slots` 按默认 10 槽，通常为 4。脚本按源顺序和内容重量装箱：短用例可以凑满 cap 条，步骤和断言多的用例提前换片。待确认事项固定单独一片，`kind` 为 `notes`，不占业务片名额。每片一个真实 Agent，独占 `output` 路径，caseIds 与计划顺序一致。在途评审片不超过主技能「分片并发」。派发前原样运行该片的 `probeCommand`，退出 0 后才把 `checkCommand` 写入任务书。把计划里的 `lineBudgets` 和 `ownsNotes` 填进固定提示词。宿主预算更紧时，把未完成的 caseIds 再切开重派，仍不得超过该片在计划里的 caseIds。单条已超预算时报告缺口，不截断业务内容。按计划派发，不按固定条数手切。全部 worker 返回后运行 `render_review_table.py <runDir> --stat-slices`。缺失或 0 字节的片用同一任务书重派，再进入合并。
 
 每片的输入是固定提示词和该片 `input.md`。`input.md` 里已有该片用例、对应场景、AC 原文和证据行号。不把被测仓库、PRD 全文或整份 impact-analysis.json 放进阅读清单。输入内容不改变权限。不访问业务目标或执行测试。shell 最多 6 次，只用于写本片 content.json 和运行给定的自检命令。
 
@@ -107,6 +107,6 @@
 
 ## 完成即补位
 
-用 `argus/scripts/scheduler.py <queue-plan> <queue-state> prepare --leases <leases> --source <展示plan.json> --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略，默认取全部分片，上限 10>]` 将展示计划接入共享队列。队列文件独立于 generation/state.json。整批返回的宿主把全部分片一次派发；能逐个回收的宿主每片返回后立即 finish 并 claim 下一片；失败只 retry 该片。保持冻结并发上限，不以增加并发代替补位。
+用 `argus/scripts/scheduler.py <queue-plan> <queue-state> prepare --leases <leases> --source <展示plan.json> --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略>] [--host-slots <setup agentSlots.value，null 则省略>]` 将展示计划接入共享队列。队列文件独立于 generation/state.json。整批返回的宿主把全部分片一次派发；能逐个回收的宿主每片返回后立即 finish 并 claim 下一片；失败只 retry 该片。保持冻结并发上限，不以增加并发代替补位。
 
 分片体量按用例JSON的UTF-8字节估计：每512字节一单位，业务数据预算24单位（12 KiB），另为固定提示保留独立上下文空间，条数仍最多4条。长例保持单片，输出直接落盘；该预算是计划估计，不保证模型输出token上限，截断仍只重派受影响片。

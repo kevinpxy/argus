@@ -15,6 +15,7 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
 from generation import digest, require, path_names
 from execution import conflicts
+from slots import DEFAULT_SLOTS, effective_slots
 
 
 def positive(value):
@@ -312,15 +313,12 @@ def performance(plan, snapshot):
     return {'platforms': result, 'note': 'Occupied time includes LLM/tool waits; costs and idle time require host telemetry.'}
 
 
-DEFAULT_DESIGN_CONCURRENCY = 10
+DEFAULT_DESIGN_CONCURRENCY = DEFAULT_SLOTS
 
 
 def design_plan(source, run_id, concurrency=None, host_slots=None, budget_concurrency=None):
     """Adapt isolated design tasks; unset limits dispatch every ready task up to the default cap."""
-    limits = [value for value in (concurrency, host_slots, budget_concurrency) if value is not None]
-    require(all(type(value) is int and value > 0 for value in limits),
-            'positive concurrency or host slots required')
-    limits = limits or [DEFAULT_DESIGN_CONCURRENCY]
+    slots = effective_slots(concurrency, host_slots, budget_concurrency)
     rows = source.get('slices') or source.get('tasks') or []
     tasks = []
     exploration = bool(rows) and all('objectIds' in row for row in rows)
@@ -340,7 +338,7 @@ def design_plan(source, run_id, concurrency=None, host_slots=None, budget_concur
                       **({'blockIds': row['blockIds'], 'inputs': [row['packet']]} if extraction else {}),
                       'retrySafe': True, 'maxAttempts': 3})
     plan = {'schemaVersion': 1, 'runId': run_id, 'inputHash': digest(source),
-            'generationConcurrency': min(limits + [len(tasks)]), 'executionConcurrency': 1, 'tasks': tasks}
+            'generationConcurrency': min(slots, len(tasks)), 'executionConcurrency': 1, 'tasks': tasks}
     if host_slots is not None or budget_concurrency is not None or concurrency is not None:
         plan['generationPlanning'] = {'hostSlots': host_slots, 'budgetConcurrency': budget_concurrency,
                                       'configuredLimit': concurrency}

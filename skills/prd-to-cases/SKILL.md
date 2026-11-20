@@ -17,7 +17,7 @@ description: Generates reviewable test cases from requirements, or imports exist
 
 ## 分片并发
 
-输入提取、影响探索、用例生成和评审分片分别按「就绪独立任务数、配置的并发上限（默认 10）」的最小值一次性派发，能逐个回收的宿主完成即补位，整批返回的宿主按[统一派发规则](../argus/references/scheduling.md#所有子-agent-的派发规则)整批派发；共用宿主槽位时合计占用不能超限。保留 dependsOn、独占输出和资源互斥，实际槽位不足时记录等待原因。生成任务的 caseIds 不超过 4 个，超出先拆开再冻结计划；拆分后任务数超过并发上限时，按体量合并相邻短任务并均衡，不留零星末批。评审分片仍按脚本的条数和体量上限切，不把多片合成一片。代码探索按 [探索分级路由](references/impact-exploration.md#2-决定探索方式) 选择 `none`（纯 PRD）、`light`（默认，1~2 分钟定向摸底既有规则与跨模块影响）或 `deep`（存量核心链路/并发/状态机深度六维探索）；页面与接口路径定位统一后移至第 4.2 阶段脚本生成前，不在设计阶段强制产出前后端证据包。按工作量平衡分片，不等待整批最慢任务。
+输入提取、影响探索、用例生成和评审分片分别按「就绪独立任务数、有效槽位 C」的最小值一次性派发（C = min(配置并发, setup `agentSlots.value`, 预算)，默认 10，见[统一派发规则](../argus/references/scheduling.md#所有子-agent-的派发规则)），能逐个回收的宿主完成即补位，整批返回的宿主按[统一派发规则](../argus/references/scheduling.md#所有子-agent-的派发规则)整批派发；共用宿主槽位时合计占用不能超限。保留 dependsOn、独占输出和资源互斥，实际槽位不足时记录等待原因。生成任务的 caseIds 上限随 C 变化（clamp(ceil(总数/C), 4, 10)），由 `generation.py init-plan --host-slots` 按此切出最少任务，一波装不下时补满整波，不留零星末批。评审分片按 `--plan-slices --slots <C>` 的条数和体量上限切（待确认片占 1 槽），不把多片合成一片。代码探索按 [探索分级路由](references/impact-exploration.md#2-决定探索方式) 选择 `none`（纯 PRD）、`light`（默认，1~2 分钟定向摸底既有规则与跨模块影响）或 `deep`（存量核心链路/并发/状态机深度六维探索）；页面与接口路径定位统一后移至第 4.2 阶段脚本生成前，不在设计阶段强制产出前后端证据包。按工作量平衡分片，不等待整批最慢任务。
 
 ## 一次写对
 

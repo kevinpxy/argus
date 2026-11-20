@@ -53,6 +53,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'argus/scri
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from case_contract import defensive_expectation_match
 from notes_check import PENDING_DISPOSITIONS, duplicate_pending_note_gaps
+from slots import CASE_SHARD_CEILING, effective_slots, shard_cap
 
 RESULTS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
 HEAD_MAIN = ['场景名称', '用例标题', '前置条件', '操作步骤', '预期结果', '测试结果']
@@ -289,7 +290,8 @@ def slice_commands(run_dir, round_id, output_rel, case_ids, kind):
     return shlex.join(argv), shlex.join(argv + ['--parse-only'])
 
 
-def write_slice_plan(run_dir, round_id):
+def write_slice_plan(run_dir, round_id, slots=None):
+    """notes 片占一个槽位；业务片按剩余槽位放大条数与重量上限，让整轮评审尽量一波派完。"""
     if not re.fullmatch(r'[A-Za-z0-9_-]+', round_id):
         raise ValueError('展示轮次无效')
     cases = json.loads((run_dir / 'cases/cases.json').read_text(encoding='utf-8'))
@@ -301,8 +303,12 @@ def write_slice_plan(run_dir, round_id):
         if gate_gaps:
             preview = '\n- '.join(gate_gaps[:8])
             raise ValueError(f'展示分片前校验未通过（共 {len(gate_gaps)} 项）：\n- {preview}')
+    case_rows = cases.get('cases') if isinstance(cases, dict) else cases
+    case_slots = max(1, effective_slots(slots) - 1)
+    cap = shard_cap(len(case_rows) if isinstance(case_rows, list) else 0, case_slots, SLICE_CAP, CASE_SHARD_CEILING)
+    weight_budget = SLICE_WEIGHT * cap // SLICE_CAP
     slices = []
-    for index, chunk in enumerate(slice_case_ids(cases), 1):
+    for index, chunk in enumerate(slice_case_ids(cases, cap, weight_budget), 1):
         name = f'{index:02d}'
         output = f'cases/presentation/{round_id}/slices/{name}/content.json'
         check, probe = slice_commands(run_dir, round_id, output, chunk, 'cases')
@@ -313,7 +319,7 @@ def write_slice_plan(run_dir, round_id):
     slices.append({'name': 'notes', 'kind': 'notes', 'caseIds': [], 'ownsNotes': True,
                    'output': notes_output, 'checkCommand': check, 'probeCommand': probe})
     plan = {
-        'schemaVersion': 1, 'cap': SLICE_CAP, 'weightBudget': SLICE_WEIGHT,
+        'schemaVersion': 1, 'cap': cap, 'weightBudget': weight_budget,
         'lineBudgets': {name: limit for name, (_, limit) in REVIEW_LINE_BUDGET.items()},
         'slices': slices}
     path = run_dir / 'cases/presentation' / round_id / 'plan.json'
@@ -790,6 +796,7 @@ def main():
     ap.add_argument('--from-cases', action='store_true', help='直接从已通过 review_check 的 cases.json 确定性渲染评审表并写回执')
     ap.add_argument('--plan-slices', action='store_true', help='按源顺序和内容体量写出展示分片计划')
     ap.add_argument('--fill-receipt', action='store_true', help='写入固定提示词和产物哈希')
+    ap.add_argument('--slots', type=int, help='配合 --plan-slices：宿主子 Agent 有效槽位（setup agentSlots 与配置并发取小）')
     args = ap.parse_args()
     if args.parse_only:
         print(json.dumps({'status': 'PARSED'}, ensure_ascii=False))
@@ -823,7 +830,7 @@ def main():
         return
     if args.plan_slices or args.fill_receipt:
         try:
-            result = write_slice_plan(run_dir, args.round) if args.plan_slices else fill_receipt(run_dir, args.round)
+            result = write_slice_plan(run_dir, args.round, args.slots) if args.plan_slices else fill_receipt(run_dir, args.round)
         except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
             ap.error(str(exc))
         print(json.dumps(result, ensure_ascii=False))
@@ -868,8 +875,8 @@ def main():
         source['cases'] = [c for c in source['cases'] if c['caseId'] in assigned]
         if [c['caseId'] for c in source['cases']] != args.case_ids:
             errors.append('分片 caseIds 必须唯一、存在且保持源顺序')
-        if len(args.case_ids) > SLICE_CAP:
-            errors.append(f'分片最多 {SLICE_CAP} 条用例，请拆分任务')
+        if len(args.case_ids) > CASE_SHARD_CEILING:
+            errors.append(f'分片最多 {CASE_SHARD_CEILING} 条用例，请拆分任务')
     units = normalize(content, source, errors)
     if errors:
         for line in errors:

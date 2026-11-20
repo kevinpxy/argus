@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 import unittest
 from pathlib import Path
 
-from host_config import configure, load_override, project_settings, runtime_overrides, workspace_paths
+from host_config import configure, host_agent_slots, inspect_config, load_override, project_settings, runtime_overrides, workspace_paths
 
 
 class RunIdTests(unittest.TestCase):
@@ -453,6 +453,19 @@ class ParallelConfigTests(unittest.TestCase):
             self.assertTrue(Path(report["workspacePath"]).exists())
             self.assertEqual(report["autoPruned"]["runs"], 1)
             self.assertEqual(report["autoPruned"]["sessions"], 1)
+
+
+class AgentSlotsTests(unittest.TestCase):
+    def test_codex_slots_from_config_else_observed_default(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.toml"
+            path.write_text('model = "m"\n[agents]\nmax_concurrent_threads_per_session = 6\n', encoding="utf-8")
+            records = inspect_config("codex", [path])
+            self.assertEqual(host_agent_slots("codex", records), {"value": 6, "source": "config"})
+            path.write_text('model = "m"\n', encoding="utf-8")
+            self.assertEqual(host_agent_slots("codex", inspect_config("codex", [path]))["value"], 3)
+        self.assertEqual(host_agent_slots("codex", []), {"value": 3, "source": "observed-default"})
+        self.assertIsNone(host_agent_slots("pi", [])["value"])
 
 
 if __name__ == "__main__":

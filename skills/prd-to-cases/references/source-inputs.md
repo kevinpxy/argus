@@ -24,7 +24,7 @@
 每个选中来源执行一次：
 
 ```text
-python3 <本技能>/scripts/source_inputs.py prepare --input <冻结来源> --source-id <ID> --out-dir <runDir>/cases/source-collection/<ID>
+python3 <本技能>/scripts/source_inputs.py prepare --input <冻结来源> --source-id <ID> --out-dir <runDir>/cases/source-collection/<ID> [--slots <有效槽位 C>]
 ```
 
 支持 PDF（现有 pdftotext）、DOCX、Markdown/TXT、CSV/TSV、XLSX（现有 openpyxl）。在线连接器可提供 `[{"text":"原文", "locator":{"page":1,"block":"原块标识"}}]` JSON。PDF 保留页/行，Word 保留段落或表/行，表格保留工作表/行，文本保留原行号；规范化文件另有可读回的精确行段。原始来源哈希绑定原始字节，转换文本另有 normalizedHash，不以转换哈希替代来源哈希。
@@ -38,7 +38,7 @@ python3 <本技能>/scripts/source_inputs.py prepare --input <冻结来源> --so
 packet 附相邻块及相关表头作为边界上下文；context 不属于本片处置范围，截短上下文不能用来批准规则，信息不足写 questions 由协调者补证。先用共享队列准备并领取，命令中的槽位与预算取实际值：
 
 ```text
-python3 <argus>/scripts/scheduler.py <队列plan> <队列state> prepare --leases <机器级registry> --source <来源目录>/plan.json --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略>]
+python3 <argus>/scripts/scheduler.py <队列plan> <队列state> prepare --leases <机器级registry> --source <来源目录>/plan.json --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略>] [--host-slots <setup agentSlots.value，null 则省略>]
 ```
 
 宿主按统一调度的 claim/finish 启动和回收真实子 Agent。每片返回后运行 `source_inputs.py check --out-dir <来源目录> --run <runDir> --task <taskId>`，通过后 finish 并补位，全部完成后运行 merge。多个来源使用独立队列目录且合计不超宿主槽位。输入阶段外层 start/end 覆盖转换与最终合并；队列记录的领取区间另存，避免以 worker 区间替代完整输入耗时。

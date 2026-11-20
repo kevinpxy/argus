@@ -13,6 +13,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
 from case_contract import validate_steps
+from slots import CASE_SHARD_CEILING, CASE_SHARD_FLOOR, effective_slots, pack, shard_cap
 
 CONTRACT = Path(__file__).resolve().parents[1] / "references" / "shared-contract.md"
 AC_CITE = re.compile(r"(?<![A-Za-z0-9])AC[-_][A-Za-z0-9.]+(?:-[A-Za-z0-9.]+)*")
@@ -485,9 +486,14 @@ def check_draft(run, root, receipt_only=False):
         save(receipt, {"schemaVersion": 1, "inputHash": fingerprint, "status": "PASSED"})
 
 
-def init_plan(run, out_dir=None, spec=None, max_cases=4, run_id=None, init_queue=False,
-              concurrency=None, check_draft_gate=True):
-    """Deterministically build and freeze cases/generation/plan.json, state.json, and optional queue plan."""
+def init_plan(run, out_dir=None, spec=None, max_cases=None, run_id=None, init_queue=False,
+              concurrency=None, check_draft_gate=True, host_slots=None):
+    """Deterministically build and freeze cases/generation/plan.json, state.json, and optional queue plan.
+
+    Shard size follows the host's real sub-Agent slots: all cases fit one wave when the
+    per-task ceiling allows, so a 3-slot host gets fewer, larger shards than a 10-slot one.
+    """
+    slots = effective_slots(concurrency, host_slots)
     run = Path(run).resolve()
     out_dir = (Path(out_dir).resolve() if out_dir else (run / "cases/generation").resolve())
     require(out_dir.is_relative_to(run), "generation directory must stay inside runDir")
@@ -511,13 +517,16 @@ def init_plan(run, out_dir=None, spec=None, max_cases=4, run_id=None, init_queue
     if spec is not None:
         raw_tasks = spec.get("tasks") if isinstance(spec, dict) else spec
         require(isinstance(raw_tasks, list) and raw_tasks, "spec must contain a non-empty tasks list")
+        total = sum(len(row.get("caseIds") or row.get("scenarioIds") or [None]) for row in raw_tasks if isinstance(row, dict))
+        max_cases = max_cases or shard_cap(total, slots, CASE_SHARD_FLOOR, CASE_SHARD_CEILING)
         for idx, row in enumerate(raw_tasks, 1):
             require(isinstance(row, dict), f"invalid spec task at index {idx}")
             tid = str(row.get("taskId") or f"gen-{idx:02d}").strip()
             sids = list(row.get("scenarioIds") or [])
             cids = list(row.get("caseIds") or [f"CASE-{idx:02d}-{j:02d}" for j in range(1, len(sids) + 1)])
             require(1 <= len(cids) <= max_cases,
-                    f"task {tid} has {len(cids)} caseIds; must be between 1 and {max_cases}")
+                    f"task {tid} has {len(cids)} caseIds; must be between 1 and {max_cases} "
+                    f"(host slots {slots}: fewer, larger shards keep all tasks in one wave)")
             unknown_s = [sid for sid in sids if sid not in scenario_by_id]
             require(not unknown_s, f"task {tid} references unknown scenarios: {unknown_s}")
             ac_ids = list(row.get("acIds") or [])
@@ -541,14 +550,27 @@ def init_plan(run, out_dir=None, spec=None, max_cases=4, run_id=None, init_queue
                 task["group"] = row["group"].strip()
             tasks.append(task)
     else:
-        buckets = []
+        max_cases = max_cases or shard_cap(len(all_scenario_ids), slots, CASE_SHARD_FLOOR, CASE_SHARD_CEILING)
+        def group_of(sid):
+            value = scenario_by_id[sid].get("group")
+            return value.strip() if isinstance(value, str) else ""
+
+        runs = []
         for offset, sid in enumerate(all_scenario_ids, 1):
-            scn = scenario_by_id[sid]
-            grp = scn.get("group").strip() if isinstance(scn.get("group"), str) and scn["group"].strip() else ""
-            if buckets and buckets[-1][0] == grp and len(buckets[-1][1]) < max_cases:
-                buckets[-1][1].append((offset, sid))
+            if runs and group_of(runs[-1][-1][1]) == group_of(sid):
+                runs[-1].append((offset, sid))
             else:
-                buckets.append((grp, [(offset, sid)]))
+                runs.append([(offset, sid)])
+        units = []
+        for run_pairs in runs:
+            pieces = -(-len(run_pairs) // max_cases)
+            units.extend(run_pairs[i * len(run_pairs) // pieces:(i + 1) * len(run_pairs) // pieces]
+                         for i in range(pieces))
+        buckets = []
+        for indexes in pack([len(unit) for unit in units], slots, max_cases):
+            pairs = [pair for i in indexes for pair in units[i]]
+            groups = {group_of(sid) for _, sid in pairs}
+            buckets.append((groups.pop() if len(groups) == 1 else "", pairs))
         for chunk_idx, (grp, pairs) in enumerate(buckets, 1):
             sids = [sid for _, sid in pairs]
             cids = [f"CASE-{offset:02d}" for offset, _ in pairs]
@@ -605,7 +627,7 @@ def init_plan(run, out_dir=None, spec=None, max_cases=4, run_id=None, init_queue
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
         import scheduler
         prepared_plan = json.loads(plan_path.read_text(encoding="utf-8"))
-        qplan = scheduler.design_plan(prepared_plan, resolved_run_id, concurrency=concurrency)
+        qplan = scheduler.design_plan(prepared_plan, resolved_run_id, concurrency=concurrency, host_slots=host_slots)
         qplan["timingRun"] = str(run)
         qplan["timingStage"] = "generation"
         queue_dir = out_dir / "queue"
@@ -678,8 +700,8 @@ def _next_generation_dir(run):
     return base / f"generation-v{version}"
 
 
-def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=4,
-                  init_queue=False, concurrency=None, check_draft_gate=True):
+def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=None,
+                  init_queue=False, concurrency=None, check_draft_gate=True, host_slots=None):
     """Freeze a new generation plan version and carry over validated receipts for unchanged shards."""
     import shutil
 
@@ -706,6 +728,8 @@ def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=4,
                     **({"group": task["group"]} if task.get("group") else {}),
                 })
         spec = {"tasks": spec_tasks}
+        # Carried shards keep their frozen size even when resumed on a host with more slots.
+        max_cases = max_cases or CASE_SHARD_CEILING
 
     new_dir = Path(out_dir).resolve() if out_dir else _next_generation_dir(run)
     require(new_dir != old_root, "refreeze must write to a new generation directory, not overwrite the old one")
@@ -718,6 +742,7 @@ def refreeze_plan(run, old_plan_path, out_dir=None, spec=None, max_cases=4,
         init_queue=init_queue,
         concurrency=concurrency,
         check_draft_gate=check_draft_gate,
+        host_slots=host_slots,
     )
     new_plan = json.loads(Path(result["plan"]).read_text(encoding="utf-8"))
     new_state = json.loads(Path(result["state"]).read_text(encoding="utf-8"))
@@ -861,7 +886,8 @@ def init_plan_main(argv):
     parser.add_argument("--run", type=Path, required=True)
     parser.add_argument("--spec", type=Path, help="Optional JSON task grouping spec")
     parser.add_argument("--out-dir", type=Path, help="Generation directory (default <run>/cases/generation)")
-    parser.add_argument("--max-cases", type=int, default=4)
+    parser.add_argument("--max-cases", type=int, help="Override per-task case cap (default sized from host slots)")
+    parser.add_argument("--host-slots", type=int, help="Host hard sub-Agent limit from setup agentSlots")
     parser.add_argument("--run-id", help="Override runId (default manifest.json runId)")
     parser.add_argument("--init-queue", action="store_true", help="Also write scheduler queue/plan.json")
     parser.add_argument("--concurrency", type=int, help="Optional concurrency cap for queue plan")
@@ -877,6 +903,7 @@ def init_plan_main(argv):
         init_queue=args.init_queue,
         concurrency=args.concurrency,
         check_draft_gate=not args.skip_draft_check,
+        host_slots=args.host_slots,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
@@ -889,7 +916,8 @@ def refreeze_main(argv):
     parser.add_argument("--from", dest="old_plan", type=Path, required=True, help="Previous generation plan.json")
     parser.add_argument("--spec", type=Path, help="Optional updated JSON task grouping spec")
     parser.add_argument("--out-dir", type=Path, help="New generation directory (default <run>/cases/generation-vN)")
-    parser.add_argument("--max-cases", type=int, default=4)
+    parser.add_argument("--max-cases", type=int, help="Override per-task case cap (default sized from host slots)")
+    parser.add_argument("--host-slots", type=int, help="Host hard sub-Agent limit from setup agentSlots")
     parser.add_argument("--init-queue", action="store_true", help="Also write scheduler queue/plan.json")
     parser.add_argument("--concurrency", type=int, help="Optional concurrency cap for queue plan")
     parser.add_argument("--skip-draft-check", action="store_true", help="Skip draft baseline precheck")
@@ -904,6 +932,7 @@ def refreeze_main(argv):
         init_queue=args.init_queue,
         concurrency=args.concurrency,
         check_draft_gate=not args.skip_draft_check,
+        host_slots=args.host_slots,
     )
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

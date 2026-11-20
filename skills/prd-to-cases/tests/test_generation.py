@@ -630,16 +630,46 @@ class GenerationTests(unittest.TestCase):
 
     def test_init_plan_without_spec_groups_by_scenario_group(self):
         run = self._setup_mini_run()
-        scenarios = json.loads((run / "cases/scenarios.json").read_text(encoding="utf-8"))
-        scenarios[0]["group"] = "配置开关"
-        scenarios[1]["group"] = "驳回流转"
+        scenarios = [{"scenarioId": f"S{i}", "acIds": ["AC-1"], "title": f"场景{i}",
+                      "group": "配置开关" if i <= 4 else "驳回流转"} for i in range(1, 9)]
         (run / "cases/scenarios.json").write_text(json.dumps(scenarios, ensure_ascii=False), encoding="utf-8")
-        res = generation.init_plan(run, check_draft_gate=False)
+        res = generation.init_plan(run, out_dir=run / "cases/gen-a", check_draft_gate=False)
         plan = json.loads(Path(res["plan"]).read_text(encoding="utf-8"))
         self.assertEqual([(t["taskId"], t.get("group"), t["scenarioIds"]) for t in plan["tasks"]], [
-            ("gen-01", "配置开关", ["S1"]),
-            ("gen-02", "驳回流转", ["S2"]),
+            ("gen-01", "配置开关", ["S1", "S2", "S3", "S4"]),
+            ("gen-02", "驳回流转", ["S5", "S6", "S7", "S8"]),
         ])
+        # Tiny groups share one agent instead of each occupying a host slot.
+        (run / "cases/scenarios.json").write_text(json.dumps(scenarios[3:5], ensure_ascii=False), encoding="utf-8")
+        res = generation.init_plan(run, out_dir=run / "cases/gen-b", check_draft_gate=False)
+        plan = json.loads(Path(res["plan"]).read_text(encoding="utf-8"))
+        self.assertEqual([(t.get("group"), t["scenarioIds"]) for t in plan["tasks"]], [(None, ["S4", "S5"])])
+
+    def test_init_plan_sizes_shards_to_host_slots(self):
+        run = self._setup_mini_run()
+        scenarios = [{"scenarioId": f"S{i}", "acIds": ["AC-1" if i % 2 else "AC-2"], "title": f"场景{i}"}
+                     for i in range(1, 15)]
+        (run / "cases/scenarios.json").write_text(json.dumps(scenarios, ensure_ascii=False), encoding="utf-8")
+        codex = generation.init_plan(run, out_dir=run / "cases/gen-codex", check_draft_gate=False,
+                                     init_queue=True, host_slots=3)
+        plan = json.loads(Path(codex["plan"]).read_text(encoding="utf-8"))
+        self.assertEqual(sorted(len(t["scenarioIds"]) for t in plan["tasks"]), [4, 5, 5])
+        queue = json.loads((run / "cases/gen-codex/queue/plan.json").read_text(encoding="utf-8"))
+        self.assertEqual(queue["generationConcurrency"], 3)
+        wide = generation.init_plan(run, out_dir=run / "cases/gen-wide", check_draft_gate=False)
+        plan = json.loads(Path(wide["plan"]).read_text(encoding="utf-8"))
+        self.assertEqual(sorted(len(t["scenarioIds"]) for t in plan["tasks"]), [3, 3, 4, 4])
+
+    def test_init_plan_spec_shard_limit_grows_on_narrow_host(self):
+        run = self._setup_mini_run()
+        scenarios = [{"scenarioId": f"S{i}", "acIds": ["AC-1"], "title": f"场景{i}"} for i in range(1, 7)]
+        (run / "cases/scenarios.json").write_text(json.dumps(scenarios, ensure_ascii=False), encoding="utf-8")
+        spec = {"tasks": [{"taskId": "gen-a", "scenarioIds": [f"S{i}" for i in range(1, 7)],
+                           "caseIds": [f"C{i}" for i in range(1, 7)]}]}
+        with self.assertRaisesRegex(Exception, "between 1 and 4"):
+            generation.init_plan(run, out_dir=run / "cases/gen-x", spec=spec, check_draft_gate=False, host_slots=10)
+        res = generation.init_plan(run, out_dir=run / "cases/gen-y", spec=spec, check_draft_gate=False, host_slots=1)
+        self.assertEqual(res["tasks"], ["gen-a"])
 
 
 if __name__ == "__main__":

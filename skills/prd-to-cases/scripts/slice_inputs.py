@@ -13,7 +13,8 @@ import json
 import sys
 from pathlib import Path
 
-MAX_CASES = 4
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
+from slots import CASE_SHARD_CEILING as MAX_CASES
 CASE_FILES = ("cases.json", "scenarios.json", "acs.json", "impact-analysis.json")
 
 
@@ -310,7 +311,7 @@ def generation_plan(run, plan, plan_path):
     oversized = [task.get("taskId") for task in tasks
                  if isinstance(task.get("caseIds"), list) and len(task["caseIds"]) > MAX_CASES]
     if oversized:
-        raise ValueError(f"生成任务超过 {MAX_CASES} 条，先拆开再冻结计划：{oversized}")
+        raise ValueError(f"生成任务超过 {MAX_CASES} 条，按宿主槽位重新分片后再冻结计划：{oversized}")
     impact_data = load_json(run / "cases/impact-analysis.json")
     if not isinstance(impact_data, dict):
         raise ValueError("生成输入包需要 cases/impact-analysis.json")

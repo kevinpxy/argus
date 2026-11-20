@@ -557,6 +557,22 @@ class ReviewTableTest(unittest.TestCase):
             incomplete = subprocess.run(command, capture_output=True, text=True)
             self.assertIn('逐片派发', incomplete.stdout)
 
+    def test_plan_slices_widen_on_narrow_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'cases').mkdir(parents=True)
+            cases = [{'caseId': f'C{index}'} for index in range(9)]
+            (root / 'cases/cases.json').write_text(json.dumps(cases), encoding='utf-8')
+            (root / 'manifest.json').write_text(json.dumps({'presentation': {'round': 1}}), encoding='utf-8')
+            plan = subprocess.run([sys.executable, str(SCRIPT), str(root), '--plan-slices', '--slots', '3'],
+                                  capture_output=True, text=True)
+            self.assertEqual(plan.returncode, 0, plan.stderr)
+            body = json.loads((root / 'cases/presentation/1/plan.json').read_text(encoding='utf-8'))
+            # notes 片占 1 槽，其余 2 槽一波装完 9 条用例。
+            self.assertEqual([len(row['caseIds']) for row in body['slices']], [5, 4, 0])
+            self.assertEqual(body['cap'], 5)
+            self.assertEqual(body['weightBudget'], 30)
+
     def test_long_cases_make_shorter_slices(self):
         spec = importlib.util.spec_from_file_location('render_slice', SCRIPT)
         module = importlib.util.module_from_spec(spec)

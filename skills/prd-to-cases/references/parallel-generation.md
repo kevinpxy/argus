@@ -52,7 +52,7 @@ state.json 仅由主 Agent 写：`{schemaVersion:1, planHash, attempts:{任务ID
 
 ## 3.1 worker 输入包与工具预算
 
-派发前，主 Agent 把 [共享契约](shared-contract.md) 原样复制到 `cases/generation/frozen/shared-contract.md`，哈希写入 inputArtifacts，不改写。每个任务写 `acIds`，只列本片 AC，且 caseIds 不超过 4 个。运行 `slice_inputs.py <runDir> --plan <plan.json>`，它写出 `inputs/<taskId>.md`，登记任务包、共享契约和基线的冻结副本及哈希，自动封存 plan 并创建或同步尚未启动的 state.planHash。重复准备只接受相同文件；已启动或哈希不符的状态不能原地重新绑定计划。这一份是该 worker 唯一要读的业务输入，不要手抄，也不要把整份 impact-analysis.json 放进去。包内只放：本任务场景及其 AC、这些场景的义务预期、分配 caseId 的用例骨架、冻结的共享契约、断言质量，以及这些 caseId 在来源与影响分析里已经定位的证据窗口（以 PRD 原文定位为主，代码定位仅作为可选补充）。每个任务包逐项列出关联 AC 的 Given 和 Then，以及分配 caseId；每个 Given 必须落实到 fixtures 或步骤，每个 Then 必须有对应业务断言。场景缺少 AC 关联时，先追溯并补齐；来源没有明确 AC 的，依据原文建立可追溯 AC，规则不明则列待确认，不凭空补预期。任务包附最小有效契约示例：`suite` 只能是 `ui`、`api`、`performance`、`security`；步骤 `kind` 为 `action`、`setup` 或 `cleanup`；仅准备/清理步骤可用非空字符串 `assertionExemption` 说明豁免。按场景和步骤复杂度平衡分组，避免单组明显过重。
+派发前，主 Agent 把 [共享契约](shared-contract.md) 原样复制到 `cases/generation/frozen/shared-contract.md`，哈希写入 inputArtifacts，不改写。每个任务写 `acIds`，只列本片 AC，caseIds 不超过 `init-plan` 按宿主槽位算出的上限（4~10，见[统一派发规则](../../argus/references/scheduling.md#规划)）。运行 `slice_inputs.py <runDir> --plan <plan.json>`，它写出 `inputs/<taskId>.md`，登记任务包、共享契约和基线的冻结副本及哈希，自动封存 plan 并创建或同步尚未启动的 state.planHash。重复准备只接受相同文件；已启动或哈希不符的状态不能原地重新绑定计划。这一份是该 worker 唯一要读的业务输入，不要手抄，也不要把整份 impact-analysis.json 放进去。包内只放：本任务场景及其 AC、这些场景的义务预期、分配 caseId 的用例骨架、冻结的共享契约、断言质量，以及这些 caseId 在来源与影响分析里已经定位的证据窗口（以 PRD 原文定位为主，代码定位仅作为可选补充）。每个任务包逐项列出关联 AC 的 Given 和 Then，以及分配 caseId；每个 Given 必须落实到 fixtures 或步骤，每个 Then 必须有对应业务断言。场景缺少 AC 关联时，先追溯并补齐；来源没有明确 AC 的，依据原文建立可追溯 AC，规则不明则列待确认，不凭空补预期。任务包附最小有效契约示例：`suite` 只能是 `ui`、`api`、`performance`、`security`；步骤 `kind` 为 `action`、`setup` 或 `cleanup`；仅准备/清理步骤可用非空字符串 `assertionExemption` 说明豁免。按场景和步骤复杂度平衡分组，避免单组明显过重。
 
 任务包附[断言质量](assertion-quality.md)作为可观察预期的参考，不强制模板、特定词语、节点格式或记录四件套；来源未明确的业务规则保留待确认。
 
@@ -62,7 +62,7 @@ state.json 仅由主 Agent 写：`{schemaVersion:1, planHash, attempts:{任务ID
 
 任务书只给四样路径：这份输入包、`<taskId>.rows.tsv`、独占目录、写完 outputFiles 后要运行的 emit 和 seal 命令。主 Agent 从已加载的 Skill 位置解析并核实 seal 命令中 `generation.py` 的绝对路径；若任务确需 `case_contract.py` 或 `phase_gate.py`，也直接给出核实后的绝对路径及完整命令，缺失则回报，不搜索全盘。写明不得搜索其他目录，不得递归 `find`/`grep -r`，不读其他 run，不读被测仓库、基线工作树、PRD 全文和整份 impact-analysis.json，不跑 `playwright`/`mvn`/`npm`，不连业务目标。证据只用任务包里的行号摘录。shell 用于建目录、写 `<taskId>.rows.tsv` 和 outputFiles，以及运行任务书给出的 emit 和 seal 命令。
 
-每个任务墙钟默认 10 分钟；仅当该组用例或步骤明显多于同批其他组时用 15 分钟。bash 最多 6 次。单条命令超时与终止按任务包内的[生成共享契约](shared-contract.md#命令范围与超时)执行。读文件不是加长墙钟或放宽 bash 的理由。超预算中止该任务并按失败重派。预算与已用值记入 `manifest.budgets`，报告用真实耗时判定是否需要再切分。
+每个任务墙钟：caseIds 不超过 4 条默认 10 分钟，5~10 条（窄槽位宿主的大分片）默认 15 分钟；仅当该组用例或步骤明显多于同批其他组时再加 5 分钟。bash 最多 6 次。单条命令超时与终止按任务包内的[生成共享契约](shared-contract.md#命令范围与超时)执行。读文件不是加长墙钟或放宽 bash 的理由。超预算中止该任务并按失败重派。预算与已用值记入 `manifest.budgets`，报告用真实耗时判定是否需要再切分。
 
 ## 4. 回执和合并
 

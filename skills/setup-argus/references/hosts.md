@@ -26,7 +26,7 @@
 
 例如 Codex 为 ~/.codex/argus-model.json，Grok 为 ~/.grok/argus-model.json，pi 为 ~/.pi/agent/argus-model.json，Claude 为 ~/.claude/argus-model.json，agy 为 ~/.gemini/config/argus-model.json；均尊重对应环境变量或显式根目录。项目设置统一在该文件 projects 字段中。问答见 [模型规范](models.md)。
 
-`host_config.py` 保守读取选定宿主用户配置；不读取其余宿主、auth 文件、模型密钥库或动态 helper。白名单 model/provider 字符串与源哈希进入报告，endpoint 默认不输出。没有可用委派工具或严格绑定的模型无执行证据时 BLOCKED。若需自定义 Provider 元信息，只由当前宿主解析被选 Provider 的非敏感字段，记录 URL/协议的安全摘要和来源，禁止全文输出。
+`host_config.py` 保守读取选定宿主用户配置；不读取其余宿主、auth 文件、模型密钥库或动态 helper。白名单 model/provider 字符串与源哈希进入报告，endpoint 默认不输出。报告的 `agentSlots` 是宿主子 Agent 并发硬上限：Codex 读 `[agents] max_concurrent_threads_per_session`（或 `features.multi_agent_v2` 下同名键），未配置时按实测 3（`source: observed-default`，宿主升级后以实测为准）；pi、Claude 等没有已知硬上限时 `value` 为 null。Argus 各切片脚本用它作 `--host-slots`/`--slots`，槽位少时自动切出更少更大的分片，见[统一派发规则](../../argus/references/scheduling.md#所有子-agent-的派发规则)。没有可用委派工具或严格绑定的模型无执行证据时 BLOCKED。若需自定义 Provider 元信息，只由当前宿主解析被选 Provider 的非敏感字段，记录 URL/协议的安全摘要和来源，禁止全文输出。
 
 完整配置优先级必须按当前宿主官方规则解析；脚本默认用户级候选不冒充最终默认值。多 `--config` 代表调用方已按真实规则排好低到高顺序，不能自行把五种宿主混成一套优先级。会话实际值无法观察时 unknown。
 

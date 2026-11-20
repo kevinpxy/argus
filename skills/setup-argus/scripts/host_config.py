@@ -381,6 +381,28 @@ def codex_session(runtime_dir):
     return result if verified else {}
 
 
+# Codex 宿主每会话子 Agent 线程硬上限；未显式配置时按实测 3 个槽位规划，避免细分片在宿主里排队。
+CODEX_OBSERVED_SLOTS = 3
+
+
+def codex_agent_slots(obj):
+    for layer in (obj.get("agents"), obj.get("features", {}).get("multi_agent_v2")):
+        value = layer.get("max_concurrent_threads_per_session") if isinstance(layer, dict) else None
+        if type(value) is int and value > 0:
+            return value, "config"
+    return CODEX_OBSERVED_SLOTS, "observed-default"
+
+
+def host_agent_slots(host, records):
+    """宿主子 Agent 硬上限：调度用 min(配置并发, value)；null 表示未知硬上限，按默认并发 10。"""
+    for record in reversed(records):
+        if record.get("agentSlots"):
+            return {"value": record["agentSlots"], "source": record["agentSlotsSource"]}
+    if host == "codex":
+        return {"value": CODEX_OBSERVED_SLOTS, "source": "observed-default"}
+    return {"value": None, "source": "no-known-host-limit"}
+
+
 def inspect_config(host, paths, profile=None):
     records = []
     for path in paths:
@@ -399,6 +421,7 @@ def inspect_config(host, paths, profile=None):
                 record["provider"] = public(layer.get("model_provider", obj.get("model_provider")))
                 record["effort"] = public(layer.get("model_reasoning_effort", obj.get("model_reasoning_effort")))
                 record["profile"] = public(active)
+                record["agentSlots"], record["agentSlotsSource"] = codex_agent_slots(obj)
             elif host == "grok":
                 record["model"] = public(obj.get("models", {}).get("default"))
             elif host == "pi":
@@ -616,6 +639,7 @@ def main():
                   "configuredSources": records,
                   "configuredDefault": resolve_declared(records) if args.config and records else {"status": "candidate", "reason": "host must resolve managed/project/env/session precedence", "candidates": records},
                   "sessionEffective": session,
+                  "agentSlots": host_agent_slots(args.host, records),
                   "configSources": sources, "configPath": str(runtime_path) if runtime_path else None,
                   "projectId": sources["projectId"],
                   "workspacePath": str(Path(snapshot).parent) if snapshot else None,

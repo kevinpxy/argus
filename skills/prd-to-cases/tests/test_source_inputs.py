@@ -54,6 +54,13 @@ class SourceInputTests(unittest.TestCase):
         self.assertEqual(units[-1]['evidenceRef'], 'run://cases/source-collection/prd/normalized.txt:4-4')
         self.assertEqual(plan['tasks'][0]['dependsOn'], [])
 
+    def test_slots_merge_heading_slices_into_one_wave(self):
+        self.source.write_text(''.join(f'# 章节{i}\n' + '规则内容\n' * 3 + '\n' for i in range(9)), encoding='utf-8')
+        self.assertEqual(mod.prepare(self.source, 'PRD', self.run / 'wide', 12000)['tasks'], 9)
+        self.assertEqual(mod.prepare(self.source, 'PRD', self.run / 'codex', 12000, slots=3)['tasks'], 3)
+        # Size limits still win over slot packing.
+        self.assertEqual(mod.prepare(self.source, 'PRD', self.run / 'tight', 12000, max_blocks=4, slots=3)['tasks'], 9)
+
     def test_missing_foreign_duplicate_and_changed_source_rejected(self):
         self.prepare()
         plan = self.receipts()

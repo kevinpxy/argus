@@ -131,16 +131,16 @@ class SliceInputsTest(unittest.TestCase):
         self.assertEqual(plan_path.read_bytes(), before)
         self.assertFalse(packet.exists())
 
-    def test_generation_task_over_four_cases_is_refused(self):
+    def test_generation_task_over_ceiling_is_refused(self):
         plan = self.root / "cases/generation/plan.json"
         write(plan, {"tasks": [{
-            "taskId": "G1", "caseIds": [f"C{i}" for i in range(5)],
+            "taskId": "G1", "caseIds": [f"C{i}" for i in range(11)],
             "scenarioIds": ["S1"], "dependsOn": [], "outputFiles": ["cases.json"],
         }]})
         result = subprocess.run([sys.executable, str(SCRIPT), str(self.root), "--plan", str(plan)],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
-        self.assertIn("超过 4 条", result.stdout)
+        self.assertIn("超过 10 条", result.stdout)
         self.assertFalse((self.root / "cases/generation/inputs/G1.md").exists())
 
     def test_presentation_skeleton_marks_empty_review_group_as_placeholder(self):

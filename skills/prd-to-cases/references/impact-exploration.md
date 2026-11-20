@@ -128,7 +128,7 @@ packet 从 `assemble_baseline.py` 与 `merge_impact_candidates.py` 的同一份�
 未闭合的跨模块 `handoffs`（`receiver` 为空且含 `question`）必须在 `cases/notes.json` 中以 `impact-analysis.json:<handoffId>` 登记为可展示的待确认事项，由 `notes_check.py` 强制核验闭环。
 
 ```text
-python3 <argus>/scripts/scheduler.py <runDir>/cases/exploration/queue/plan.json <runDir>/cases/exploration/queue/state.json prepare --leases <机器级leases> --source <runDir>/cases/exploration/plan.json --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略>]
+python3 <argus>/scripts/scheduler.py <runDir>/cases/exploration/queue/plan.json <runDir>/cases/exploration/queue/state.json prepare --leases <机器级leases> --source <runDir>/cases/exploration/plan.json --run-id <runId> [--concurrency <execution.generationConcurrency，未配置则省略>] [--host-slots <setup agentSlots.value，null 则省略>]
 ```
 
 队列目录先由协调者创建。该适配器把 `objectIds` 任务识别为只读影响探索（不是 UI 探索），独占输出为 `<taskId>/<attempt>.json`，保持原探索回执目录和 `dependsOn`；claim/finish 自动写真实 exploration 阶段计时。首次等待前把可启动任务派满；每个回执验收并确认 worker 停止后立即 finish、claim 补位，不等待整批最慢任务。宿主槽位减少时少启动，恢复后在冻结上限内补位，预算或上限增加须按新计划规则处理。记录每次槽位、预算、就绪数和实际并发，不能把计划并发当实际执行数。
