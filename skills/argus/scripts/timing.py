@@ -3,11 +3,11 @@
 
   timing.py <runDir> stamp --stage exploration --event start
   timing.py <runDir> stamp --stage exploration --event end
-  timing.py <runDir> run --stage presentation --exec <命令及参数>
+  timing.py <runDir> run --stage execution --exec <命令及参数>
   timing.py <runDir> show
   timing.py <runDir> summary [--json]
 
-Stage names are the report gate's stages, plus presentation for the design
+Stage names are the report gate's stages, plus designTotal for the design
 delivery. The first start is kept. End requires a start and records the latest
 end. The command does not invent durations for stages that have not run.
 
@@ -28,7 +28,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from phase_gate import STAGES  # noqa: E402
 
-ALLOWED = STAGES + ("evidence", "presentation", "cleanup", "designTotal")
+ALLOWED = STAGES + ("evidence", "cleanup", "designTotal")
 SOURCE = "timing.py"
 
 

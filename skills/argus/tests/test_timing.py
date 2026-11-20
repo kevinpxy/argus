@@ -97,9 +97,9 @@ class TimingTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)
             (run / "manifest.json").write_text("{}")
-            self.run_cli(run, "stamp", "--stage", "input", "--event", "start")
-            self.run_cli(run, "stamp", "--stage", "input", "--event", "end")
-            slot = json.loads((run / "manifest.json").read_text())["timing"]["input"]
+            self.run_cli(run, "stamp", "--stage", "generation", "--event", "start")
+            self.run_cli(run, "stamp", "--stage", "generation", "--event", "end")
+            slot = json.loads((run / "manifest.json").read_text())["timing"]["generation"]
             self.assertTrue(slot["startedAt"].endswith("+00:00"), slot)
             self.assertTrue(slot["endedAt"].endswith("+00:00"), slot)
 
@@ -155,7 +155,7 @@ class TimingTest(unittest.TestCase):
             manifest = run / "manifest.json"
             manifest.write_text("{}")
             for stage, a, b in (("designTotal", 0, 100), ("exploration", 10, 40),
-                                ("generation", 30, 60), ("presentation", 80, 90)):
+                                ("generation", 30, 60), ("caseReview", 80, 90)):
                 timing.update(manifest, lambda t, stage=stage, a=a, b=b: timing.merge_segment(
                     t, stage, "probe", {"startedAt": iso(a), "endedAt": iso(b), "wallMs": (b - a) * 1000.0}))
             rows = [{"stage": "generation", "recordedAt": 1, "durationMs": 20000, "status": "PASSED", "task": f"t{i}",

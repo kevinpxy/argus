@@ -62,4 +62,4 @@ python3 <本目录>/scripts/tlc_runner.py run <runDir> \
    - 已有用例已覆盖：标为 `reused_existing`，记录 `coveredByCaseIds` 不造重复用例；
    - 未跑起来（`UNVERIFIED` / `ERROR`）：sync-cases 返回 `unverifiedChecks`，在 cases.json 的 questions 标明「形式化未验证」，render 后出现在评审表「待确认」。
 4. `phase_gate.py --phase design` 会核对：`formal/results.json` 必须有真实 TLC 退出码与去重状态数，且所有 `COUNTEREXAMPLE` 必须绑定到 `cases/cases.json` 中真实存在的用例，杜绝空壳过关。
-5. 真实应用/API/数据库回放仍须通过第 4.1 人工用例评审门禁后在第 5 阶段执行，不能用随机 `sleep` 替代交错控制。
+5. 真实应用/API/数据库回放仍须通过第 3 阶段人工用例评审门禁后在第 5 阶段执行，不能用随机 `sleep` 替代交错控制。

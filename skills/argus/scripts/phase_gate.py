@@ -23,7 +23,7 @@ from case_contract import load_cases, rendered_markdown_matches, review_artifact
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
-STAGES = ("input", "targetProbe", "exploration", "generation", "planGate", "caseReview", "execution", "diagnosis", "publish")
+STAGES = ("targetProbe", "exploration", "generation", "caseReview", "execution", "diagnosis", "publish")
 FORMAL_ARTIFACTS = ("formal/results.json", "cases/formal/findings.json")
 
 
@@ -322,7 +322,6 @@ class Gate:
     def report(self) -> None:
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
-        timing = self.manifest.get("timing") or {}
         from timing import gaps as timing_gaps
         found, completed = timing_gaps(self.run_dir, self.manifest)
         self.need(bool(completed), "没有任何实测计时（manifest.timing 为空或全部未经计时探针）")

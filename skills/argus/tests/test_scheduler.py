@@ -306,7 +306,7 @@ class SchedulerTests(unittest.TestCase):
         claim = q.operate('claim', worker='w1')
         with self.assertRaisesRegex(ValueError, 'plan.json'):
             q.operate('finish', task_id='one', token=claim['token'], outcome='completed',
-                      stopped=True, evidence=str(self.root / 'cases/presentation/1/plan.json'))
+                      stopped=True, evidence=str(self.root / 'cases/scripts/plan.json'))
 
 
 if __name__ == '__main__':

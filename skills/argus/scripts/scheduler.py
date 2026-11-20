@@ -323,7 +323,6 @@ def design_plan(source, run_id, concurrency=None, host_slots=None, budget_concur
                       'dependsOn': row.get('dependsOn', []),
                       'outputs': [row['output']] if row.get('output') else [f"{tid}/{name}" for name in row.get('outputFiles', [])],
                       'caseIds': row.get('caseIds', []),
-                      'checkCommand': row.get('checkCommand'),
                       'retrySafe': True, 'maxAttempts': 3})
     plan = {'schemaVersion': 1, 'runId': run_id, 'inputHash': digest(source),
             'generationConcurrency': min(slots, len(tasks)), 'executionConcurrency': 1, 'tasks': tasks}

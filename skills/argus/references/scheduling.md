@@ -4,9 +4,11 @@
 
 ## 所有子 Agent 的派发规则
 
-本规则适用于来源采集、影响探索、用例生成、遗漏补齐、独立复核、评审表、脚本、SQL 与报告等所有子 Agent，包括直接调用子技能和恢复任务。先按当前独立就绪任务数、宿主实际可用槽位、冻结预算允许并发数及显式配置上限（如有）取最小值，结合资源约束计算可启动数；来源提取和只读影响探索不设固定 2/3 个上限，在首次等待前异步派满；任一完成即回收并补位，队列仍有可启动任务且有空闲槽位时继续派发。多个 spawn 调用依次返回 Agent ID 不等于串行，等待前必须启动其他就绪任务。
+本规则适用于用例评审、页面探索、脚本、SQL 与报告等所有子 Agent，包括直接调用子技能和恢复任务。先按当前独立就绪任务数、宿主实际可用槽位、冻结预算允许并发数及显式配置上限（如有）取最小值，结合资源约束计算可启动数；只读任务不设固定 2/3 个上限，在首次等待前异步派满；任一完成即回收并补位，队列仍有可启动任务且有空闲槽位时继续派发。多个 spawn 调用依次返回 Agent ID 不等于串行，等待前必须启动其他就绪任务。
 
-**并发数来源**：有效槽位 C = min(配置 `execution.generationConcurrency`（经 `--concurrency`），宿主硬上限（经 `--host-slots`），冻结预算)，都未给出时为 10。宿主硬上限只取 setup 报告的 `agentSlots.value`：Codex 读 `[agents] max_concurrent_threads_per_session`，未配置按实测 3（`source: observed-default`）；pi、Claude 等无已知硬上限时为 null，不传 `--host-slots`。宿主临时估计的空闲数不是硬上限。所有切片脚本用同一个 C：`scheduler.py prepare --host-slots`、`generation.py init-plan/refreeze --host-slots`、`render_review_table.py --plan-slices --slots`、`source_inputs.py prepare --slots`，并在 exploration.md 记录 C 及来源。不要人为传 `--concurrency 4` 拆波。
+**派发卡**：派发前运行 `python3 <argus>/scripts/dispatch.py <runConfigPath> <role>`，只传它打印的非 null 参数。`agentType` 为 null 时不传 agent 类型，也不补任何具体 agent 名称；非 null 时原样传入。宿主工具若强制要求 agent 名，只用该宿主本次会话实际列出的可用项。`resolvedEffort` 和 `configRevision` 只用于回执，不当参数传；card 出现 `adjustmentRejection` 时该 revision 未生效，按原因补证据或改用已生效的 revision。宿主把强度编码在模型串里（pi 为 `Provider/模型ID:档位`）时，card 的 `modelParameter` 已是可直接传的字符串；该宿主会话模型未记录时角色 BLOCKED，按提示补 `--session-model` 后用同一张卡重派。宿主工具当场返回的错误就是该次派发的结束，记下错误后用同一张卡重派。能力缺失或策略不允许时 BLOCKED，不能由主会话冒充。映射与强度见 [模型规范](../../setup-argus/references/models.md)。
+
+**并发数来源**：有效槽位 C = min(配置 `execution.generationConcurrency`（经 `--concurrency`），宿主硬上限（经 `--host-slots`），冻结预算)，都未给出时为 10。宿主硬上限只取 setup 报告的 `agentSlots.value`：Codex 读 `[agents] max_concurrent_threads_per_session`，未配置按实测 3（`source: observed-default`）；pi、Claude 等无已知硬上限时为 null，不传 `--host-slots`。宿主临时估计的空闲数不是硬上限。`scheduler.py prepare --host-slots` 使用这个 C，并在计划里记录 C 及来源。不要人为传 `--concurrency 4` 拆波。
 
 **严禁 `sleep` 轮询**：支持异步通知唤醒的宿主在一次性派发所有就绪子 Agent 后，必须立即结束当前轮次（不附带任何 `bash sleep` 或状态轮询命令），等待原生完成事件唤醒后立即 `finish` 并补位；`scheduler.py` 写入 `agentIdleSeconds` 过高即视为无效空等。
 
@@ -14,7 +16,7 @@
 
 任务包明确只读输入、允许的 caseId/对象、独占输出及校验命令。共享文件先拆为各任务独占补丁或候选回执，全部必需回执通过后由唯一协调者合并；计划、状态和汇总文件由协调者写。共享写入是拆分输出的信号，不作为串行子 Agent 的理由。生成、修补与复核并发不受 `execution.parallelEnabled` 限制。
 
-所有子 Agent 任务包写明单条 shell 命令硬超时 120 秒，并受任务剩余墙钟约束；宿主设置真实执行超时，无此参数时监督 session/进程并在截止时终止，确认停止后才失败回收。yield/wait 只控制返回间隔，不能当执行超时；无法监督取消时保持 blocked。给出核实后的工具绝对路径，已知路径用 `ls -l`，检索只限任务明确授权的仓库或 run 子目录，用 `rg --files <目录>` 或在该目录 `find .`。禁止从 `/`、`~`、`$HOME` 递归搜索，`| head` 不改变检索范围。用例生成 worker 只读 PRD 与源码，只写分配给它的分组文件。
+所有子 Agent 任务包写明单条 shell 命令硬超时 120 秒，并受任务剩余墙钟约束；宿主设置真实执行超时，无此参数时监督 session/进程并在截止时终止，确认停止后才失败回收。yield/wait 只控制返回间隔，不能当执行超时；无法监督取消时保持 blocked。给出核实后的工具绝对路径，已知路径用 `ls -l`，检索只限任务明确授权的仓库或 run 子目录，用 `rg --files <目录>` 或在该目录 `find .`。禁止从 `/`、`~`、`$HOME` 递归搜索，`| head` 不改变检索范围。
 
 前置证据未就绪、人工审批未通过、真实设备/会话/账号/业务资源互斥，以及宿主单槽位或预算限流仍按既有约束等待；记录具体阻塞依赖或资源与实际并发数。各阶段的真实依赖保持不变。全部消费者都依赖的公共产物由一个任务先生成，独立分支继续并行；没有同输入实测时不报告提速比例。
 
@@ -24,7 +26,7 @@
 
 按场景数、步骤、预估 token、DB 断言复杂度、准备成本和历史同类耗时估计 estimatedSeconds；附估算依据到计划输入。默认用现有事实和轻量规则，不新增模型调用。确需语义依赖判断才批量复用 decision-router 的 Jev 题集及阈值。高优先级先行，同优先级先取预计较长的就绪任务。只有一个任务的小范围也有效；不要为了凑 5–6 组增加启动成本。短任务可在不冲突的前提下合并，空闲 worker 可复用，但必须传本次 token、范围和输入哈希，清除上次可变上下文。
 
-影响探索和用例生成规划时，先识别可独立处理的业务域与依赖，再估计每组工作量、启动与交接成本以及宿主实际可用槽位和预算。影响探索的读法、互斥对象、6 分钟 partial 回执和 shell 上限以 prd-to-cases 的探索调度为准。用例生成与评审表分片的 shell 上限是 6，且不读仓库和 PRD 全文。探索回执和评审分片在进入合并前先按对应脚本核对产物存在且字节数大于 0，缺失或空文件用同一任务包重派。存在多个有意义的独立任务时，优先保留足够的就绪任务利用可用槽位；预计短任务的启动与交接成本抵消并行收益时可合并，强耦合任务按业务边界合并。复杂任务有五个独立任务且五个槽位可用时，可并行五组；小范围只有一个内聚任务时可单组。记录分组、合并依据、估计耗时和并发上限，不因凑满槽位拆散业务义务或压缩覆盖。分片大小随 C 变化：每任务 caseIds 上限 = clamp(ceil(总用例数 / C), 4, 10)，脚本只切出上限所需的最少任务；一波装不下时补满到 C 的整数倍，避免末批只剩零星任务，并按体量均衡，让整批最慢任务不显著长于其余。槽位少的宿主（如 Codex 3 槽）得到更少、更大的分片，避免细分片在宿主里排队拉长总墙钟；槽位多的宿主（如 pi）保持小分片并行。
+页面探索和脚本规划时，先识别可独立处理的业务域与依赖，再估计每组工作量、启动与交接成本以及宿主实际可用槽位和预算。回执进入合并前先核对产物存在且非空，缺失或空文件用同一任务包重派。存在多个有意义的独立任务时，优先保留足够的就绪任务利用可用槽位；预计短任务的启动与交接成本抵消并行收益时可合并，强耦合任务按业务边界合并。复杂任务有五个独立任务且五个槽位可用时，可并行五组；小范围只有一个内聚任务时可单组。记录分组、合并依据、估计耗时和并发上限，不因凑满槽位拆散业务义务或压缩覆盖。分片大小随 C 变化：每任务 caseIds 上限 = clamp(ceil(总用例数 / C), 4, 10)，脚本只切出上限所需的最少任务；一波装不下时补满到 C 的整数倍，避免末批只剩零星任务，并按体量均衡，让整批最慢任务不显著长于其余。槽位少的宿主（如 Codex 3 槽）得到更少、更大的分片，避免细分片在宿主里排队拉长总墙钟；槽位多的宿主（如 pi）保持小分片并行。
 
 收回任务时记录实际开始、结束、等待和重派；无数据标 unknown。比较估计和实际完成时间，若某组明显拖住其他组，在后续任务或新计划中沿可独立验证的业务边界细分；已冻结计划按原变更和回执规则处理。没有同输入实测时不声称提速。
 
@@ -194,8 +196,8 @@ Session ID、实际 capabilities、探测时间和驱动版本写入受保护执
 
 DB 断言代码可独立生成共享 helper；不为生成代码连接业务数据库。正式测试需要查库时，主 Agent 派发独立 SQL agent 执行 `kind=execution`、`platform=shared`、`taskType=db-assert` 任务，复用冻结 reasoning 角色；按 [数据库核验规则](mysql.md) 接收并合并回执。任务使用 `requiresLogin=false`（仅免除 Web/Mobile 账号绑定，数据库认证与授权仍必需），保留业务资源锁和实际隔离证据，计入冻结执行并发上限。后置核验 dependsOn 产生业务状态的任务，清理任务 dependsOn 核验任务；前置基线如为断言必需，则先派 SQL agent 采集，业务任务依赖其回执。普通 runner 不内联数据库断言，生成的 helper 仅供 SQL agent 调用。DB 环境准备不触发业务数据库探测；造数和清理由业务 API 负责。
 
-每 attempt 关联 taskId、worker、platform、taskType、开始/结束、超时、失败/重试和 evidence。`finish` 自动用 worker 产出文件的最后修改时间写入 `workerSeconds`（worker 实际耗时）和 `agentIdleSeconds`（产出后等待整批回收的空闲）；整批返回的宿主上 `durationMs` 是槽位占用，不是 worker 耗时，分析并发效率看这两项。`finish --usage <json>` 可附实测 llmSeconds、totalTokens、toolSeconds、queueSeconds、dependencyWaitSeconds、resourceWaitSeconds、agentIdleSeconds；缺失保留 unknown。宿主另外记录分析、生成、环境准备、E2E 执行、结果分析/报告的墙钟区间及可用槽位变化，写 manifest.timing 和本次计时证据。阶段墙钟不能由并行任务耗时求和替代。设计交付从输入接收到最终文件发布另设总区间（manifest.timing 的 designTotal），保留失败与返工在内的实际墙钟；去掉作废轮次的重算值单列为反事实估计，不能当实测提速。已嵌入 input 的探测不再重复相加；阶段有重叠时按区间并集统计活动时间。设计交付至少记录探索、汇总、用例生成每轮、冻结、呈现、核对/发布的开始和结束，人工等待单独记录。复用 manifest.timing 和现有任务回执，首阶段开始即打点；只有 mtime 的历史数据标为产物时间边界估计，重叠区间按并集计算总墙钟，未知起点保留 unknown。
+每 attempt 关联 taskId、worker、platform、taskType、开始/结束、超时、失败/重试和 evidence。`finish` 自动用 worker 产出文件的最后修改时间写入 `workerSeconds`（worker 实际耗时）和 `agentIdleSeconds`（产出后等待整批回收的空闲）；整批返回的宿主上 `durationMs` 是槽位占用，不是 worker 耗时，分析并发效率看这两项。`finish --usage <json>` 可附实测 llmSeconds、totalTokens、toolSeconds、queueSeconds、dependencyWaitSeconds、resourceWaitSeconds、agentIdleSeconds；缺失保留 unknown。宿主另外记录分析、生成、环境准备、E2E 执行、结果分析/报告的墙钟区间及可用槽位变化，写 manifest.timing 和本次计时证据。阶段墙钟不能由并行任务耗时求和替代。设计交付从输入接收到最终文件发布另设总区间（manifest.timing 的 designTotal），保留失败与返工在内的实际墙钟；去掉作废轮次的重算值单列为反事实估计，不能当实测提速。阶段有重叠时按区间并集统计活动时间。设计交付至少记录 generation 与 designTotal，人工等待单独记录。复用 manifest.timing 和现有任务回执，首阶段开始即打点；只有 mtime 的历史数据标为产物时间边界估计，重叠区间按并集计算总墙钟，未知起点保留 unknown。
 
 report 按平台与生成/执行分组，统计占用时间、完成数、失败/重试和已知成本。占用包含 LLM/工具等待，不等于实际推理工作时间。利用率用该平台实际分配槽位时间积分作分母、worker 占用区间作分子，跨平台共享槽位不得重复计算；没有槽位轨迹则 unknown。Appium 另算设备会话占用/授权可用设备时间，合理设备等待不能计为 AI 空转。不能从完成时间差推断 LLM、工具或依赖阻塞。
 
-对照实验必须固定输入/用例覆盖、模型、runner、环境与质量门禁，两端分别跑基线和新队列，比较全过程墙钟、token、完成率与断言。1295s→约780s 仅是已有 Web 场景目标；无实测不得宣称达标，模拟调度测试只证明调度行为。
+对照实验必须固定输入/用例覆盖、模型、runner、环境与质量门禁，两端分别跑基线和新队列，比较全过程墙钟、token、完成率与断言。无实测不得宣称提速，模拟调度测试只证明调度行为。

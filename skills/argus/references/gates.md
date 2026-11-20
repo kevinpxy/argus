@@ -17,7 +17,7 @@
 - `baseUrl` 为空、账号缺失或只有一项而用例需要多角色时 BLOCKED，只报告文件绝对路径与缺失字段名。
 - harness 中不得出现 `localhost`、`127.0.0.1`、`0.0.0.0` 作为目标主机；端口探索由 `baseUrl` 决定，不由项目运维文档决定。
 
-## 门禁二：用例设计（阶段 3，交付评审前必须 PASSED）
+## 门禁二：用例设计（阶段 2，交付评审前必须 PASSED）
 
 `--phase design` 只核对用例文档本身：
 
@@ -40,7 +40,7 @@ lint 只查结构。业务质量由 prd-to-cases 第 5 节的独立评审子 Age
 - 断言模态框/浮层关闭后不要用"DOM 数量为 0"（AntD、vxe 等组件关闭后节点常驻），用可见性断言；表格可能是 `vxe`，操作列可能在固定列镜像表里，定位前先看地图的定位器来源。
 - `execution.webAssistant=ego` 时按 [Playwright 执行](../../web-e2e-test/SKILL.md#ego-辅助按需) 判定适用性，并把判定与理由写入 `manifest.execution.webAssistant`：`applicable`/`not_applicable` + `reason`。受保护页面固定由隔离 Playwright 执行，ego 不参与断言。
 
-## 门禁三·六：脚本滞后评审（阶段 4.2 必须 PASSED）
+## 门禁三·六：脚本滞后评审（阶段 4 必须 PASSED）
 
 - 脚本只能在人工评审批准后生成。`phase_gate.py --phase scripts` 校验：人工评审门禁放行（`lifecycle.approved_cases`）、`cases/scripts/plan.json` 存在、每任务 `result.json` 齐全、`approvedCasesHash` 与当前 cases 一致、`manifest.scripts.generatedAfter` 不早于 `manifest.timing.review.approvedAt`。
 - 按 [模块维护契约](script-modules.md) 切分为文件级任务，数量按规模与复杂度确定。共享模块不占用 caseIds；发布门禁检查模块角色、依赖无环、先发布依赖及消费者依赖哈希。worker 只实现分配职责，不改用例期望值。
@@ -58,7 +58,7 @@ lint 只查结构。业务质量由 prd-to-cases 第 5 节的独立评审子 Age
 
 ## 门禁五：计时与报告（阶段 8）
 
-- `manifest.timing` 按阶段记录墙钟与等待时间。设计交付记录 `generation`（写用例）与 `designTotal`；其他阶段用 `targetProbe`、`planGate`、`caseReview`、`execution`、`diagnosis`、`publish`。没跑过的阶段不要补时间，不从会话记录反推。无固定分钟目标或超时降级，计时不能替代原门禁。
+- `manifest.timing` 按阶段记录墙钟与等待时间。设计交付记录 `generation`（写用例）与 `designTotal`；其他阶段用 `targetProbe`、`caseReview`、`execution`、`diagnosis`、`publish`。没跑过的阶段不要补时间，不从会话记录反推。无固定分钟目标或超时降级，计时不能替代原门禁。
 - 计时只有两种合法写法，都会写入 `source` 标记；缺 `source` 的槽位在手写后补或事后回填，`timing.py gaps` 直接判 BLOCKED，`phase_gate --phase design` 不放行：
   - 宿主跑命令：`python3 <本目录>/../scripts/timing.py <runDir> run --stage <阶段> --exec <实际命令及参数>`。它在子进程前 `stamp start`、finally `stamp end`，并写 `wallMs`（单调时钟）到 `manifest.timing[阶段]` 与 `timing.metrics.jsonl`。
   - 异步 Agent：`scheduler.py prepare` 后每次 `claim`/`finish`。每个队列轮次记为 `segments` 中的一段（键 `queue:<plan>`），追加不覆盖；全部段结束后 `endedAt` 取最晚结束，`wallMs` 为各段区间并集（段间空闲不计）。`source=timing.py`、`probe=scheduler.py` 和队列 plan/state 引用供门禁核对真实领取区间。仍在进行时写 `progress.done/total`，不写 `endedAt`。每次回收另写任务实测耗时、attempt 和结果，重试保留首次开始时间。
