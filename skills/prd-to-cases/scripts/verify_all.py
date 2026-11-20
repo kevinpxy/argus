@@ -18,6 +18,7 @@ import argparse
 import hashlib
 import io
 import json
+import re
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -47,14 +48,15 @@ def section(gaps):
     return {"status": "PASSED" if not gaps else "BLOCKED", "gaps": gaps}
 
 
-def case_gates(run, baseline, previous=None, *, for_review=False):
+def case_gates(run, baseline, previous=None, *, for_review=False, latest_approved=False):
     from assertion_check import check as assertion_check
     from coverage_check import check as coverage_check
     from notes_check import check as notes_check
 
     sections = {}
     for name, call in (
-        ("coverage", lambda: coverage_check(run, previous, for_review=for_review)),
+        ("coverage", lambda: coverage_check(run, previous, for_review=for_review,
+                                            latest_approved=latest_approved)),
         ("assertion", lambda: assertion_check(run)),
         ("notes", lambda: notes_check(run, baseline)),
     ):
@@ -66,6 +68,8 @@ def case_gates(run, baseline, previous=None, *, for_review=False):
             if name == "coverage" and for_review:
                 sections[name]["warnings"] = result.get("warnings") or []
                 sections[name]["coverage"] = result.get("coverage") or {}
+                if result.get("historyDiff") is not None:
+                    sections[name]["historyDiff"] = result["historyDiff"]
         except SystemExit:
             text = captured.getvalue().strip() or f"{name} 未完成"
             sections[name] = section([text])
@@ -131,6 +135,32 @@ def pre_presentation_gaps(run, cases=None):
     return gaps
 
 
+_EXPLICIT_AC_RE = re.compile(r'(?:^|\|\s*|\t)\s*(AC-[A-Za-z0-9]+(?:[.-][A-Za-z0-9]+)+)\b', re.MULTILINE)
+
+
+def explicit_prd_acs(run):
+    """Extract explicit AC IDs (e.g. AC-6.1-01) from frozen PRD text snapshots."""
+    candidates = []
+    sources_dir = run / "cases/sources"
+    if sources_dir.is_dir():
+        candidates.extend(sorted(sources_dir.glob("prd*.md")))
+        candidates.extend(sorted(sources_dir.glob("prd*.txt")))
+    collection_dir = run / "cases/source-collection"
+    if collection_dir.is_dir():
+        candidates.extend(sorted(collection_dir.glob("*/normalized.txt")))
+    found = []
+    seen = set()
+    for path in candidates:
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        for ac_id in _EXPLICIT_AC_RE.findall(text):
+            if ac_id not in seen:
+                seen.add(ac_id)
+                found.append(ac_id)
+    return found
+
+
 def draft_gaps(run, source_id):
     from coverage_check import scenario_granularity_gaps
     from decision_table import TABLE, blocking, load
@@ -157,6 +187,10 @@ def draft_gaps(run, source_id):
     catalog = {row.get("acId") for row in acs} if isinstance(acs, list) else set()
     if not catalog:
         gaps.append("缺少 cases/acs.json，义务还不能写 acIds")
+    else:
+        missing_explicit = [aid for aid in explicit_prd_acs(run) if aid not in catalog]
+        if missing_explicit:
+            gaps.append(f"PRD 原文显式 AC 尚未全部写入 cases/acs.json（漏抽 {len(missing_explicit)} 条）：{missing_explicit}")
     for duty in (impact or {}).get("obligations") or []:
         if not isinstance(duty, dict):
             continue
@@ -206,29 +240,6 @@ def draft_gaps(run, source_id):
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         gaps.append("版本：" + str(exc))
     return gaps
-
-
-def _pin_history_baseline_in_manifest(run):
-    """Pin auto-discovered history baseline during draft gate so later checks use a single baseline."""
-    manifest_path = run / "manifest.json"
-    if not manifest_path.is_file():
-        return None
-    manifest = read_json(manifest_path)
-    if not isinstance(manifest, dict):
-        return None
-    cases_meta = manifest.get("cases") if isinstance(manifest.get("cases"), dict) else {}
-    if cases_meta.get("historyBaseline") or cases_meta.get("discoveredHistoryBaseline"):
-        return cases_meta.get("historyBaseline") or cases_meta.get("discoveredHistoryBaseline")
-    from coverage_check import resolve_previous
-    impact = read_json(run / "cases/impact-analysis.json")
-    resolved, _ = resolve_previous(run, None, impact if isinstance(impact, dict) else None)
-    if resolved is None:
-        return None
-    cases_meta = dict(cases_meta)
-    cases_meta["discoveredHistoryBaseline"] = str(resolved)
-    manifest["cases"] = cases_meta
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return str(resolved)
 
 
 def workbook_issues(path):
@@ -356,19 +367,18 @@ def main():
     parser.add_argument("--feature")
     parser.add_argument("--source-id")
     parser.add_argument("--baseline", type=Path)
-    parser.add_argument("--previous", help="历史评审表 .xlsx，传给覆盖差集")
+    history = parser.add_mutually_exclusive_group()
+    history.add_argument("--previous", help="指定历史评审表 .xlsx，输出评审提示")
+    history.add_argument("--latest-approved", action="store_true", help="对比同范围最近一份人工评审通过的表")
     args = parser.parse_args()
-    if args.draft and (args.cases or args.feature):
-        parser.error("--draft 不和 --cases、--feature 一起用")
+    if args.draft and (args.cases or args.feature or args.previous or args.latest_approved):
+        parser.error("--draft 仅校验生成前输入，合并后可使用 --cases 和历史对比参数")
     run = args.run.resolve()
     if args.draft:
         draft = draft_gaps(run, args.source_id)
-        pinned = _pin_history_baseline_in_manifest(run) if not draft else None
-        payload = {"mode": "draft", "sections": {"draft": section(draft)}}
-        if pinned:
-            payload["historyBaseline"] = pinned
-        return emit(payload)
-    sections = case_gates(run, args.baseline, args.previous, for_review=True)
+        return emit({"mode": "draft", "sections": {"draft": section(draft)}})
+    sections = case_gates(run, args.baseline, args.previous, for_review=True,
+                          latest_approved=args.latest_approved)
     if args.cases:
         return emit({"mode": "cases", "sections": sections})
     sections["xlsx"] = section(workbook_gaps(run, args.round))

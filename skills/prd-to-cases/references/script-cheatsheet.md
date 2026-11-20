@@ -25,13 +25,15 @@
 | 证据真实性 | `python3 <本技能>/scripts/verify_evidence.py <merged.json> --baseline <基线工作树> --run <runDir>` |
 | 生成计划初始化（推荐） | `python3 <本技能>/scripts/generation.py init-plan --run <runDir> --init-queue [--spec <分组.json>]`；自动建 `plan.json`、`state.json`、`inputs/*.md` 与队列 |
 | 基线变更增量重冻 | `python3 <本技能>/scripts/generation.py refreeze --run <runDir> --from <旧plan.json> --init-queue`；自动复用未变分片回执，只重派受影响分片 |
-| 用例正文 | `python3 <本技能>/scripts/emit_cases.py --tsv <taskId>.rows.tsv --ac-ids <本任务AC> [--group <场景大类>] --check`，通过后加 `--out <attempt>/cases.json` |
-| 封印 | `python3 <本技能>/scripts/generation.py <plan.json> <state.json> --root <generation目录> --seal <taskId> --gaps '[]'` |
+| 用例正文与原子封印（推荐） | `python3 <本技能>/scripts/emit_cases.py --tsv <taskId>.rows.tsv --ac-ids <本任务AC> [--group <场景大类>] --notes <taskId>.notes.md --root <generation目录> --seal <taskId>`；一条命令完成校验、写入 `<taskId>/<attempt>/` 与封存回执 |
+| 用例正文（分步） | `python3 <本技能>/scripts/emit_cases.py --tsv <taskId>.rows.tsv --ac-ids <本任务AC> [--group <场景大类>] --check`，通过后加 `--out <attempt>/cases.json` |
+| 封印（分步） | `python3 <本技能>/scripts/generation.py <plan.json> <state.json> --root <generation目录> --seal <taskId> --gaps '[]'` |
 | 展示直出（推荐） | `python3 <本技能>/scripts/render_review_table.py <runDir> --from-cases`；直接基于已过 `review_check` 的 `cases.json` 渲染 Excel/MD/mapping/receipt，无需二次派发子 Agent |
 | 展示分片（按需） | `python3 <本技能>/scripts/render_review_table.py <runDir> --plan-slices`。仅当 `--from-cases` 存在超密度或需润色条目时使用；派发前跑每片 `probeCommand`，收回后跑 `--stat-slices` |
 | 分片输入 | `python3 <本技能>/scripts/slice_inputs.py <runDir> --plan <plan.json>`。评审计划写出 `slices/<name>/input.md`，生成计划写出 `inputs/<taskId>.md`。生成任务超过 7 条会拒绝 |
 | 冻结前一次写对 | `python3 <本技能>/scripts/verify_all.py <runDir> --draft`。证据跨度、义务 acIds、路径锚点、决策表、版本 |
-| 合并后门禁 | `python3 <本技能>/scripts/verify_all.py <runDir> --cases [--baseline <基线工作树>] [--previous <历史评审表.xlsx>]`。一次跑完覆盖、断言、待确认 |
+| 合并后门禁 | `python3 <本技能>/scripts/verify_all.py <runDir> --cases [--baseline <基线工作树>]`。一次跑完本轮覆盖、断言、待确认 |
+| 历史对比（按用户请求） | 合并后门禁追加 `--previous <历史评审表.xlsx>` 或 `--latest-approved`，读取 `historyDiff` 作为标题提示，按 [历史对比规则](../SKILL.md#5-一次补齐遗漏并审查) 核对业务内容 |
 | 评审表核验 | `python3 <本技能>/scripts/verify_all.py <runDir> [--round 1] --feature <功能名称>`。表头、合并、行高、下拉、默认值、mapping、产物哈希、发布前检查。不发布 |
 | 阶段计时 | 宿主命令用 `python3 <argus>/scripts/timing.py <runDir> run --stage <阶段> --exec <命令>`；异步 Agent 走 `scheduler.py` 的 claim/finish 自动计时；纯区间用 `stamp --event start\|end`。看耗时用 `timing.py <runDir> summary [--json]`。手写或事后回填的时间戳无 `source`，门禁直接拦下 |
 | 断言质量 | `verify_all.py --cases` 核对断言非空和步骤关联；不按固定措辞、节点名格式或记录条数判定业务质量 |

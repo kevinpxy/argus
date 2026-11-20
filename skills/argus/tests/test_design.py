@@ -285,3 +285,45 @@ class DesignCompletionTest(unittest.TestCase):
             gate = phase_gate.Gate(run)
             gate.presentation()
             self.assertTrue(any("from_cases 展示文案与生成阶段 case.review 不一致" in g for g in gate.gaps), gate.gaps)
+
+    def test_coverage_closed_ignores_history_baseline_from_older_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            project_dir = Path(tmp) / "proj"
+            prev_run = project_dir / "runs/prev-run"
+            curr_run = project_dir / "runs/curr-run"
+            (prev_run / "deliverables").mkdir(parents=True)
+            prev_xlsx = prev_run / "deliverables/功能用例(V0.1).xlsx"
+            from openpyxl import Workbook
+            wb = Workbook()
+            ws = wb.active
+            ws.title = "用例主表"
+            ws.append(["场景名称", "用例标题", "前置条件", "操作步骤", "预期结果", "测试结果"])
+            ws.append(["开关", "历史版本标题", "已登录", "打开设置", "显示关闭", "未测试"])
+            wb.save(prev_xlsx)
+
+            (curr_run / "cases").mkdir(parents=True)
+            (curr_run / "manifest.json").write_text(json.dumps({
+                "runId": "curr-run",
+                "cases": {"historyBaseline": "runs/prev-run/deliverables/功能用例(V0.1).xlsx"},
+            }, ensure_ascii=False), encoding="utf-8")
+            (curr_run / "cases/acs.json").write_text(json.dumps([{"acId": "AC-1"}]), encoding="utf-8")
+            (curr_run / "cases/scenarios.json").write_text(json.dumps([{"scenarioId": "S1", "acIds": ["AC-1"]}]), encoding="utf-8")
+            (curr_run / "cases/cases.json").write_text(json.dumps([{
+                "caseId": "C1", "scenarioIds": ["S1"], "title": "默认关闭", "priority": "P0",
+                "steps": [{"id": "s1", "action": "打开设置"}], "assertions": [{"stepId": "s1", "expected": "显示关闭"}],
+            }], ensure_ascii=False), encoding="utf-8")
+            (curr_run / "cases/impact-analysis.json").write_text(json.dumps({
+                "sourceUnits": [{"unitId": "U1", "disposition": "covered", "obligationIds": ["OB-1"]}],
+                "obligations": [{"obligationId": "OB-1", "acIds": ["AC-1"]}],
+            }), encoding="utf-8")
+            (curr_run / "cases/coverage-matrix.json").write_text(json.dumps({
+                "dimensions": [{"name": "开关", "values": ["关闭", "开启"]}],
+                "cells": [
+                    {"values": {"开关": "关闭"}, "status": "covered", "caseIds": ["C1"]},
+                    {"values": {"开关": "开启"}, "status": "not_applicable", "reason": "本测试仅验证关闭"},
+                ],
+            }, ensure_ascii=False), encoding="utf-8")
+
+            gate = phase_gate.Gate(curr_run)
+            gate._coverage_closed(for_review=True)
+            self.assertEqual(gate.gaps, [])

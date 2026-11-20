@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -73,6 +74,18 @@ def build(root, extra_ac=None, matrix_data=None, matrix_cells=None, ac_text="开
 def run(root, *args):
     return subprocess.run([sys.executable, str(SCRIPT), str(root), *args],
                           capture_output=True, text=True)
+
+
+def write_review(path, titles):
+    from openpyxl import Workbook
+    path.parent.mkdir(parents=True, exist_ok=True)
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "用例主表"
+    sheet.append(["场景名称", "用例标题"])
+    for title in titles:
+        sheet.append(["配置", title])
+    workbook.save(path)
 
 
 class CoverageCheckTest(unittest.TestCase):
@@ -441,96 +454,82 @@ class CoverageCheckTest(unittest.TestCase):
             self.assertEqual(done.returncode, 2, done.stdout)
             self.assertIn("合并了 4 条验收标准（上限 3）", done.stdout)
 
-    def test_auto_resolves_sibling_previous_workbook_by_source_hash(self):
-        from openpyxl import Workbook
+    def test_regeneration_ignores_history_and_explicit_comparison_only_reports_differences(self):
         with tempfile.TemporaryDirectory() as tmp:
             runs_dir = Path(tmp) / "runs"
             prev_run = runs_dir / "run-old"
             curr_run = runs_dir / "run-new"
-            (prev_run / "deliverables").mkdir(parents=True)
             build(prev_run)
             build(curr_run)
             for target in (prev_run, curr_run):
                 imp = json.loads((target / "cases/impact-analysis.json").read_text(encoding="utf-8"))
                 imp["sources"] = [{"sourceId": "PRD-1", "sourceHash": "same-sha-123"}]
                 write(target, "impact-analysis.json", imp)
-            wb = Workbook()
-            ws = wb.active
-            ws.title = "用例主表"
-            ws.append(["场景名称", "用例标题"])
-            ws.append(["配置", "开关默认关闭"])
-            ws.append(["弹窗", "历史独有用例"])
-            wb.save(prev_run / "deliverables/审批用例(V0.3).xlsx")
+            previous = prev_run / "deliverables/审批用例(V0.3).xlsx"
+            write_review(previous, [f"旧用例{i}" for i in range(6)] + ["旧用例0（续）"])
+            (curr_run / "manifest.json").write_text(json.dumps({
+                "cases": {"historyBaseline": str(previous)},
+            }), encoding="utf-8")
             done = run(curr_run)
-            self.assertEqual(done.returncode, 2, done.stdout)
-            self.assertIn("已自动关联同项目历史评审表", done.stdout)
-            self.assertIn("与历史评审表存在差异", done.stdout)
+            self.assertEqual(done.returncode, 0, done.stdout)
+            self.assertNotIn("历史", done.stdout)
+            compared = run(curr_run, "--previous", str(previous))
+            self.assertEqual(compared.returncode, 0, compared.stdout)
+            self.assertIn("仅历史 6 条 / 仅当前 1 条", compared.stdout)
+            self.assertNotIn("baselineRatio", compared.stdout)
+            self.assertFalse((curr_run / "cases/history-diff.md").exists())
 
-    def test_blocks_severe_case_count_shrinkage_against_previous_without_confirmation(self):
-        from openpyxl import Workbook
+            verify = subprocess.run([sys.executable, str(SCRIPTS / "verify_all.py"), str(curr_run),
+                                     "--cases", "--previous", str(previous)], capture_output=True, text=True)
+            coverage = json.loads(verify.stdout)["sections"]["coverage"]
+            self.assertEqual(coverage["status"], "PASSED", coverage)
+            self.assertEqual(coverage["historyDiff"]["baseline"], str(previous.resolve()))
+            self.assertEqual(coverage["coverage"]["score"], 1.0)
+
+    def test_history_request_without_approved_baseline_is_reported_without_blocking(self):
         with tempfile.TemporaryDirectory() as tmp:
             runs_dir = Path(tmp) / "runs"
-            prev_run = runs_dir / "run-old"
             curr_run = runs_dir / "run-new"
-            (prev_run / "deliverables").mkdir(parents=True)
-            build(prev_run)
             build(curr_run)
-            for target in (prev_run, curr_run):
-                imp = json.loads((target / "cases/impact-analysis.json").read_text(encoding="utf-8"))
-                imp["sources"] = [{"sourceId": "PRD-1", "sourceHash": "same-sha-999"}]
-                write(target, "impact-analysis.json", imp)
-            wb = Workbook()
-            ws = wb.active
-            ws.title = "用例主表"
-            ws.append(["场景名称", "用例标题"])
-            old_titles = [f"旧用例{i}" for i in range(1, 7)]
-            for t in old_titles:
-                ws.append(["模块", t])
-            wb.save(prev_run / "deliverables/通用功能用例(V1.0).xlsx")
-            (curr_run / "cases/history-diff.md").write_text(
-                "\n".join(f"- {t}: 粒度" for t in old_titles), encoding="utf-8"
-            )
-            blocked = run(curr_run)
-            self.assertEqual(blocked.returncode, 2, blocked.stdout)
-            self.assertIn("大幅缩水", blocked.stdout)
+            (curr_run / "manifest.json").write_text('{"scope":{"feature":"审批"}}', encoding="utf-8")
+            write_review(runs_dir / "unapproved/deliverables/审批用例(V0.3).xlsx", ["旧用例"])
+            (runs_dir / "unapproved/manifest.json").write_text(
+                '{"gates":{"humanCaseReview":{"status":"BLOCKED"}}}', encoding="utf-8")
+            done = run(curr_run, "--latest-approved")
+            self.assertEqual(done.returncode, 0, done.stdout)
+            self.assertIn("未找到同范围且人工评审通过", done.stdout)
+            missing = run(curr_run, "--previous", str(runs_dir / "missing.xlsx"))
+            self.assertEqual(missing.returncode, 0, missing.stdout)
+            self.assertIn("历史评审表读取失败", missing.stdout)
 
-            (curr_run / "cases/history-diff.md").write_text(
-                "\n".join(f"- {t}: 粒度" for t in old_titles) + "\n\n减量确认：旧用例属于重复输入等价合并。\n",
-                encoding="utf-8",
-            )
-            passed = run(curr_run)
-            self.assertEqual(passed.returncode, 0, passed.stdout + passed.stderr)
-
-    def test_resolve_previous_prefers_approved_or_richer_baseline_over_shrunken_draft(self):
-        from openpyxl import Workbook
+    def test_latest_approved_selects_newer_same_feature_even_with_fewer_titles(self):
         with tempfile.TemporaryDirectory() as tmp:
             runs_dir = Path(tmp) / "runs"
-            rich_run = runs_dir / "run-rich"
-            bad_run = runs_dir / "run-shrunken"
             curr_run = runs_dir / "run-curr"
-            for target in (rich_run, bad_run, curr_run):
-                (target / "deliverables").mkdir(parents=True, exist_ok=True)
-                build(target)
-                imp = json.loads((target / "cases/impact-analysis.json").read_text(encoding="utf-8"))
-                imp["sources"] = [{"sourceId": "PRD-1", "sourceHash": "same-sha-777"}]
-                write(target, "impact-analysis.json", imp)
-
-            def write_wb(path, titles):
-                wb = Workbook()
-                ws = wb.active
-                ws.title = "用例主表"
-                ws.append(["场景名称", "用例标题"])
-                for t in titles:
-                    ws.append(["模块", t])
-                wb.save(path)
-
-            write_wb(rich_run / "deliverables/通用功能用例(V1.0).xlsx", [f"标准用例{i}" for i in range(1, 9)])
-            write_wb(bad_run / "deliverables/通用功能用例(V1.0).xlsx", ["缩水用例1", "缩水用例2"])
-            # Even if bad_run has a newer mtime, rich_run (8 cases > 2 cases) wins
-            import coverage_check
-            picked, source = coverage_check.resolve_previous(curr_run, None, {"sources": [{"sourceHash": "same-sha-777"}]})
-            self.assertEqual(source, "auto")
-            self.assertEqual(picked.parent.parent.name, "run-rich")
+            build(curr_run)
+            (curr_run / "manifest.json").write_text('{"scope":{"feature":"审批"}}', encoding="utf-8")
+            for name, feature, status, count, day in (
+                ("old", "审批", "PASSED", 8, 1),
+                ("recent", "审批", "PASSED", 2, 2),
+                ("unreviewed", "审批", "BLOCKED", 3, 3),
+                ("other-feature", "开票", "PASSED", 4, 4),
+                ("changed-after-review", "审批", "PASSED", 5, 5),
+            ):
+                target = runs_dir / name
+                xlsx = target / f"deliverables/{feature}用例(V1.0).xlsx"
+                write_review(xlsx, [f"{name}-{i}" for i in range(count)])
+                os.utime(xlsx, (100 - day, 100 - day))
+                review = {"status": status, "reviewedAt": f"2026-11-0{day}T12:00:00Z"}
+                if name == "changed-after-review":
+                    review["artifactHashes"] = {"cases/cases.xlsx": "a" * 64}
+                (target / "manifest.json").write_text(json.dumps({
+                    "scope": {"feature": feature},
+                    "gates": {"humanCaseReview": review},
+                }), encoding="utf-8")
+            done = run(curr_run, "--latest-approved")
+            self.assertEqual(done.returncode, 0, done.stdout)
+            self.assertIn("recent/deliverables/", done.stdout)
+            self.assertIn("仅历史 2 条 / 仅当前 1 条", done.stdout)
 
     def test_blocks_duplicate_title_clone_scenarios_and_cases(self):
         with tempfile.TemporaryDirectory() as tmp:

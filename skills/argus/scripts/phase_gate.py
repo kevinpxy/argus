@@ -352,11 +352,7 @@ class Gate:
         if missing:
             self.gaps.append("覆盖率自检缺少输入：" + ", ".join(missing))
             return
-        baseline = None
-        entry = (self.manifest or {}).get("cases")
-        if isinstance(entry, dict) and entry.get("historyBaseline"):
-            baseline = safe_path(self.run_dir, str(entry["historyBaseline"]))
-        result = check(self.run_dir, baseline, for_review=for_review)
+        result = check(self.run_dir, for_review=for_review)
         for gap in result["gaps"]:
             self.gaps.append("用例覆盖未闭合：" + gap)
 

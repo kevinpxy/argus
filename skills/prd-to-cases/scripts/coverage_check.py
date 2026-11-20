@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """用例覆盖自检：AC→场景→用例→断言、PRD 规则→义务→用例、通用形态轴、组合矩阵定论、
-量词双向口径、与历史评审表差集，并算出加权覆盖率。
+量词双向口径，并算出加权覆盖率。历史标题差异按需提示。
 
 在展示门禁之前运行；发现问题退出码 2（BLOCKED）。
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'argus' / 'scripts'))
@@ -24,9 +26,8 @@ HARD_CELLS = 1200
 MAX_ACS_PER_SCENARIO = 3
 ALLOW_LARGE_FLAG = '--allow-large-matrix'
 
-DEFAULT_THRESHOLDS = {'ruleCoverage': 0.9, 'matrixCoverage': 0.9, 'baselineCoverage': 0.9,
-                      'score': 0.9}
-PART_LABELS = {'rule': '规则-义务', 'matrix': '组合矩阵', 'baseline': '基线差集'}
+DEFAULT_THRESHOLDS = {'ruleCoverage': 0.9, 'matrixCoverage': 0.9, 'score': 0.9}
+PART_LABELS = {'rule': '规则-义务', 'matrix': '组合矩阵'}
 
 
 def load(path, label, required=True):
@@ -74,14 +75,14 @@ def review_titles(path):
     """历史评审表的用例标题：兼容「用例主表」与「主表」两种表名。"""
     from openpyxl import load_workbook
     book = load_workbook(path, read_only=True)
-    name = next((n for n in ('用例主表', '主表') if n in book.sheetnames), book.sheetnames[0])
-    rows = list(book[name].iter_rows(min_row=2, values_only=True))
-    header = book[name].iter_rows(min_row=1, max_row=1, values_only=True)
-    column = 1
-    for index, value in enumerate(next(header, ()) or ()):
-        if str(value or '').strip() in ('用例标题', '标题'):
-            column = index
-    return [r[column] for r in rows if r and len(r) > column and r[column]]
+    try:
+        name = next((n for n in ('用例主表', '主表') if n in book.sheetnames), book.sheetnames[0])
+        rows = book[name].iter_rows(values_only=True)
+        header = next(rows, ())
+        column = next((i for i, cell in enumerate(header) if str(cell or '').strip() in ('用例标题', '标题')), 1)
+        return [row[column] for row in rows if len(row) > column and row[column]]
+    finally:
+        book.close()
 
 
 def expand_cells(data, names):
@@ -118,20 +119,10 @@ def expand_cells(data, names):
 
 
 def _feature_key(name):
-    text = Path(str(name or '')).stem
+    text = str(name or '').strip().removesuffix('.xlsx')
     text = re.sub(r'[(（]V[^)）]*[)）]$', '', text)
     text = re.sub(r'用例$', '', text)
     return re.sub(r'\s+', '', text)
-
-
-def _source_hashes(impact):
-    if not isinstance(impact, dict):
-        return set()
-    return {
-        str(src.get('sourceHash')).strip()
-        for src in impact.get('sources') or []
-        if isinstance(src, dict) and str(src.get('sourceHash') or '').strip()
-    }
 
 
 def scenario_granularity_gaps(scenarios, cases=None):
@@ -214,64 +205,65 @@ def scenario_granularity_gaps(scenarios, cases=None):
     return gaps
 
 
-def resolve_previous(run, previous=None, impact=None):
-    """解析历史评审表：显式参数 > manifest.cases.historyBaseline > 同项目 runs/ 下同源或同名交付件。"""
-    if previous:
-        return Path(previous), 'explicit'
-    manifest = load(run / 'manifest.json', 'manifest.json', required=False) or {}
-    cases_meta = manifest.get('cases') if isinstance(manifest, dict) and isinstance(manifest.get('cases'), dict) else {}
-    recorded = cases_meta.get('historyBaseline') or cases_meta.get('discoveredHistoryBaseline')
-    if isinstance(recorded, str) and recorded.strip():
-        candidate = Path(recorded.strip())
-        if not candidate.is_absolute():
-            candidate = run / candidate
-        if candidate.is_file():
-            return candidate, 'manifest'
+def latest_approved_review(run):
+    """在同项目内按功能和人工评审时间匹配历史评审表。"""
     if run.parent.name != 'runs':
-        return None, None
-    current_hashes = _source_hashes(impact)
-    feature_keys = {_feature_key(p.name) for p in (run / 'deliverables').glob('*.xlsx')} if (run / 'deliverables').is_dir() else set()
-    for content_path in (run / 'cases/presentation').glob('*/content.json') if (run / 'cases/presentation').is_dir() else []:
-        content = load(content_path, content_path.name, required=False)
-        if isinstance(content, dict) and content.get('title'):
-            feature_keys.add(_feature_key(content['title']))
+        return None
+    manifest = load(run / 'manifest.json', 'manifest.json', required=False) or {}
+    feature = _feature_key((manifest.get('scope') or {}).get('feature'))
+    feature_keys = {feature} if feature else {_feature_key(p.name) for p in run.glob('deliverables/*.xlsx')}
     feature_keys.discard('')
-    if not current_hashes and not feature_keys:
-        return None, None
-    current_resolved = run.resolve()
+    if not feature_keys:
+        return None
     candidates = []
     for sibling in run.parent.iterdir():
-        if not sibling.is_dir() or sibling.resolve() == current_resolved:
+        if not sibling.is_dir() or sibling.is_symlink() or sibling == run:
             continue
-        deliv_dir = sibling / 'deliverables'
-        if not deliv_dir.is_dir():
+        try:
+            history = load(sibling / 'manifest.json', 'manifest.json', required=False) or {}
+            review = (history.get('gates') or {}).get('humanCaseReview') or {}
+            if review.get('status') != 'PASSED':
+                continue
+            old_feature = _feature_key((history.get('scope') or {}).get('feature'))
+            if old_feature and old_feature not in feature_keys:
+                continue
+            delivered = [p for p in sibling.glob('deliverables/*.xlsx') if _feature_key(p.name) in feature_keys]
+            if not old_feature and not delivered:
+                continue
+            approved_hash = (review.get('artifactHashes') or {}).get('cases/cases.xlsx')
+            files = [sibling / 'cases/cases.xlsx', *delivered] if approved_hash else delivered
+            for xlsx in files:
+                if not xlsx.is_file() or not xlsx.resolve().is_relative_to(sibling):
+                    continue
+                if approved_hash and hashlib.sha256(xlsx.read_bytes()).hexdigest() != approved_hash:
+                    continue
+                reviewed_at = review.get('reviewedAt')
+                timestamp = datetime.fromisoformat(reviewed_at).timestamp() if reviewed_at else xlsx.stat().st_mtime
+                candidates.append((timestamp, xlsx))
+                break
+        except (AttributeError, OSError, TypeError, ValueError):
             continue
-        xlsx_files = sorted(deliv_dir.glob('*.xlsx'))
-        if not xlsx_files:
-            continue
-        matched = False
-        if current_hashes:
-            sib_impact = load(sibling / 'cases/impact-analysis.json', 'impact-analysis.json', required=False)
-            if current_hashes & _source_hashes(sib_impact):
-                matched = True
-        if not matched and feature_keys:
-            matched = any(_feature_key(p.name) in feature_keys for p in xlsx_files)
-        if matched:
-            sib_manifest = load(sibling / 'manifest.json', 'manifest.json', required=False) or {}
-            approved = 1 if ((sib_manifest.get('gates') or {}).get('humanCaseReview') or {}).get('status') == 'PASSED' else 0
-            for xlsx in xlsx_files:
-                if not feature_keys or _feature_key(xlsx.name) in feature_keys or current_hashes:
-                    try:
-                        count = len(review_titles(xlsx))
-                    except Exception:
-                        count = 0
-                    candidates.append(((approved, count, xlsx.stat().st_mtime), xlsx))
-    if not candidates:
-        return None, None
-    return max(candidates, key=lambda item: item[0])[1], 'auto'
+    return max(candidates)[1] if candidates else None
 
 
-def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=False, *, for_review=False):
+def history_hints(run, cases, previous, latest_approved, warnings):
+    if not previous and not latest_approved:
+        return None
+    try:
+        workbook = Path(previous).resolve() if previous else latest_approved_review(run)
+        if workbook is None:
+            warnings.append('未找到同范围且人工评审通过的历史表，可指定 --previous')
+            return None
+        old = {title_key(t) for t in review_titles(workbook)} - {''}
+    except Exception as exc:  # 评审参考的读取失败与本轮覆盖校验独立
+        warnings.append(f'历史评审表读取失败：{exc}')
+        return None
+    new = {title_key(case.get('title')) for case in cases} - {''}
+    return {'baseline': str(workbook), 'onlyPrevious': sorted(old - new), 'onlyCurrent': sorted(new - old)}
+
+
+def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=False, *,
+          for_review=False, latest_approved=False):
     cases_dir = run / 'cases'
     acs = load(cases_dir / 'acs.json', 'acs.json')
     scenarios = load(cases_dir / 'scenarios.json', 'scenarios.json')
@@ -348,51 +340,23 @@ def check(run, previous=None, matrix=True, lenient_rules=False, allow_large=Fals
     rule_ratio, rule_holes = rule_coverage(obligations.values(), scenarios, cases)
     gaps.extend(f'规则-义务未落到带断言的用例：{hole}' for hole in rule_holes)
 
-    diff_note = None
-    baseline_ratio = None
-    resolved_prev, prev_source = resolve_previous(run, previous, impact)
-    if resolved_prev:
-        if prev_source == 'auto':
-            warnings.append(f'未显式传入 --previous，已自动关联同项目历史评审表：{resolved_prev}')
-        try:
-            old = {title_key(t) for t in review_titles(resolved_prev)}
-        except Exception as exc:  # noqa: BLE001 - 缺文件、缺表名、格式异常都按读取失败处理
-            gaps.append(f'无法读取历史评审表 {resolved_prev}：{exc}')
-            old = set()
-        if old:
-            new = {title_key(c['title']) for c in cases}
-            note = cases_dir / 'history-diff.md'
-            diff_note = {'onlyPrevious': sorted(old - new), 'onlyCurrent': sorted(new - old)}
-            if (old - new or new - old) and not note.is_file():
-                gaps.append(f'与历史评审表存在差异（仅历史 {len(old - new)} 条 / 仅当前 {len(new - old)} 条），'
-                            f'需记录到 cases/history-diff.md 并分类缺失/粒度/多余/冲突')
-            baseline_ratio = baseline_coverage(diff_note, note)
-            if len(old) >= 5 and len(cases) < len(old) * 0.75:
-                diff_text = note.read_text(encoding='utf-8', errors='ignore') if note.is_file() else ''
-                if '减量确认：' not in diff_text and '等价收敛确认：' not in diff_text:
-                    gaps.append(
-                        f'用例数相对历史评审表大幅缩水（{len(cases)}/{len(old)}，低于 75%）：'
-                        '请拆分不同操作主体、不同源码子类型与独立边界 AC，勿用 sameOutcome 过度吞并；'
-                        '确属冗余去重时须在 cases/history-diff.md 写明「减量确认：<具体原因>」')
-    else:
-        warnings.append('未提供 --previous 历史评审表：外部基线锤点缺失，覆盖率只由内部分母计算')
-
     limits = thresholds(run)
-    coverage = coverage_report(rule_ratio, stats, baseline_ratio, limits)
+    coverage = coverage_report(rule_ratio, stats, limits)
     rate_gaps = coverage.pop('gaps')
     if rate_gaps and for_review and stats:
         table = decision_table.load(run, decision_table.TABLE, required=False)
         pending_cells = sum(map(decision_table.requires_review, decision_table.cells_of(table)[0])) if table else 0
         if pending_cells and not coverage_report(rule_ratio, dict(stats, covered=stats['covered'] + pending_cells),
-                                                 baseline_ratio, limits)['gaps']:
+                                                 limits)['gaps']:
             warnings.extend(gap + '（组合预期确认后复核）' for gap in rate_gaps)
             rate_gaps = []
     gaps.extend(rate_gaps)
 
+    history = history_hints(run, cases, previous, latest_approved, warnings)
     return {
         'acs': len(acs), 'scenarios': len(scenarios), 'cases': len(cases),
         'sourceUnits': len(units), 'obligations': len(obligations),
-        'gaps': gaps, 'warnings': warnings, 'historyDiff': diff_note, 'coverage': coverage,
+        'gaps': gaps, 'warnings': warnings, 'historyDiff': history, 'coverage': coverage,
     }
 
 
@@ -431,17 +395,8 @@ def rule_coverage(obligations, scenarios, cases):
     return (len(obligations) - len(holes)) / len(obligations), holes
 
 
-def baseline_coverage(diff, note):
-    """历史差集锤点：仅历史条目必须在 history-diff.md 里逐条分类。"""
-    only = (diff or {}).get('onlyPrevious') or []
-    if not only:
-        return 1.0
-    text = title_key(note.read_text(encoding='utf-8', errors='ignore')) if note.is_file() else ''
-    return sum(1 for title in only if title_key(title) in text) / len(only)
-
-
-def coverage_report(rule_ratio, stats, baseline_ratio, limits):
-    """综合覆盖率 = 规则-义务 0.5 + 组合矩阵 0.3 + 基线差集 0.2；缺失分量按权重归一。"""
+def coverage_report(rule_ratio, stats, limits):
+    """规则-义务和组合矩阵按原有 5:3 比例计算综合覆盖率。"""
     matrix_ratio = None
     if stats:
         # 分母只扣真正不适用的单元：越界与待确认都属于「该验而未验」，仍算未覆盖，
@@ -451,8 +406,6 @@ def coverage_report(rule_ratio, stats, baseline_ratio, limits):
     parts = [('rule', rule_ratio, 0.5, limits['ruleCoverage'])]
     if matrix_ratio is not None:
         parts.append(('matrix', matrix_ratio, 0.3, limits['matrixCoverage']))
-    if baseline_ratio is not None:
-        parts.append(('baseline', baseline_ratio, 0.2, limits['baselineCoverage']))
     weight = sum(part[2] for part in parts)
     score = sum(ratio * share for _, ratio, share, _ in parts) / weight if weight else 0.0
     gaps = []
@@ -643,7 +596,9 @@ def _product(values):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run_dir', type=Path)
-    parser.add_argument('--previous', help='历史评审表 .xlsx，用于差集核对')
+    history = parser.add_mutually_exclusive_group()
+    history.add_argument('--previous', help='指定历史评审表 .xlsx，输出评审提示')
+    history.add_argument('--latest-approved', action='store_true', help='对比同范围最近一份人工评审通过的表')
     parser.add_argument('--no-matrix', action='store_true', help='跳过组合矩阵检查（仅限已记录理由的旧 run）')
     parser.add_argument('--lenient-rules', action='store_true', help='编号规则链未闭合只提示（默认阻断）')
     parser.add_argument('--allow-large-matrix', action='store_true',
@@ -651,8 +606,8 @@ def main():
     args = parser.parse_args()
     run = args.run_dir.resolve()
     result = check(run, args.previous, not args.no_matrix, args.lenient_rules,
-                   args.allow_large_matrix)
-    summary = {k: v for k, v in result.items() if k not in ('gaps', 'warnings', 'historyDiff')}
+                   args.allow_large_matrix, latest_approved=args.latest_approved)
+    summary = {k: v for k, v in result.items() if k not in ('gaps', 'warnings') and v is not None}
     summary['warnings'] = len(result['warnings'])
     print('[coverage] ' + ('PASSED' if not result['gaps'] else 'BLOCKED') + ' ' + json.dumps(summary, ensure_ascii=False))
     coverage = result.get('coverage') or {}
@@ -663,7 +618,7 @@ def main():
     if result['historyDiff']:
         print('  历史差集（标题集合）：仅历史 ' + str(len(result['historyDiff']['onlyPrevious']))
               + ' 条 / 仅当前 ' + str(len(result['historyDiff']['onlyCurrent']))
-              + ' 条，按缺失/粒度/多余/冲突分类写入 cases/history-diff.md')
+              + ' 条（评审提示）')
     for gap in result['gaps']:
         print('  - ' + gap)
     for warning in result['warnings']:
