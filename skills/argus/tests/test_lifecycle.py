@@ -351,7 +351,7 @@ class LifecycleTests(unittest.TestCase):
 
     def test_unknown_costs_stay_unknown(self):
         report = summarize(self.run / "absent.jsonl")
-        self.assertEqual(report["stages"]["jev"]["totalTokens"], "unknown")
+        self.assertEqual(report["stages"]["analysis"]["durationMs"], "unknown")
         self.assertEqual(report["comparableReworkSeconds"], "unknown")
 
     def test_published_gate_checks_real_file_and_immutable_binding(self):

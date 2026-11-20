@@ -104,7 +104,7 @@ pi 以 package 形式安装，仓库根目录的 `skills/` 会被自动发现，
 保留业务规则与例外，输出清晰简洁的 Markdown。
 ```
 
-该技能交付文档后结束，无需先调用 `argus`、`setup-argus` 或 `prd-to-cases`，也不需要 Jev Key、测试账号或 run。它不由用例生成流程自动调用。更新已有整理稿时，同时提供上一版及本次需求来源。
+该技能交付文档后结束，无需先调用 `argus`、`setup-argus` 或 `prd-to-cases`，也不需要测试账号或 run。它不由用例生成流程自动调用。更新已有整理稿时，同时提供上一版及本次需求来源。
 
 若曾独立安装同名技能，先在新会话确认插件入口可发现且可独立整理，再移除旧独立入口；符号链接与真实目录分别处理，保留历史需求文档，回退材料放在版本库或迁移工作区，避免同名定义冲突。
 
@@ -112,7 +112,7 @@ pi 以 package 形式安装，仓库根目录的 `skills/` 会被自动发现，
 
 项目首次使用时调用 `setup-argus`，按照提示配置 Agent 模型、测试目标和结果交付方式。此后同项目新测试任务直接复用已保存配置并创建独立 run，不重复设置问卷或整套 setup 检查；新增能力或配置变化只补相关项。执行 Web 或移动端测试时，仍核验本轮目标、所需依赖和权限，保持运行隔离与用例评审。
 
-Jev 使用宿主安全环境中的 `TYPESAFE_API_KEY`。凭据、测试账号和运行数据应保存在私有工作区，不要提交到代码仓库。
+凭据、测试账号和运行数据应保存在私有工作区，不要提交到代码仓库。
 
 ### 3. 开始测试
 
@@ -173,7 +173,7 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 | [setup-argus](skills/setup-argus/SKILL.md) | 配置模型、目标、工作区和缺陷交付方式 |
 | [prd-rewrite](skills/prd-rewrite/SKILL.md) | 独立整理或更新需求 Markdown，保留原意、例外与来源 |
 | [prd-to-cases](skills/prd-to-cases/SKILL.md) | 从 PRD 列规则、写用例、独立评审，输出 cases.json 与评审表 |
-| [decision-router](skills/decision-router/SKILL.md) | 使用 Jev 处理分类和语义判断 |
+| [decision-router](skills/decision-router/SKILL.md) | 平台、形式化、配置变更与失败归因的路由规则 |
 | [web-e2e-test](skills/web-e2e-test/SKILL.md) | 执行 Web、H5 和 API 测试 |
 | [mobile-e2e-test](skills/mobile-e2e-test/SKILL.md) | 使用 Appium 执行 Android 和 iOS 本地真机测试 |
 | [bug-reporter](skills/bug-reporter/SKILL.md) | 查重、记录缺陷并交付测试结果 |
@@ -187,7 +187,6 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 - **Agent 宿主**：Cursor、Codex、Claude Code、Antigravity、Grok、pi 等可读取 Agent Skills 的宿主；模型、子 Agent 和工具能力以实际宿主为准。
 - **测试输入**：提供完整 PRD、明确的测试范围、目标环境和必要授权。
 - **测试工具**：Web 测试依赖 Playwright；移动端真机测试依赖 Appium 和对应驱动。专项测试依赖所选工具。
-- **语义判断**：需要 Jev 时，在安全环境中配置 `TYPESAFE_API_KEY`。
 - **私有数据**：配置、凭据、测试数据和证据保存在仓库外的私有工作区。
 
 若宿主能力、工具、授权或证据不足，Argus 会报告阻塞或部分完成。测试结论以实际执行记录为准。

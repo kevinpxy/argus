@@ -13,7 +13,7 @@ description: Records reproducible bugs in user-selected online or local tables u
 
 ## 1. 分类并复现失败
 
-- 读 decision-router 分类，再由宿主复现。
+- 复现后按 decision-router 失败归因分类。
 - 产品缺陷建立 Bug。环境/数据/测试问题和 unknown 单独保留，不能将全部失败发布成产品缺陷。
 - severity 表示影响，priority 表示安排。
 

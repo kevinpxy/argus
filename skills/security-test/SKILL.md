@@ -30,7 +30,7 @@ description: Runs authorized ZAP passive or explicitly approved active scans and
 ## 4. 复核告警与证据
 
 - 复核告警，严重度与置信度分开，保留可复现请求/响应及业务范围。
-- Jev 只做辅助分类，宿主验证原因。未证实不写已确认漏洞或猜 CVSS。
+- 未证实不写已确认漏洞或猜 CVSS。
 
 ## 5. 执行风险门禁
 

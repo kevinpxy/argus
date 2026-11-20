@@ -83,13 +83,13 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 - 每个 attempt 记录时间、duration、环境、断言和 error。
 - 缺截图明确 evidence_missing。API 截图 N/A。
 - 原始 reporter 无法适配为契约时 UNSUPPORTED，不能空结果通过。
-- 具体截图检查按 [图片协议](../decision-router/references/protocol.md#图片请求与并行复核) 准备清晰原图或局部图、批量判断并由冻结 vision 复核；业务状态仍由 runner、API 和必要 DB 断言。
+- 具体截图检查准备清晰原图或局部图，由冻结的 vision 角色判断；业务状态仍由 runner、API 和必要 DB 断言。
 
 ## 7. 复现失败并核查根因
 
 - 按 [页面探索与失败诊断](../argus/references/page-diagnostics.md) 选择证据、限制修复并记录用量。
 - 原始错误 -> 前置数据 -> 调用链 -> 服务日志 -> 必要视觉分析。
-- 读 decision-router 分类，再由宿主复现归因。
+- 复现后按 decision-router 失败归因分类。
 - 产品/测试/环境/数据/flaky/unknown 分开。未知根因是待证实假设。
 - 仅在已有修复授权下修改产品。
 

@@ -75,7 +75,7 @@ Called by page exploration after this skill's configuration, authorization and d
 - Do not create Playwright traces.
 - Missing evidence is `evidence_missing`; a screenshot alone does not pass a case.
 - Keep retries flaky when an earlier attempt failed.
-- For specific screenshot checks, prepare clear evidence and batch judgments using the [image protocol](../decision-router/references/protocol.md#图片请求与并行复核); the frozen vision role reviews every result, and business-state assertions remain required.
+- For specific screenshot checks, prepare clear original or cropped screenshots for the frozen vision role to judge; business-state assertions remain required.
 
 ## 7. Reproduce failures and clean resources
 

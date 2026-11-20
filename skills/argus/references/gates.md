@@ -88,4 +88,3 @@ lint 只查结构。业务质量由 prd-to-cases 第 5 节的独立评审子 Age
 
 - 脚本生成前用 `--phase review` 检查冻结配置与人工审批。脚本产出后用 `--phase publish` 校验本地契约，由 lifecycle.py 在锁内再次执行相同门禁并原子发布；执行前 `--phase scripts` 检查已发布哈希与真实 discovery。
 - 具体路径、状态、清理所有权、复用及统计要求统一见 [产物生命周期](lifecycle.md)。已批准的 cases.json 保持不可变。
-- Jev 文本输入先经过 jev.py 的 subjects/evidenceHash 与所选题目的证据字段检查；直接 MCP 调用也先运行相同 build_request 检查，发送其输出的完整 state。不得以工具输出预览或截断 JSON 组装 state；不完整输入 fail fast，返回 retryable=false。

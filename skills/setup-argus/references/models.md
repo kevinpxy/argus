@@ -31,7 +31,6 @@ efforts/modes/capabilities 没有证据时留空，不能凭名字补齐。模�
 | generation | 测试场景/代码生成 | 本宿主当前选择或当前会话 | 默认强度或角色覆盖 |
 | bug_analysis | 复现与根因分析 | 本宿主当前选择或当前会话 | 默认强度或角色覆盖 |
 | vision | 截图与视觉检查 | 当前选择；需验证图片输入 | 默认强度或角色覆盖 |
-| decision | 类型判断与概率路由 | 当前决策 Provider；默认 Jev | N/A；不套用 LLM 推理强度 |
 
 展示实际模型名、执行模式、默认/角色覆盖的强度、解析后的值与缺口。无法观察写 unknown，不把继承别名当模型 ID；不支持的旧选择标“需重选”，不要默换成别的模型。
 
@@ -49,7 +48,7 @@ host_config.py 的 JSON 含 modelMapping/defaultEffort/detectedModels；--format
 
 ## 保存与执行
 
-模型文件包含 schemaVersion、roles、defaultEffort、decision、execution。角色可有 effort，未设置就使用 defaultEffort；默认初值为 session。角色绑定整体替换，避免切换 host/api 后混入旧 inherit。示例：
+模型文件包含 schemaVersion、roles、defaultEffort、execution。角色可有 effort，未设置就使用 defaultEffort；默认初值为 session。角色绑定整体替换，避免切换 host/api 后混入旧 inherit。示例：
 
 ```json
 {
@@ -63,8 +62,6 @@ host_config.py 的 JSON 含 modelMapping/defaultEffort/detectedModels；--format
 ```
 
 示例需匹配实际发现档位才能使用。API 角色按 Provider 实际 effort 参数编码；delegate 按宿主工具参数编码，不把通用字段名盲发给每个模型：pi 只接受 `Provider/模型ID:档位` 后缀串，dispatch.py 已连 Provider 一起拼好，省掉单独 effort 参数；会话模型未记录时该角色 BLOCKED。宿主不支持指定模型/强度或当前策略禁止委派时，该角色标 BLOCKED；不得悄悄在主会话使用其他模型。
-
-视觉 Jev 判断是 decision 的并行比对能力，模型版本冻结在 decision.visualModel；保留 vision 和 bug_analysis 角色负责复核和归因。
 
 恢复时沿用原冻结角色策略：`inherit-parent` 和 `session` 在当前轮重新解析，明确指定的模型与强度保持原绑定，除非用户要求的调整已通过配置变更路由。原快照的 `sessionEffective` 仅为创建时记录；当前实际调用写入新的回执或 doctor.md，不覆盖快照。仅更换协调者模型或宿主不新建 run；能力不足按 [恢复契约](../../argus/references/resume.md) 阻塞对应步骤。
 

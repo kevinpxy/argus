@@ -444,7 +444,6 @@ def initial_config():
     config = {"schemaVersion": 1, "host": {"detect": "auto"},
               "defaultEffort": "session",
               "roles": {r: {"mode": "delegate", "model": "inherit-parent"} for r in ["reasoning", "generation", "exploration", "bug_analysis", "vision"]},
-              "decision": {"activeProvider": "jev", "transport": "api", "verification": "required", "visualModel": "jev-1.14.0", "maxCallsPerRun": 100, "maxRetries": 2, "timeoutMs": 10000},
               "coverage": {"ruleCoverage": 0.9, "matrixCoverage": 0.9,
                            "score": 0.9, "scenarioThreshold": 0.95, "p0Threshold": 1, "failOnFlaky": True},
               "execution": {"retries": 1, "requireHumanCaseReview": True},
@@ -522,12 +521,6 @@ def model_mapping(config, session, catalog=None, explicit_roles=()):
                      "mode": mode, "requestedEffort": requested, "resolvedEffort": effort,
                      "source": "runtime-role-override" if role in explicit_roles else "skill-default",
                      "issues": issues, "executionStatus": "NOT_INVOKED"})
-    decision = config["decision"]
-    provider = decision.get("activeProvider", "jev")
-    rows.append({"role": "decision", "purpose": "类型判断与概率路由", "configuredModel": decision.get("providers", {}).get(provider, {}).get("model", "unknown"),
-                 "resolvedModel": "unknown", "provider": provider, "mode": decision.get("transport", "api"),
-                 "requestedEffort": "N/A", "resolvedEffort": "N/A", "source": "decision-provider",
-                 "issues": ["provider-call-unverified"], "executionStatus": "NOT_INVOKED"})
     return rows
 
 

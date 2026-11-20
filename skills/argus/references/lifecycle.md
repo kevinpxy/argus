@@ -43,7 +43,7 @@ python3 lifecycle.py RUN cleanup TASK --attempt 1
 
 ## 统计与恢复
 
-lifecycle.py 自动记录 publish/cleanup；jev.py --metrics RUN/timing.metrics.jsonl 记录实际网络调用数、失败、调用前拒绝、耗时、usage 和契约错误重试数（内部不重试）。默认日志在各命令输出目录，编排时显式传统一日志路径。
+lifecycle.py 自动记录 publish/cleanup。默认日志在各命令输出目录，编排时显式传统一日志路径。
 
 宿主生成和 Playwright 执行是外部阶段，用 `timing.py run` 记录其真实进程耗时，汇总用 `timing.py summary`：
 

@@ -4,7 +4,7 @@
 
 先读 [存储规则](storage.md) 与 [模型和强度](models.md)。本机单用户使用，当前 Agent 根只有一份 argus-model.json，不创建人员 profile 或额外项目配置文件。
 
-顶层字段 schemaVersion、roles、defaultEffort、decision、execution、projects。模型角色与强度作用于当前 Agent；projects.<projectId> 保存环境/覆盖/表格/交付等项目设置。Playwright 目标及账号以 [web-private.json](storage.md) 为执行来源，不写入该模型配置或运行快照；已有项目环境字段不能覆盖它。两类选择通过同一个锁读取、合并、校验、原子写入，保留其他项目和未修改角色。
+顶层字段 schemaVersion、roles、defaultEffort、execution、projects。模型角色与强度作用于当前 Agent；projects.<projectId> 保存环境/覆盖/表格/交付等项目设置。Playwright 目标及账号以 [web-private.json](storage.md) 为执行来源，不写入该模型配置或运行快照；已有项目环境字段不能覆盖它。两类选择通过同一个锁读取、合并、校验、原子写入，保留其他项目和未修改角色。
 
 本次 --overrides 覆盖顶层角色/强度等，--project-overrides 覆盖当前 projects 条目；加 --init 才持久化，否则只影响本次运行快照。优先级保持：本次模型选择 > 当前 Agent 模型配置 > 本次项目选择 > 当前项目条目 > Skill 默认。
 
@@ -56,9 +56,7 @@ python3 <skill>/scripts/host_config.py --host claude --project <仓库> --projec
 | prdPath | 用户指定、完整可读的实际文件；不隐式换 PRD |
 | baseUrlEnv | 合法环境变量名，运行时解析后校验 allowedHosts |
 | allowedHosts | 项目设置中的精确主机白名单；Playwright 私有文件省略时只允许 baseUrl 主机，显式填写时重定向每跳校验 |
-| decision.visualModel | 新 run 默认 jev-1.14.0；仅用于图片判断并冻结到快照，旧配置保持兼容 |
-| decision | activeProvider=jev、transport=api 默认且内置；旧配置的 Jev MCP 映射在新 run 改用内置 API；verification 不等于 READY；maxCallsPerRun 正整数，timeoutMs 正整数，maxRetries 0..2 |
-| decision.providers | 自定义时使用；activeProvider 要指向已验证条目，protocol/adapterVersion/model/targetFingerprint/概率类型变化后重验 |
+| decision | 已停用。语义判断由宿主按 decision-router 规则完成，旧配置中的值不再读取。 |
 | coverage | 已停用。规则覆盖改由 `cases_tool.py lint` 要求每条规则有用例或写进 outOfScope，旧配置中的值不再读取。 |
 | execution | workers 正整数，retries 0..1，资源与数据隔离实测；requireHumanCaseReview 为布尔值，默认 true |
 | execution.exploration | 可选；预算/缓存字段及默认值由 [探索工具](../../argus/scripts/exploration.py) 的 limits 校验，流程见 [探索契约](../../argus/references/page-diagnostics.md)；缺省兼容旧配置，随 run 冻结，不改变 runner retries |
@@ -81,24 +79,7 @@ python3 <skill>/scripts/host_config.py --host claude --project <仓库> --projec
 
 在线示例可选择 method=mcp/api/cli/browser/webhook 或 auto，tableAction=create/existing/import，onFailure=ask/local/stop；只有真实能力/权限验收后可执行。both 选择的是在线通道，另由本地脚本维护表格；不能用 method=local 声称完成两者。配置成功和 LOCAL_NOT_VERIFIED/NOT_VERIFIED 都不是发布回执。
 
-自定义 decision Provider 片段（示例不代表已启用适配）：
-
-```json
-{
-  "name": "laya-candidate",
-  "provider": "UNItoken",
-  "model": "keyan/laya-typed-decisions",
-  "protocol": "unknown",
-  "baseUrlEnv": "LAYA_BASE_URL",
-  "endpointPathEnv": "LAYA_ENDPOINT_PATH",
-  "apiKeyEnv": "LAYA_API_KEY",
-  "verification": "required"
-}
-```
-
-默认 Jev 由 decision-router 内置 API 脚本执行，固定官方端点；文本使用 `jev-latest`，视觉使用冻结的 `decision.visualModel=jev-1.14.0`，从宿主安全环境读取 `TYPESAFE_API_KEY`；无需用户设置 decision Provider、模型或端点。自定义 Provider 须单独验证协议；聊天模型自述置信度不能冒充校准概率。
-
-角色覆盖示例：generation 独立 API 可指定 mode=api、provider、model、protocol=openai-chat、baseUrlEnv、endpointPathEnv、apiKeyEnv。其他角色仍使用 inherit-parent 子 Agent，decision 仍为 Jev。委派使用宿主现有认证，不要求额外 API key。无法验证执行方式不能标已切换。
+角色覆盖示例：generation 独立 API 可指定 mode=api、provider、model、protocol=openai-chat、baseUrlEnv、endpointPathEnv、apiKeyEnv。其他角色仍使用 inherit-parent 子 Agent。委派使用宿主现有认证，不要求额外 API key。无法验证执行方式不能标已切换。
 
 doctor 需列实际工具版本/targetFingerprint/testedAt/证据路径；只发现二进制、配置项或模型名不够。此包没有供应商专用 Laya、办公 CLI 或通用配置校验运行时；宿主按此表验证，未知协议 BLOCKED。
 

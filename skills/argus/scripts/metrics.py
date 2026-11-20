@@ -4,7 +4,7 @@ import fcntl
 import json
 import time
 
-STAGES = ("analysis", "generation", "environment", "validation", "playwright", "appium", "report", "publish", "cleanup", "jev")
+STAGES = ("analysis", "generation", "environment", "validation", "playwright", "appium", "report", "publish", "cleanup")
 # 与 timing.ALLOWED 的报告阶段一致
 REPORT_STAGES = ("targetProbe", "exploration", "generation", "caseReview",
                  "execution", "diagnosis", "publish", "evidence")
@@ -27,15 +27,6 @@ def summarize(path):
         rows = [e for e in events if e["stage"] == stage]
         seen = [e["durationMs"] for e in rows if isinstance(e.get("durationMs"), (int, float))]
         stages[stage] = {"count": len(rows), "durationMs": round(sum(seen), 3) if seen else "unknown"}
-    jev = [e for e in events if e["stage"] == "jev"]
-    usages = [e.get("usage", {}) for e in jev if e.get("calls", 0)]
-    stages["jev"].update(calls=sum(e.get("calls", 0) for e in jev),
-                          failures=sum(e.get("calls", 0) for e in jev if e["status"] != "PASSED"),
-                          preflightRejected=sum(not e.get("calls", 0) for e in jev),
-                          totalTokens=sum(u["total_tokens"] for u in usages) if usages and all(
-                              isinstance(u, dict) and type(u.get("total_tokens")) is int for u in usages) else "unknown")
-    if not jev:
-        stages["jev"].update(calls="unknown", failures="unknown", preflightRejected="unknown")
     return {"stages": stages, "contractErrorRetries": sum(e.get("contractErrorRetries", 0) for e in events)
             if any("contractErrorRetries" in e for e in events) else "unknown",
             "historicalReworkSeconds": "unknown", "comparableReworkSeconds": "unknown",
