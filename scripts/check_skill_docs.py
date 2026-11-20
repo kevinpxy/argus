@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-NEGATION = re.compile(r"不得|禁止|不能|不要|不可|不许")
+NEGATION = re.compile(r"不得|禁止|不能|不要|不可(?!用|执行)|不许")
 TRIGGER = re.compile(r"Use (only )?when|Use for|用于|时，?使用")
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
 PY_ANCHOR = re.compile(r"skills/([\w\-/]+\.md)#([^\"'\s)]+)")

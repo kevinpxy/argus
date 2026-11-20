@@ -42,7 +42,7 @@ class CheckSkillDocsTest(unittest.TestCase):
         self.assertEqual(check(make_repo({"skills/demo/SKILL.md": in_step, **ref}))[0], [])
 
     def test_negations_are_counted_not_blocking(self):
-        root = make_repo({"skills/demo/SKILL.md": GOOD_SKILL + "凭据不得进入聊天。\n"})
+        root = make_repo({"skills/demo/SKILL.md": GOOD_SKILL + "凭据不得进入聊天。工具不可用时降级。\n"})
         errors, negations = check(root)
         self.assertEqual(errors, [])
         self.assertEqual(negations, [(1, "skills/demo/SKILL.md")])

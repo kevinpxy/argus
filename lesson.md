@@ -24,7 +24,7 @@
 
    ```sh
    wc -m skills/<skill>/SKILL.md skills/<skill>/references/*.md
-   grep -o '不得\|禁止\|不能\|不要\|不可\|不许' <文件> | wc -l
+   python3 -B scripts/check_skill_docs.py   # 否定句统计已排除“不可用/不可执行”
    ```
 
 2. **找重复。** 对照第 5 条的分工，把越界内容删回所属文件。

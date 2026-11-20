@@ -14,11 +14,11 @@
 仅选择 ego 且为 macOS 时执行，逐项记录证据；不读取浏览器个人数据或凭据。
 
 1. 查找当前可用 ego-browser skill，读取其 SKILL.md。缺失时报告 skill 依赖 BLOCKED，不把浏览器安装冒充 skill 安装。
-2. 检查 `/Applications/ego lite.app`、`~/Applications/ego lite.app` 与 `command -v ego-browser`；CLI 缺失时检查 `~/.local/bin/ego-browser`，只为当前命令补 PATH。自定义应用路径按本机安装登记核实，证据不足先定位，避免重复安装。只存在 CLI 不能证明运行可用。
+2. 检查 `/Applications/ego lite.app`、`~/Applications/ego lite.app` 与 `command -v ego-browser`；CLI 缺失时检查 `~/.local/bin/ego-browser`，只为当前命令补 PATH。自定义应用路径按本机安装登记核实，证据不足先定位，避免重复安装。只存在 CLI 时仍需第 6 步验证。
 3. 确认应用未安装时，下一轮单独询问：“Ego Lite 未安装，是否现在安装？”选项：“安装 Ego Lite”“暂不安装”。等待实际回答；空回答保持等待，超时不算授权。选择安装后读取该 ego-browser skill 的 references/install.md 和 references/install-macos.md，使用其实际路径下 `scripts/install.sh` 安装；不复制下载地址、不自建安装器。
 4. 选择暂不安装则将辅助能力标 BLOCKED（依赖缺失），继续可独立完成的 Playwright 流程，明确 ego 尚未启用；不更改用户的已存辅助偏好。用户取消整个 setup 时停止。
 5. 应用存在但 CLI 缺失时，按安装指南启动应用并引导完成 onboarding，不直接重装。安装后同样等待用户确认已完成首次引导；不自动导入个人浏览器数据。引导待完成标 BLOCKED。
-6. 用户确认 onboarding 后，执行 `ego-browser nodejs -e 'console.log("ego-browser ready")'`，再执行 `ego-browser skill`，检查退出码和完整指南结束标记。两项成功才标 READY；记录应用路径、实际指南版本与验证结果。旧版出现 Unknown command: skill 时，按上游指南单独询问升级授权，不能默认为同意。
+6. 用户确认 onboarding 后，执行 `ego-browser nodejs -e 'console.log("ego-browser ready")'`，再执行 `ego-browser skill`，检查退出码和完整指南结束标记。两项成功才标 READY；记录应用路径、实际指南版本与验证结果。旧版出现 Unknown command: skill 时，按上游指南单独询问升级授权，得到明确同意才升级。
 7. 安装失败记录脱敏错误与待办，不循环重装、不宣称 READY；已安装后重跑先检查现状。只读 doctor 仅检查已有安装和 CLI/指南，不安装、升级、启动应用或运行 nodejs；未验证运行能力明确 found-not-verified。
 
 此处安装问答是以后 setup 的执行规则；修改此技能本身不触发安装。未选 ego 不影响 Playwright，选择 ego 但不可用时报告辅助缺口，不把该缺口报告成产品用例失败。恢复时复核系统与依赖，不改已有 run 快照；切换偏好使用新 run。

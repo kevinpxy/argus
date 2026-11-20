@@ -16,13 +16,13 @@ python3 <本目录>/scripts/tlc_runner.py doctor
 python3 <本目录>/scripts/tlc_runner.py install   # doctor 报 NOT_INSTALLED 且允许联网时
 ```
 
-需要 Java 11+ 和 `tla2tools.jar`，后者装到 Argus 全局工具缓存。仍不可用时照样执行第 3 步，脚本会把检查记为 `UNVERIFIED`、门禁记为 BLOCKED。在 cases.json 的 questions 写一条「形式化未验证」并给出工作假设，不能改回 `N/A`。
+需要 Java 11+ 和 `tla2tools.jar`，后者装到 Argus 全局工具缓存。仍不可用时照样执行第 3 步，脚本会把检查记为 `UNVERIFIED`、门禁记为 BLOCKED。在 cases.json 的 questions 写一条「形式化未验证」并给出工作假设，状态保持 `UNVERIFIED`。
 
 ## 2. 写模型
 
 在 `<runDir>/formal/` 写 `<checkId>.tla` 和 `<checkId>.cfg`。
 
-- `Next` 按真实原子边界拆成具名动作的析取（`ActionA \/ ActionB`）。不要把「先查后写」或两次外部调用合并成一个原子动作。
+- `Next` 按真实原子边界拆成具名动作的析取（`ActionA \/ ActionB`）。「先查后写」和两次外部调用各算独立动作。
 - 写 `TypeOK` 和业务安全 `INVARIANT`。活性用 `PROPERTY` 并禁用 `SYMMETRY`；合法终态加 `Done == ... /\ UNCHANGED vars` 避免误报死锁。
 - 建议再写一份去掉防护的 `<checkId>_fault.tla`，证明 INVARIANT 真能抓到问题。
 
@@ -48,4 +48,4 @@ python3 <本目录>/scripts/tlc_runner.py run <runDir> \
    新增的标 `new_case_added`，复用的标 `reused_existing`，`UNVERIFIED` 或 `ERROR` 由 `unverifiedChecks` 返回并写进 questions。
 3. 重新 render，再跑 `phase_gate.py --phase design`。
 
-完成标准是 design 门禁 PASSED。它要求 `formal/results.json` 有真实 TLC 退出码和状态数，并且每个反例都绑定到 cases.json 中存在的用例。真实应用回放仍要等第 3 阶段人工评审通过，在第 5 阶段执行，不能用随机 `sleep` 代替交错控制。
+完成标准是 design 门禁 PASSED。它要求 `formal/results.json` 有真实 TLC 退出码和状态数，并且每个反例都绑定到 cases.json 中存在的用例。真实应用回放仍要等第 3 阶段人工评审通过，在第 5 阶段执行，交错用确定的同步点控制，随机 `sleep` 不算。
