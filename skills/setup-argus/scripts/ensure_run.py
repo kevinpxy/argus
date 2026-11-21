@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from bug_questions import DEFINITIONS as BUG_QUESTIONS, next_questions as next_bug_questions
-from config_schema import agent_settings, load_json, merge, write_json
+from config_schema import ConfigError, agent_settings, load_json, merge, write_json
 from discovery import host_agent_slots
 from workspace import auto_prune, configure, configure_session, workspace_paths
 
@@ -67,7 +67,7 @@ def choose(definition, raw):
     for option in definition["options"]:
         if raw in (option["value"], option["label"]):
             return option
-    raise ValueError("invalid answer: " + definition["id"])
+    raise ConfigError("invalid answer: " + definition["id"])
 
 
 def asked(definition):
@@ -80,7 +80,7 @@ def parse_answers(value):
         return {}
     data = json.loads(value if value.lstrip().startswith("{") else Path(value).read_text())
     if not isinstance(data, dict):
-        raise ValueError("answers must be a JSON object")
+        raise ConfigError("answers must be a JSON object")
     return data
 
 
@@ -142,10 +142,10 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
                project_id=None, session_id=None, new_task=False):
     """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。"""
     if stage in TARGET_STAGES and platform is None:
-        raise ValueError("platform is required for this stage")
+        raise ConfigError("platform is required for this stage")
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)
     if paths["configPath"] is None:
-        raise ValueError("select a runtime before initializing")
+        raise ConfigError("select a runtime before initializing")
     project_id = paths["projectId"]
     pending_path = paths["projectDir"] / "setup-answers.json"
     pending = {**load_json(pending_path).get("answers", {}), **answers}

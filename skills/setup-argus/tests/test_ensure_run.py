@@ -133,6 +133,18 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertFalse(self.config.exists())
 
+    def test_config_errors_report_their_reason(self):
+        saved = subprocess.run([sys.executable, SCRIPT, "save", "--host", "claude", "--project", str(self.project),
+                                "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
+                                "--overrides", '{"schemaVersion": 1, "execution": {"parallelEnabled": "yes"}}'],
+                               capture_output=True, text=True)
+        self.assertEqual(saved.returncode, 2)
+        self.assertEqual(json.loads(saved.stdout)["reason"], "execution.parallelEnabled must be a boolean")
+        code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "private-value"')
+        self.assertEqual(code, 2)
+        self.assertNotIn("private-value", json.dumps(report))
+        self.assertEqual(report["reason"], "inspect the indicated stage and local configuration")
+
 
 if __name__ == "__main__":
     unittest.main()

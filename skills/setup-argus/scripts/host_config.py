@@ -3,14 +3,13 @@
 import argparse
 import json
 import os
-import re
 import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_schema import agent_settings, load_json, load_override, merge, model_catalog_entries, public
+from config_schema import ConfigError, agent_settings, load_json, load_override, merge, model_catalog_entries, public
 from discovery import (codex_session, host_agent_slots, inspect_config, mapping_markdown, model_mapping,
                        publication_status, resolve_declared)
 from ensure_run import STAGES, ensure_run, parse_answers
@@ -76,14 +75,14 @@ def main():
         if session["sources"] and all(v == "codex-last-recorded-turn-context" for v in session["sources"].values()):
             session["source"] = "codex-last-recorded-turn-context"
         if args.model_catalog and not args.model_catalog.is_file():
-            raise FileNotFoundError("override file missing")
+            raise ConfigError("override file missing")
         overrides = load_override(args.overrides)
         project_overrides = load_override(args.project_overrides)
         catalog = load_json(args.model_catalog) if args.model_catalog else None
         stage = "workspace-and-argus-config"
         if args.command == "ensure-run":
             if args.stage is None or overrides or project_overrides:
-                raise ValueError("ensure-run takes --stage and rejects overrides")
+                raise ConfigError("ensure-run takes --stage and rejects overrides")
             stage = "ensure-run"
             session_id = args.session_id or ((os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")) if args.host == "codex" else None)
             print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform, parse_answers(args.answers),
@@ -92,7 +91,7 @@ def main():
             return 0
         save = args.command == "save"
         if not save and (overrides or project_overrides):
-            raise ValueError("doctor is read-only; use save for overrides")
+            raise ConfigError("doctor is read-only; use save for overrides")
         config, sources, runtime_path, _, _ = configure(
             args.project, args.host, args.runtime_dir, overrides, save, None, session,
             args.state_dir, project_overrides, catalog, args.project_id, config_only=True)
@@ -121,19 +120,8 @@ def main():
         print(mapping_markdown(report) if args.format == "markdown" else json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     except (ValueError, TypeError, OSError) as exc:
-        # Parser exception text may embed secret input; report the type only.
-        safe_reasons = {
-            "personal state must be outside project and Git repositories",
-            "agent setup configuration must be outside Git repositories",
-            "invalid project ID", "existing project directory not found",
-            "existing session run snapshot is missing",
-            "override file missing", "unsupported Argus config version",
-            "ensure-run takes --stage and rejects overrides", "doctor is read-only; use save for overrides",
-            "platform is required for this stage", "answers must be a JSON object",
-            "select a runtime before initializing",
-        }
-        safe = str(exc) in safe_reasons or re.fullmatch(r"invalid (answer|choice): [a-z_]+", str(exc))
-        reason = str(exc) if safe else "inspect the indicated stage and local configuration"
+        # Parser exception text may embed secret input; only ConfigError text is fixed and safe to show.
+        reason = str(exc) if isinstance(exc, ConfigError) else "inspect the indicated stage and local configuration"
         print(json.dumps({"schemaVersion": 1, "status": "BLOCKED", "stage": stage,
                           "errorType": type(exc).__name__, "reason": reason}))
         return 2

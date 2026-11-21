@@ -6,7 +6,7 @@ import re
 import uuid
 from pathlib import Path
 
-from config_schema import (agent_settings, initial_config, load_json, merge, model_catalog_entries,
+from config_schema import (ConfigError, agent_settings, initial_config, load_json, merge, model_catalog_entries,
                            project_settings, runtime_overrides, update_sheet, write_json)
 from prune_runs import prune_state_root
 
@@ -26,14 +26,14 @@ def workspace_paths(project, host, runtime_dir=None, state_dir=None, project_id=
     root = (state_dir or Path(os.environ.get("ARGUS_HOME") or
             str(Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "argus"))).expanduser().resolve()
     if root.is_relative_to(project) or any((parent / ".git").exists() for parent in [root, *root.parents]):
-        raise ValueError("personal state must be outside project and Git repositories")
+        raise ConfigError("personal state must be outside project and Git repositories")
     projects = root / "projects"
     if project_id is not None:
         if not re.fullmatch(r"[\w][\w.-]{0,127}", project_id) or project_id in {".", ".."}:
-            raise ValueError("invalid project ID")
+            raise ConfigError("invalid project ID")
         existing = projects / project_id
         if existing.is_symlink() or not existing.is_dir():
-            raise ValueError("existing project directory not found")
+            raise ConfigError("existing project directory not found")
     else:
         fingerprint = hashlib.sha256(str(project).encode()).hexdigest()[:24]
         legacy = projects / fingerprint
@@ -72,7 +72,7 @@ def workspace_paths(project, host, runtime_dir=None, state_dir=None, project_id=
     if config_path:
         resolved = config_path.resolve()
         if resolved.is_relative_to(project) or any((parent / ".git").exists() for parent in [resolved, *resolved.parents]):
-            raise ValueError("agent setup configuration must be outside Git repositories")
+            raise ConfigError("agent setup configuration must be outside Git repositories")
     return {"stateRoot": root, "projectId": project_id, "projectDir": root / "projects" / project_id,
             "configPath": config_path}
 
@@ -81,7 +81,7 @@ def runtime_directory(host, explicit=None):
     if explicit:
         return explicit.expanduser().resolve()
     if host not in RUNTIME_DIRS:
-        raise ValueError("runtime identity is required")
+        raise ConfigError("runtime identity is required")
     env, relative = RUNTIME_DIRS[host]
     return Path(os.environ[env]).expanduser().resolve() if env and os.environ.get(env) else Path.home() / relative
 
@@ -91,7 +91,7 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, initialize or run_id is not None)
     runtime_path = paths["configPath"]
     if initialize and runtime_path is None:
-        raise ValueError("select a runtime before initializing")
+        raise ConfigError("select a runtime before initializing")
     overrides = runtime_overrides(overrides or {"schemaVersion": 1})
     current = agent_settings(load_json(runtime_path)) if runtime_path else {"schemaVersion": 1, "projects": {}}
     if model_catalog is not None:
@@ -99,12 +99,12 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
         for binding in overrides.get("roles", {}).values():
             model = binding.get("model")
             if model and model != "inherit-parent" and model not in catalog:
-                raise ValueError("selected model was not discovered")
+                raise ConfigError("selected model was not discovered")
             if model and model != "inherit-parent" and binding.get("effort", "session") not in {"session", "model-default"} and binding["effort"] not in catalog[model]["efforts"]:
-                raise ValueError("selected effort is unsupported for this model")
+                raise ConfigError("selected effort is unsupported for this model")
         if overrides.get("defaultEffort") not in {None, "session", "model-default"}:
             if not any(overrides["defaultEffort"] in entry["efforts"] for entry in catalog.values()):
-                raise ValueError("default effort was not discovered")
+                raise ConfigError("default effort was not discovered")
             preview = merge(merge(initial_config(), {k: v for k, v in current.items() if k != "projects"}), overrides)
             for binding in preview["roles"].values():
                 level = binding.get("effort", preview["defaultEffort"])
@@ -112,7 +112,7 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
                 if model == "inherit-parent":
                     model = (session or {}).get("model", "unknown")
                 if level not in {"session", "model-default"} and (model not in catalog or level not in catalog[model]["efforts"]):
-                    raise ValueError("default effort is not verified for every assigned model")
+                    raise ConfigError("default effort is not verified for every assigned model")
     project_overrides = project_settings(project_overrides or {"schemaVersion": 1})
     if initialize:
         current = update_sheet(runtime_path, {**overrides, "projects": {paths["projectId"]: project_overrides}}, agent_settings)
@@ -164,7 +164,7 @@ def configure_session(project, host, runtime_dir, session, state_dir, project_id
                 data = load_json(snapshot)
                 return data["config"], data["sources"], paths["configPath"], snapshot, bound_id, True
             if snapshot.parent.exists():
-                raise ValueError("existing session run snapshot is missing")
+                raise ConfigError("existing session run snapshot is missing")
             run_id = bound_id
         else:
             run_id = str(uuid.uuid4())

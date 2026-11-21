@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from config_schema import ConfigError
+
 DEFINITIONS = json.loads((Path(__file__).resolve().parents[1] / "references/bug-questions.json").read_text())["questions"]
 
 
@@ -20,7 +22,7 @@ def is_url(value):
 
 def next_questions(state):
     if state.get("schemaVersion") != 1 or not isinstance(state.get("answers"), dict):
-        raise ValueError("invalid wizard state")
+        raise ConfigError("invalid wizard state")
     answers = dict(state["answers"])
     for key, definition in DEFINITIONS.items():
         value = answers.get(key)
@@ -34,7 +36,7 @@ def next_questions(state):
             pending.append(key)
             return None
         if value not in {o["value"] for o in DEFINITIONS[key]["options"]}:
-            raise ValueError("invalid choice: " + key)
+            raise ConfigError("invalid choice: " + key)
         return value
 
     destination = choice("bug_destination")
