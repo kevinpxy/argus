@@ -84,7 +84,6 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 1. 按 [报告要求](references/report.md) 写 report.md，阶段耗时取 `timing.py <runDir> summary`，然后运行 `phase_gate.py --phase report`。
 2. 用 [产物生命周期](references/lifecycle.md) 的清理入口清掉临时浏览器 profile、认证状态和缓存。报告、证据和恢复材料不清理。
-3. 启用过形式化验证时，存在 `UNVERIFIED` 或未绑定的反例就保持 BLOCKED。
-4. 有源码仓库时核对 Git 无本次新增改动。
+3. 有源码仓库时核对 Git 无本次新增改动。
 
 完成标准是 report 门禁 PASSED 且表格读回成功。只完成脚本或只完成部分阶段时，如实报告「该阶段完成、业务测试未执行」或 partial。

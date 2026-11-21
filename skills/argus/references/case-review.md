@@ -20,10 +20,10 @@
 
 ## 本地证据契约
 
-初始化时把 setup 返回的 `runConfigHash` 原样写入 manifest，与冻结 `argus-model.json` 绑定。旧 run 缺此值时从原 setup 回执和可信来源核对快照，当前文件可能已修改，不能用来补算；无法核验则阻断，重新配置并审批新的关联 run。模型追加调整走原配置变更契约，冻结文件不变。
+初始化时把 setup 返回的 `runConfigHash` 原样写入 manifest。旧 run 缺此值时从原 setup 回执核对快照，当前文件可能已改，不用它补算；无法核验就重新配置并审批新的关联 run。
 
-审批由 `lifecycle.py <runDir> approve` 记录，参数见 SKILL.md 第 3 阶段。`--raw` 是 run 内保存的真实用户消息快照或平台审批回执，`--source-ref` 是可重新读取的原始来源，`--actor` 与 `--recorded-at`（带时区）取自原始记录。命令计算 `baselineHash`（已批准执行用例摘要）与 `inputHash`（`manifest.source`、`runConfigHash`、`requiredMatrix` 与基线的摘要），把评审表、`cases.md`、`cases.json` 和 `reviewImport.artifactRefs` 的哈希写进 `cases/review/<轮次>/approval.json`，更新 `gates.humanCaseReview` 与 `timing.review.approvedAt`，最后用 `lifecycle.approved_cases` 自检。同一轮次已存在不同内容的证据时命令拒绝覆盖，修订后用新轮次。
+**审批。** 由 `lifecycle.py <runDir> approve` 记录，命令见 SKILL.md 第 3 阶段。`--raw` 是 run 内保存的真实用户消息快照或平台审批回执，`--source-ref` 是可重新读取的原始来源，`--actor` 与带时区的 `--recorded-at` 取自原始记录。哈希、范围和写入位置由命令计算并自检，同一轮次已有不同证据时拒绝覆盖，修订后用新轮次。
 
-关闭评审只适用于冻结配置为 false 的 run：gate 写 `status=N/A`、reason、`authorizationRef`、`authorizationHash`。授权证据是 run 内 JSON，字段为 schemaVersion=1、sourceRef、actorType=human、actor、带时区的 recordedAt、rawRef、rawHash，decision 为 `disable-human-review`，scope 只含 runId 与 runConfigHash。持久 false 沿用时，宿主核验并关联当时明确授权保存该默认值的真实记录，只有配置值没有授权来源时不放行。当前 run 等待评审期间快照保持冻结。
+**关闭评审。** 只适用于冻结配置 `requireHumanCaseReview=false` 的 run：gate 写 `status=N/A`、reason、`authorizationRef`、`authorizationHash`。授权证据是 run 内 JSON：schemaVersion=1、sourceRef、actorType=human、actor、带时区的 recordedAt、rawRef、rawHash，decision 为 `disable-human-review`，scope 只含 runId 与 runConfigHash。沿用持久 false 时，关联当时明确授权保存该默认值的真实记录；只有配置值没有授权来源时不放行。
 
-文件、哈希、结构、时间和范围绑定以 `lifecycle.approved_cases` 的输出为准。脚本证明不了人员身份：宿主先从真实消息上下文或平台审计回执核验人员、授权原文与版本并保留原始输出，跨宿主无法重新核验时继续等待。Agent、子 Agent 的总结或自填“已验证”字段都不是原始证据。同一写入者可改动全部本地文件，这套哈希不防恶意篡改。
+**人员身份由宿主核验。** 文件、哈希、结构和范围以 `lifecycle.approved_cases` 输出为准，但脚本证明不了人员身份：宿主先从真实消息上下文或平台审计回执核验人员、授权原文与版本并保留原始输出，跨宿主无法重新核验时继续等待。Agent、子 Agent 的总结或自填的“已验证”字段都不是原始证据；这套哈希只证明一致性，不防恶意篡改。

@@ -25,7 +25,7 @@ description: 按批准用例和已验证地图生成、发布测试脚本并绑�
 
 ## 多角色业务链
 
-用例涉及多个登录角色时，先按 [多角色用例编排](../../references/multi-role.md) 写步骤 DAG、批次和账号核查到 notesFile。一个 caseId 生成一个 Playwright test，各角色在 test 内持有独立 Context 和 Page。依赖编译成 `await` 和独立批次，不交 scheduler 按角色派发。代码必须覆盖前置失败的 blocked 记录、分支结果收齐、失败传播和所有 Context 的 finally 清理；不能捕获错误后正常返回让 runner 报 passed。发布前按该文档的验收检查审查。
+用例涉及多个登录角色时，按 [多角色用例编排](../../references/multi-role.md) 把步骤 DAG、批次和账号核查写进 notesFile，一个 caseId 生成一个 test，依赖编译成 `await` 和批次。分支失败要让 runner 报失败或 blocked，捕获错误后正常返回会被误报 passed。发布前按该文档的验收检查审查。
 
 ## 失效与恢复
 

@@ -75,8 +75,8 @@ python3 <argus>/scripts/scheduler.py <plan> <state> report --leases <registry>
 - 同一浏览器会话或真机登记共享资源锁，页面有顺序依赖或数据无法隔离时串行。allow 检查、预算预约和事件合并由协调者串行处理。
 - 全量执行仍等无 caseIds 的全量 check、全部脚本发布、discovery 和 scripts 门禁。记录首个 spec 就绪时间、全量生成墙钟和重叠区间。
 
-## DB 与计时
+## DB 断言任务
 
-**DB 断言。** 生成代码只写断言逻辑，业务库由独立 SQL agent 连接：派 `kind=execution`、`platform=shared`、`taskType=db-assert` 任务，复用冻结 reasoning 角色，按 [数据库核验规则](mysql.md) 收回执。任务写 `requiresLogin=false`（数据库认证仍必需），计入执行并发。后置核验 dependsOn 产生状态的任务，清理 dependsOn 核验；断言必需的前置基线先采集。普通 runner 只做业务断言，造数和清理走业务 API。
+生成代码只写断言逻辑，业务库由独立 SQL agent 按 [数据库核验](mysql.md) 连接。队列里派 `kind=execution`、`platform=shared`、`taskType=db-assert`、`requiresLogin=false` 的任务，计入执行并发。后置核验 dependsOn 产生状态的任务，清理 dependsOn 核验；断言必需的前置基线先采集。普通 runner 只做业务断言，造数和清理走业务 API。
 
-**计时。** 计时只进报告，不阻断任何门禁。`finish` 自动记录每个 attempt 的起止与 `workerSeconds`，`finish --usage <json>` 可附实测 token 等用量，缺失记 unknown。报告耗时取 `timing.py <runDir> summary`。
+计时规则见 [产物生命周期](lifecycle.md#计时与统计)。
