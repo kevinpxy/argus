@@ -4,7 +4,7 @@ Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外。
 
 ## 每个 Agent 一份配置
 
-配置保存在当前 Agent 根的 argus-model.json：Codex 为 ${CODEX_HOME:-~/.codex}/argus-model.json，Grok 为 ${GROK_HOME:-~/.grok}/argus-model.json，pi、Claude、agy、Cursor 的根目录按 [宿主适配](full-setup.md#宿主适配) 解析，`--runtime-dir` 可显式指定。字段见 [配置规范](config.md)。每次 Skill 启动显式读取此文件，Agent 原有的 config.toml、settings.json 和 AGENTS.md 保持原样。
+配置保存在当前 Agent 根的 argus-model.json：Codex 为 ${CODEX_HOME:-~/.codex}/argus-model.json，Grok 为 ${GROK_HOME:-~/.grok}/argus-model.json，pi、Claude、agy、Cursor 的根目录按 [宿主适配](hosts.md) 解析，`--runtime-dir` 可显式指定。字段见 [配置规范](config.md)。每次 Skill 启动显式读取此文件，Agent 原有的 config.toml、settings.json 和 AGENTS.md 保持原样。
 
 ## 运行产物
 

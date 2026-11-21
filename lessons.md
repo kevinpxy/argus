@@ -15,7 +15,8 @@
    - `config.md`：argus-model.json 字段与开关语义。
    - `models.md`：模型映射与强度。
    - `interaction.md`：怎么提问。
-   - `full-setup.md`：完整 setup、doctor、产物边界、宿主差异。
+   - `full-setup.md`：完整 setup、doctor、产物边界。
+   - `hosts.md`：宿主安装入口、配置位置与模型差异。
 
    （Single source of truth，去 Duplication；mattpocock）
 7. **脚本已强制的规则，文字删掉。** 门禁、字段、哈希、时间先后由 `phase_gate.py`、`lifecycle.py`、`workspace.py`、`dispatch.py` 检查时，文档只写一句「以脚本输出为准」，保留脚本判断不了的部分（为什么、怎么取舍、预算）。文档复述脚本就是一份会过期的缓存。同一条规则第二次想写成文字时，改成脚本检查。（Environment as source of truth；mattpocock。Encode Lessons in Structure；pstack）
