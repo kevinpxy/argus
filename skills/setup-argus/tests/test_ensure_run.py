@@ -93,6 +93,24 @@ class EnsureRunTests(unittest.TestCase):
         self.assertFalse(files["mysql-private.json"]["blocking"])
         self.assertFalse((self.project_dir / "mysql-private.json").exists())
 
+    def test_config_only_saves_settings_without_creating_run(self):
+        answers = json.dumps({"model_mapping": "inherit", "human_case_review": "yes", "parallel_enabled": "no",
+                              "bug_destination": "local", "local_format": "CSV"})
+        self.run_ensure("--stage", "execute", "--platform", "web", "--config-only", "--answers", answers)
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web", "--config-only")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["status"], "CONFIGURED", report)
+        self.assertNotIn("runId", report)
+        self.assertIs(report["effective"]["requireHumanCaseReview"], True)
+        self.assertEqual(json.loads(self.config.read_text())["projects"]["app"]["delivery"]["mode"], "local")
+        self.assertEqual({e["file"] for e in report["privateFiles"]}, {"web-private.json", "mysql-private.json"})
+        self.assertFalse((self.project_dir / "runs").exists())
+        self.assertFalse((self.project_dir / ".sessions").exists())
+
+        code, report = self.run_ensure("--stage", "cases", session="s2")
+        self.assertEqual(report["status"], "READY", report)
+        self.assertEqual([p.name for p in (self.project_dir / "runs").iterdir()], [report["runId"]])
+
     def test_existing_private_file_is_not_overwritten(self):
         self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}')
         web = self.project_dir / "web-private.json"

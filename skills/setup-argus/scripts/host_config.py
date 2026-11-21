@@ -41,6 +41,7 @@ def main():
     p.add_argument("--session-id", help="ensure-run: stable host session identity for reusing the current task")
     p.add_argument("--new-task", action="store_true", help="ensure-run: start an independent task in this session")
     p.add_argument("--run-id", help="ensure-run: reuse this existing run when the host exposes no session identity")
+    p.add_argument("--config-only", action="store_true", help="ensure-run: save this stage's settings without creating a run")
     args = p.parse_args()
     stage = "host-config-discovery"
     try:
@@ -70,7 +71,7 @@ def main():
             session_id = args.session_id or ((os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")) if args.host == "codex" else None)
             print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform, parse_answers(args.answers),
                                         session, records, args.runtime_dir, args.state_dir, args.project_id,
-                                        session_id, args.new_task, args.run_id), ensure_ascii=False, indent=2))
+                                        session_id, args.new_task, args.run_id, args.config_only), ensure_ascii=False, indent=2))
             return 0
         save = args.command == "save"
         if not save and (overrides or project_overrides):

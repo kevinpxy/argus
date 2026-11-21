@@ -129,9 +129,17 @@ def private_files(project_dir, stage, platform):
     return files
 
 
+def effective(config):
+    execution = config["execution"]
+    return {"requireHumanCaseReview": execution.get("requireHumanCaseReview", True),
+            "parallelEnabled": execution.get("parallelEnabled", False),
+            "deliveryMode": config["delivery"]["mode"]}
+
+
 def ensure_run(project, host, stage, platform, answers, session, records, runtime_dir=None, state_dir=None,
-               project_id=None, session_id=None, new_task=False, run_id=None):
-    """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。"""
+               project_id=None, session_id=None, new_task=False, run_id=None, config_only=False):
+    """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。
+    config_only 用于单独 setup：只保存设置并报告私有文件，不创建 run。"""
     if stage in TARGET_STAGES and platform is None:
         raise ConfigError("platform is required for this stage")
     if run_id is not None and new_task:
@@ -181,16 +189,17 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
             "projectDir": str(paths["projectDir"]), "configPath": str(paths["configPath"])}
     if questions or guides:
         return {**base, "status": "NEEDS_INPUT", "questions": questions[:3], "guides": guides}
+    if config_only:
+        config = configure(project, host, runtime_dir, state_dir=state_dir, project_id=project_id)[0]
+        return {**base, "status": "CONFIGURED", "effective": effective(config),
+                "privateFiles": private_files(paths["projectDir"], stage, platform)}
     config, sources, _, snapshot, run_id, reused = configure_session(
         project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id)
-    execution = config["execution"]
     report = {**base, "status": "READY", "runId": run_id, "runConfigPath": str(snapshot),
               "runConfigHash": hashlib.sha256(snapshot.read_bytes()).hexdigest(),
               "workspacePath": str(snapshot.parent), "sessionRunReused": reused,
               "agentSlots": host_agent_slots(host, records),
-              "effective": {"requireHumanCaseReview": execution.get("requireHumanCaseReview", True),
-                            "parallelEnabled": execution.get("parallelEnabled", False),
-                            "deliveryMode": config["delivery"]["mode"]},
+              "effective": effective(config),
               "privateFiles": private_files(paths["projectDir"], stage, platform)}
     if not reused and (pruned := auto_prune(sources["stateRoot"])):
         report["autoPruned"] = pruned

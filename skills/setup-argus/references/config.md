@@ -8,7 +8,7 @@
 
 写入只有两条路径，都经同一把锁读取、合并、校验并原子写入，其他项目和未修改的角色原样保留：
 
-- `host_config.py ensure-run` 保存本阶段问题的回答，配置齐全后从最新持久设置写出新 run 快照。
+- `host_config.py ensure-run` 保存本阶段问题的回答，配置齐全后从最新持久设置写出新 run 快照；加 `--config-only` 时只保存、不建 run。
 - `host_config.py save` 保存用户确认的修改而不启动测试。`--overrides` 写顶层 roles/defaultEffort/execution，`--project-overrides` 写当前 projects 条目。
 
 生效优先级为：当前 Agent 顶层配置 > 当前项目条目 > Skill 默认。顶层 execution 与项目同名字段冲突时，先和用户确认保存范围。角色绑定语义见 [模型映射](models.md#保存与执行)。快照随 run 冻结；已有 run 的调整走 [配置变更路由](../../decision-router/references/config-changes.md)，只作用于后续调用。
