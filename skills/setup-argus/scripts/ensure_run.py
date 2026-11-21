@@ -51,15 +51,6 @@ SETTINGS = (
      "header": "并行执行", "question": "是否启用测试并行执行？",
      "options": boolean_options("parallelEnabled", ("是", "按实际资源动态并行，需在私有文件准备专用账号池。"),
                                 ("否（推荐）", "固定串行执行。"), "no")},
-    {"id": "web_assistant", "stages": TARGET_STAGES, "scope": "project",
-     "when": lambda context: context["platform"] in {"web", "both"} and context["darwin"],
-     "answered": execution_choice("webAssistant"),
-     "header": "ego 辅助", "question": "是否使用 ego 辅助探索页面和排查失败？",
-     "options": [
-         {"value": "none", "label": "仅 Playwright（推荐）", "description": "只用隔离的 Playwright。",
-          "patch": {"execution": {"webAssistant": "none"}}},
-         {"value": "ego", "label": "Playwright + ego 辅助", "description": "需要本机安装 Ego Lite，断言仍由 Playwright 负责。",
-          "patch": {"execution": {"webAssistant": "ego"}}}]},
 )
 
 
@@ -154,12 +145,11 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
     saved = agent_settings(load_json(paths["configPath"]))
     runtime = {k: v for k, v in saved.items() if k != "projects"}
     project_entry = saved["projects"].get(project_id, {})
-    context = {"platform": platform, "darwin": os.uname().sysname == "Darwin"}
     patches = {"runtime": {}, "project": {}}
     questions, guides, consumed = [], [], set()
     for definition in SETTINGS:
         key = definition["id"]
-        if (stage not in definition["stages"] or not definition.get("when", lambda _: True)(context)
+        if (stage not in definition["stages"]
                 or definition["answered"](runtime, project_entry)):
             consumed.add(key)
         elif key not in pending:
@@ -200,7 +190,6 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
               "agentSlots": host_agent_slots(host, records),
               "effective": {"requireHumanCaseReview": execution.get("requireHumanCaseReview", True),
                             "parallelEnabled": execution.get("parallelEnabled", False),
-                            "webAssistant": execution.get("webAssistant", "none"),
                             "deliveryMode": config["delivery"]["mode"]},
               "privateFiles": private_files(paths["projectDir"], stage, platform)}
     if not reused and (pruned := auto_prune(sources["stateRoot"])):

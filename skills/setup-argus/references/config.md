@@ -21,10 +21,6 @@
 
 关闭需要真实的用户授权记录，保存为后续默认值需要用户明确授权这一保存范围。每个 run 按 [评审证据契约](../../argus/references/case-review.md#本地证据契约) 关联关闭依据，持久化的 false 本身只是设置，授权以证据为准。开关随快照冻结，更改后的值从下一个 run 开始生效。
 
-## Web 辅助选择
-
-`execution.webAssistant` 缺省按 `none` 执行，提问时机见 [问答顺序](interaction.md#问答顺序)。它只记录选择，依赖就绪与安装授权按 [ego 引导](../../web-e2e-test/references/ego.md) 单独记录。
-
 ## 执行并发
 
 `execution.parallelEnabled` 缺失或为 false 时，新 run 固定 executionConcurrency=1。用户选择启用后，引导其在本机私有文件准备 [专用并发账号池](../../argus/references/execution-planning.md#专用并发账号池)，并可填写正整数 `maxConcurrency` 作为上限。

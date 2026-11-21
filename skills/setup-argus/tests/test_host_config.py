@@ -200,7 +200,7 @@ class InlineOverridesTests(unittest.TestCase):
     def test_file_override_remains_supported(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "override.json"
-            data = {"schemaVersion": 1, "execution": {"webAssistant": "none"}}
+            data = {"schemaVersion": 1, "execution": {"parallelEnabled": False}}
             path.write_text(json.dumps(data))
             self.assertEqual(load_override(str(path)), data)
 
@@ -316,33 +316,18 @@ class RetiredFieldTests(unittest.TestCase):
 
 
 
-class WebAssistantConfigTests(unittest.TestCase):
-    def test_values_and_invalid_inputs(self):
-        for validate in (project_settings, runtime_overrides):
-            for value in ("none", "ego"):
-                data = {"schemaVersion": 1, "execution": {"webAssistant": value}}
-                self.assertEqual(validate(data)["execution"]["webAssistant"], value)
-            for value in (True, None, [], {}, "chrome", ""):
-                with self.assertRaises(ValueError):
-                    validate({"schemaVersion": 1, "execution": {"webAssistant": value}})
-
-    def test_persist_and_freeze(self):
+class RetiredWebAssistantTests(unittest.TestCase):
+    def test_saved_web_assistant_is_dropped(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             project = root / "project"
             project.mkdir()
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
             configure(project, "codex", **options, save=True, project_overrides={
-                "schemaVersion": 1, "execution": {"webAssistant": "ego"}})
-            config, _, _, snapshot = freeze_run(project, "codex", "ego", **options)
-            self.assertEqual(config["execution"]["webAssistant"], "ego")
-            frozen = snapshot.read_bytes()
-            self.assertEqual(configure(project, "codex", **options)[0]["execution"]["webAssistant"], "ego")
-            configure(project, "codex", **options, save=True, overrides={
-                "schemaVersion": 1, "execution": {"webAssistant": "none"}})
-            changed = freeze_run(project, "codex", "none", **options)[0]
-            self.assertEqual(changed["execution"]["webAssistant"], "none")
-            self.assertEqual(snapshot.read_bytes(), frozen)
+                "schemaVersion": 1, "execution": {"webAssistant": "ego", "parallelEnabled": True}})
+            config = freeze_run(project, "codex", "retired", **options)[0]
+            self.assertNotIn("webAssistant", config["execution"])
+            self.assertIs(config["execution"]["parallelEnabled"], True)
 
 
 class ProjectNamingTests(unittest.TestCase):

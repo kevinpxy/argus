@@ -30,7 +30,6 @@ ensure-run 只返回当前阶段缺的问题，依赖上一轮的问题放到后
 | `model_mapping` | cases、explore、scripts、execute | `roles`、`defaultEffort` |
 | `human_case_review` | explore、scripts、execute | 项目 `execution.requireHumanCaseReview` |
 | `parallel_enabled` | execute | 项目 `execution.parallelEnabled` |
-| `web_assistant` | explore、execute（仅 macOS 的 Web/both） | 项目 `execution.webAssistant` |
 | Bug 问卷 | execute、publish | 项目 `delivery`、`bugPublisher` |
 
 **模型自定义。** 选「逐角色自定义」后 ensure-run 返回 `guides`，按 [自定义映射的三轮问题](models.md#自定义映射的三轮问题) 提问，用 `host_config.py save --overrides` 保存后重跑 ensure-run。

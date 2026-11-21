@@ -68,7 +68,6 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 - 定位器只来自本 run 地图或当场探针。
 - `retries=0`。首次失败即停，出诊断包，只定向重跑该用例。规则见 [重试纪律](references/gates.md#重试纪律第-5-阶段每次失败后)。
 - 用例需要查库时，派独立 SQL agent 按 [数据库核验](references/mysql.md) 执行。
-- 配置选了 ego 时按 web-e2e-test 的辅助流程用，真实断言仍由 Playwright 负责。
 
 完成标准是 `phase_gate.py --phase execution` PASSED。
 

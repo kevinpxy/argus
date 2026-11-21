@@ -20,16 +20,6 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 完成条件：私有 harness 可运行，项目配置/fixture/package.json/锁文件无变化。
 
-## ego 辅助（按需）
-
-冻结配置 execution.webAssistant=ego、本机为 macOS 且 [依赖检查](references/ego.md) READY 时使用，调用前读取当前 ego-browser skill 并按其 `ego-browser skill` 指引执行；未选时直接用 Playwright。选了 ego 时，把适用性判定与理由（`applicable` / `not_applicable` 及原因）写入 `manifest.execution.webAssistant`。
-
-- 只对陌生页面做只读结构探索，输出页面结构、稳定语义定位线索和观察证据供 harness 使用；snapshot ref 只在当次会话有效，长期脚本用语义定位。
-- 遵守相同目标白名单与人工评审门禁；门禁前只做只读准备。
-- ego 只访问无需认证、无敏感会话的公开页面，受保护页面固定由隔离 Playwright 操作。TaskSpace 不等于认证隔离，用户登录态和 Cookie 不在两者间传递。
-- 失败先看 runner 输出与 trace，证据不足再用 ego 调查，结论由 Playwright 原路径重放验证。ego 的截图、动作回执和模型判断只是线索，caseId/matrixId/attempt 和覆盖分母以 runner 为准。
-- ego 与 Playwright 各自独立运行（ego nodejs 里不导入 Playwright、不启动额外浏览器），只传递脱敏观察事实。ego 故障记为辅助能力缺口，Playwright 测试和断言照常执行。
-
 ## 2. 核对私有配置与授权目标
 
 - 按 [私有工作区](../setup-argus/references/storage.md) 使用 `projectDir/web-private.json`，由执行进程读取 base URL 及每个角色/租户的专用账号；目标只来自这份文件，项目配置、环境变量文件和共享账号都不作来源。测试范围取本 run 已登记的用户授权；直接调用同样建立 run。

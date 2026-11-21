@@ -1,5 +1,4 @@
 import json
-import os
 import subprocess
 import sys
 import tempfile
@@ -7,7 +6,6 @@ import unittest
 from pathlib import Path
 
 SCRIPT = str(Path(__file__).resolve().parents[1] / "scripts" / "host_config.py")
-DARWIN = os.uname().sysname == "Darwin"
 
 
 class EnsureRunTests(unittest.TestCase):
@@ -75,13 +73,10 @@ class EnsureRunTests(unittest.TestCase):
         self.assertIs(saved["projects"]["app"]["execution"]["requireHumanCaseReview"], False)
 
         code, report = self.run_ensure("--stage", "execute", "--platform", "web")
-        expected = (["web_assistant"] if DARWIN else []) + ["bug_destination"]
-        self.assertEqual(self.ids(report), expected)
+        self.assertEqual(self.ids(report), ["bug_destination"])
 
-        answers = {"bug_destination": "local"}
-        if DARWIN:
-            answers["web_assistant"] = "none"
-        code, report = self.run_ensure("--stage", "execute", "--platform", "web", "--answers", json.dumps(answers))
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web", "--answers",
+                                       '{"bug_destination": "local"}')
         self.assertEqual(self.ids(report), ["local_format"])
         code, report = self.run_ensure("--stage", "execute", "--platform", "web", "--answers", '{"local_format": "CSV"}')
         self.assertEqual(report["status"], "READY", report)
@@ -104,7 +99,7 @@ class EnsureRunTests(unittest.TestCase):
         web.write_text(json.dumps({"baseUrl": "https://test.example", "accounts": {}}))
         web.chmod(0o600)
         self.run_ensure("--stage", "explore", "--platform", "web", "--answers",
-                        json.dumps({"human_case_review": "yes", "web_assistant": "none"}))
+                        json.dumps({"human_case_review": "yes"}))
         code, report = self.run_ensure("--stage", "explore", "--platform", "web")
         self.assertEqual(report["status"], "READY", report)
         self.assertEqual(report["privateFiles"][0]["status"], "FILLED")

@@ -322,8 +322,6 @@ class Gate:
             f"manifest.execution.retries 必须为 0，实际 {execution.get('retries')!r}",
         )
         platforms = self.platforms()
-        if "web" in platforms:
-            self.need(bool(execution.get("webAssistant")), "manifest.execution.webAssistant 判定缺失")
         results = read_json(self.run_dir / "results.json")
         if not self.need(results is not None, "缺少 results.json（执行事实未落盘）"):
             return

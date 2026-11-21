@@ -132,7 +132,9 @@ class PlatformGateTest(unittest.TestCase):
         write(self.run / "evidence/appium-results.json", {})
         self.assertEqual(gaps(self.run, "execution"), [])
         self.manifest(["web", "mobile"], execution={"retries": 0})
-        self.assertEqual(len(gaps(self.run, "execution")), 2)
+        web_gaps = gaps(self.run, "execution")
+        self.assertEqual(len(web_gaps), 1)
+        self.assertIn("缺少 web runner 原始输出", web_gaps[0])
 
 
 if __name__ == "__main__":

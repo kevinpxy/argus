@@ -15,6 +15,14 @@ RUNTIME_KEYS = {"roles", "execution", "defaultEffort"}
 PROJECT_KEYS = {"execution", "bugPublisher", "delivery"}
 # 已停用：旧配置读取时丢弃，下次保存即清除。测试目标与白名单只来自 web-private.json。
 RETIRED_KEYS = {"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts"}
+RETIRED_EXECUTION_KEYS = {"webAssistant"}
+
+
+def without_retired(settings):
+    result = {k: v for k, v in settings.items() if k not in RETIRED_KEYS}
+    if isinstance(result.get("execution"), dict):
+        result["execution"] = {k: v for k, v in result["execution"].items() if k not in RETIRED_EXECUTION_KEYS}
+    return result
 
 
 def execution_settings(execution):
@@ -25,8 +33,6 @@ def execution_settings(execution):
             raise ConfigError("execution." + key + " must be a positive integer")
     if type(execution.get("parallelEnabled", False)) is not bool:
         raise ConfigError("execution.parallelEnabled must be a boolean")
-    if execution.get("webAssistant", "none") not in ("none", "ego"):
-        raise ConfigError("execution.webAssistant must be none or ego")
 
 
 def project_settings(data):
@@ -66,11 +72,11 @@ def update_sheet(path, overrides, validate):
 def agent_settings(data):
     if data.get("schemaVersion") != 1:
         raise ConfigError("unsupported Argus config version")
-    runtime = runtime_overrides({k: v for k, v in data.items() if k != "projects" and k not in RETIRED_KEYS})
+    runtime = runtime_overrides(without_retired({k: v for k, v in data.items() if k != "projects"}))
     projects = data.get("projects", {})
     if not isinstance(projects, dict):
         raise ConfigError("invalid project settings map")
-    projects = {pid: {k: v for k, v in s.items() if k not in RETIRED_KEYS} if isinstance(s, dict) else s
+    projects = {pid: without_retired(s) if isinstance(s, dict) else s
                 for pid, s in projects.items()}
     for project_id, settings in projects.items():
         if not re.fullmatch(r"[\w][\w.-]{0,127}", project_id) or project_id in {".", ".."} or not isinstance(settings, dict) or settings.get("schemaVersion") != 1:
