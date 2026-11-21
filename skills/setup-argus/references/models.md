@@ -23,7 +23,7 @@
 }
 ```
 
-当前映射用 `host_config.py doctor --format markdown` 生成，表中无法观察的值写 unknown，已不受支持的旧选择标「需重选」。会话的实际模型与强度只来自本轮元信息：Codex 由脚本读取会话记录的最后值并标明；其他宿主用 `--session-model`/`--session-effort` 传入，传入值优先。
+当前映射用 `host_config.py doctor --format markdown` 生成，表中无法观察的值写 unknown，已不受支持的旧选择标「需重选」。会话的实际模型与强度只来自本轮元信息：Codex 由脚本读取会话记录的最后值并标明，显式传入的 `--session-model`/`--session-effort` 优先。
 
 ## 自定义映射的三轮问题
 
@@ -35,7 +35,7 @@
 
 ## 保存与执行
 
-保存 roles 与 defaultEffort；角色的 effort 缺省时用 defaultEffort（初值 session），角色绑定整体替换。`inherit-parent`/`auto` 表示继承当前会话，调用时省略 model 参数。示例档位需替换成实际发现值：
+保存 roles 与 defaultEffort；角色的 effort 缺省时用 defaultEffort（初值 session），角色绑定整体替换。`inherit-parent`/`auto` 统一规范化为 mode=delegate、model=inherit-parent，表示继承当前会话，调用时省略 model 参数。示例档位需替换成实际发现值：
 
 ```json
 {

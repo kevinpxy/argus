@@ -37,8 +37,8 @@ ensure-run 只返回当前阶段缺的问题，依赖上一轮的问题放到后
 
 **Bug 记录通道。** 问卷由 [bug-questions.json](bug-questions.json) 定义、`bug_questions.py` 逐层展开，含义见 [通道规范](../../bug-reporter/references/channels.md)。向用户显示表格平台名，技术通道留在内部配置。问卷完成只代表选项已收集，通道仍为 NOT_VERIFIED，发布阶段才检查所选平台的 CLI、身份、权限与读回。
 
-**私有文件。** 测试目标和账号密码由用户在本机私有文件中填写：按 [存储规则](storage.md) 告知绝对路径和缺失字段名，只问是否已填好。默认答案只来自 Argus 保存的配置，项目的 Playwright 配置、`.env` 和共享账号都不算。
+**私有文件。** 测试目标和账号密码由用户在 [Web 私有配置](storage.md#web-私有配置) 等本机文件中填写，只问是否已填好。默认答案只来自 Argus 保存的配置，项目的 Playwright 配置、`.env` 和共享账号都不算。
 
 ## 回复后的恢复
 
-按问题 ID 回传答案并重跑 ensure-run，每项回答只作用于自己的问题。已有 manifest 时，暂停期间标 awaiting_user 并保存当前问题与阶段，恢复后沿用原 run 和已完成的步骤。
+每项回答只作用于自己的问题。已有 manifest 时，暂停期间标 awaiting_user 并保存当前问题与阶段，恢复后沿用原 run 和已完成的步骤。

@@ -27,8 +27,6 @@
 
 `host_config.py` 只读取选定宿主用户配置中的白名单 model/provider 字段与源哈希，auth 文件、密钥库、动态 helper 和其他宿主的配置都在范围之外。报告的 `agentSlots` 是宿主子 Agent 并发硬上限，Argus 切片脚本用它作 `--host-slots`/`--slots`，见 [统一派发规则](../../argus/references/scheduling.md#所有子-agent-的派发规则)；没有已知上限时为 null。没有可用委派工具，或严格绑定的模型没有执行证据时 BLOCKED。
 
-完整配置优先级按当前宿主官方规则解析，多个 `--config` 由调用方按真实规则排好低到高顺序。会话实际值无法观察时记为 unknown。
-
 资料：
 
 - [Codex Skills](https://developers.openai.com/codex/skills)

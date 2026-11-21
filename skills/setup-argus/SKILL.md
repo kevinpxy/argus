@@ -28,7 +28,7 @@ python3 <本目录>/scripts/host_config.py ensure-run --host <当前宿主> --st
   [--platform web|mobile|api|both] [--project-id <ID>] [--session-id <ID> | --run-id <ID>] [--new-task] [--answers '<JSON>']
 ```
 
-阶段取调用方的下一步：用例设计或导入 `cases`，页面探索 `explore`，仅生成脚本 `scripts`，执行 `execute`，仅发布缺陷 `publish`。`explore` 和 `execute` 带上 `--platform`。同一任务的各阶段复用同一个 run：Codex 自动读取会话 ID；其他宿主能拿到可验证的会话 ID 时传 `--session-id`，否则首次调用后把返回的 runId 作为 `--run-id` 传给后续阶段。同一会话开始独立新任务时加 `--new-task`（不与 `--run-id` 同用）。非 Codex 宿主读不到本轮模型与强度，能从会话信息确认时加 `--session-model`/`--session-effort` 记入快照，未传时记为 unknown；pi 未记录会话模型时，继承会话模型又指定了强度的角色无法派发。
+阶段取调用方的下一步：用例设计或导入 `cases`，页面探索 `explore`，仅生成脚本 `scripts`，执行 `execute`，仅发布缺陷 `publish`。`explore` 和 `execute` 带上 `--platform`。同一任务的各阶段复用同一个 run：Codex 自动读取会话 ID；其他宿主能拿到可验证的会话 ID 时传 `--session-id`，否则首次调用后把返回的 runId 作为 `--run-id` 传给后续阶段。同一会话开始独立新任务时加 `--new-task`（不与 `--run-id` 同用）。非 Codex 宿主能从会话信息确认本轮模型与强度时加 `--session-model`/`--session-effort`，未传记为 unknown。
 
 返回的 `status` 决定下一步：`NEEDS_INPUT` 进第 3 步，`READY` 进第 4 步，`BLOCKED` 时按返回的 stage 与 reason 排查本地配置。
 
@@ -42,12 +42,11 @@ python3 <本目录>/scripts/host_config.py ensure-run --host <当前宿主> --st
 
 把 runId 与 runConfigHash 写入 manifest；`sessionRunReused: true` 表示复用了已有 run，以返回的 runId 为准。`privateFiles` 中 `blocking: true` 且状态不是 `FILLED` 的文件，告知绝对路径与缺失字段名，等用户确认已填好；MySQL 只影响需要查库的用例。
 
-向用户简要展示项目、runId、快照位置和「沿用已保存配置」，并列出本轮新保存的选择，然后直接进入调用方的下一阶段。Playwright、Appium、ego、TLC 等依赖在首次实际使用时按 [Playwright](../web-e2e-test/references/playwright.md)、[Appium](../mobile-e2e-test/references/appium.md)、[ego](../web-e2e-test/references/ego.md)、[TLC](../argus/skills/formal-verification/SKILL.md) 引导检查，只补缺的那一项，安装前取得授权。人工用例评审照常执行，审批与执行证据只来自本 run。
+向用户简要展示项目、runId、快照位置和「沿用已保存配置」，并列出本轮新保存的选择，然后直接进入调用方的下一阶段。Playwright、Appium、ego、TLC 等依赖在首次实际使用时按 [Playwright](../web-e2e-test/references/playwright.md)、[Appium](../mobile-e2e-test/references/appium.md)、[ego](../web-e2e-test/references/ego.md)、[TLC](../argus/skills/formal-verification/SKILL.md) 引导检查，只补缺的那一项，安装前取得授权。
 
 完成条件：manifest 已写入，阻断型私有文件已确认填好，调用方已进入下一阶段。
 
 ## 保存与清理
 
-- 配置只经 host_config.py 的锁与原子写入保存，已有快照保持不变。run 只由 ensure-run 创建。
-- 保存已确认的设置而暂不启动测试，用 `host_config.py save --overrides/--project-overrides`。
+- 配置只经 host_config.py 写入：run 由 ensure-run 创建，只保存设置而暂不启动测试时用 `save`，参数见 [配置规范](references/config.md#结构与保存)。
 - 新 run 自动清理同项目超过 7 天的零收益空壳 run 与孤立会话映射（`ARGUS_AUTO_PRUNE_HOURS` 调整时长，`ARGUS_AUTO_PRUNE=0` 关闭）。手动清理先运行 `python3 <本目录>/scripts/prune_runs.py --format markdown` 预览，确认后加 `--apply`。

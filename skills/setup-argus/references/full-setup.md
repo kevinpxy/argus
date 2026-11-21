@@ -6,17 +6,17 @@
 
 - 从当前会话元信息识别宿主，模型名只用于展示。配置默认模型和会话实际模型分开记录，读不到的会话模型记为 unknown。
 - 运行 `python3 <setup-argus>/scripts/host_config.py doctor --host <宿主>` 做只读发现，参数全集见 `--help`。`--runtime-dir` 或原生环境变量确定 Agent 根目录，`--state-dir`/`ARGUS_HOME` 只控制产物根。
-- 脚本只探测已知用户级候选，结果标 candidate。宿主核对 managed/user/project/profile/env/启动覆盖后，按低到高顺序多次传 `--config`，Codex 可加 `--profile`；agy 的 JSON 候选用已安装版本验证。各宿主位置见下方 [宿主适配](hosts.md)。
+- 脚本只探测已知用户级候选，结果标 candidate。宿主核对 managed/user/project/profile/env/启动覆盖后，按低到高顺序多次传 `--config`，Codex 可加 `--profile`；agy 的 JSON 候选用已安装版本验证。各宿主位置见 [宿主适配](hosts.md)。
 - 返回 BLOCKED 时依据 stage、reason 和本地脱敏证据排查。
 
 完成条件：宿主、Agent 根目录和配置来源都已确定，或明确标为 unknown。
 
 ## 2. 收集选择
 
-- 首次配置运行 `ensure-run --stage execute --platform <范围>`，范围未知时先结构化询问 Web、移动端、两者或仅 API。它只返回尚未保存的设置（模型映射、人工用例评审、执行并行、ego 辅助、Bug 记录通道），按 [阻塞问答](interaction.md) 逐轮收集。
-- 修改已保存的设置时，按 [问答顺序](interaction.md#问答顺序) 只问要改的项，确认后用 `host_config.py save` 保存。`--overrides` 写 roles/defaultEffort/execution，`--project-overrides` 写项目设置；两者接受私有 JSON 文件路径或不含敏感信息的内联 JSON，按实际 schema 书写，例如本地记录为 `delivery.mode=local` 与 `bugPublisher.localFormat=csv`。
+- 首次配置运行 `ensure-run --stage execute --platform <范围>`，范围未知时先结构化询问 Web、移动端、两者或仅 API。它只返回尚未保存的设置（见 [问答顺序](interaction.md#问答顺序)），按 [阻塞问答](interaction.md) 逐轮收集。
+- 修改已保存的设置时，按 [问答顺序](interaction.md#问答顺序) 只问要改的项，确认后按 [结构与保存](config.md#结构与保存) 用 `host_config.py save` 保存，Bug 记录片段见 [Bug 记录设置](config.md#bug-记录设置)。
 - 保存模型选择时，`save` 带上 `--model-catalog`（宿主发现值）校验模型、每模型强度、执行模式和图片能力，`--session-effort` 传本轮真实强度，`--format markdown` 生成完整映射表。
-- reset 或切换模型只更新当前 Agent 配置中所选的覆盖，已有快照保持原样，需要重验时用新 run。API Key 只保存环境变量名或安全引用。
+- reset 或切换模型只更新当前 Agent 配置中所选的覆盖，已有快照保持原样，需要重验时用新 run。
 
 完成条件：用户选择的每一项都已保存；用户取消时旧配置保持原样。
 
@@ -28,7 +28,7 @@
 - 移动端：按 [移动端私有配置](../../mobile-e2e-test/references/private-config.md) 识别设备与应用、补齐私有配置，再按 [Appium 安装引导](../../mobile-e2e-test/references/appium.md) 检查依赖。
 - MySQL：报告当前项目配置状态；用户要求配置时按 [MySQL 项目配置](../../argus/references/mysql.md#mysql-项目配置) 创建模板，连接验证按其中条件执行。
 - TLC：按 [形式化验证](../../argus/skills/formal-verification/SKILL.md) 的 `tlc_runner.py doctor` 只读探测 Java 11+ 与 `tla2tools.jar`，安装留到实际启用形式化验证时。
-- Bug 记录通道：本地 CSV/Excel 在本轮临时目录验证创建、写入与读回；在线通道只读核对身份、目标和权限，写权限无法证明时标未验证。k6/sysbench/ZAP 按需探测。
+- Bug 记录通道：本地 CSV/Excel 在本轮临时目录验证创建、写入与读回；在线通道按 [产物边界](#产物边界) 只读核对。k6/sysbench/ZAP 按需探测。
 - 证据是版本、help、样例输出与退出码。实际验证通过才标 READY，found-not-verified 保持未验证。缺少组件时先取得安装授权，再安装并验证。互不依赖的只读检查可以并发执行。
 
 完成条件：每个选中能力都有真实证据，或明确标 BLOCKED/UNSUPPORTED；模型切换以实际调用验证为准。

@@ -11,21 +11,15 @@
 - `host_config.py ensure-run` 保存本阶段问题的回答，配置齐全后从最新持久设置写出新 run 快照。
 - `host_config.py save` 保存用户确认的修改而不启动测试。`--overrides` 写顶层 roles/defaultEffort/execution，`--project-overrides` 写当前 projects 条目。
 
-生效优先级为：当前 Agent 顶层配置 > 当前项目条目 > Skill 默认。顶层 execution 与项目同名字段冲突时，先和用户确认保存范围。继承别名规范化为 mode=delegate、model=inherit-parent，角色条目整体替换。快照随 run 冻结；已有 run 的调整走 [配置变更路由](../../decision-router/references/config-changes.md)，只作用于后续调用。
+生效优先级为：当前 Agent 顶层配置 > 当前项目条目 > Skill 默认。顶层 execution 与项目同名字段冲突时，先和用户确认保存范围。角色绑定语义见 [模型映射](models.md#保存与执行)。快照随 run 冻结；已有 run 的调整走 [配置变更路由](../../decision-router/references/config-changes.md)，只作用于后续调用。
 
-```sh
-python3 <skill>/scripts/host_config.py doctor --host codex --project <仓库>
-python3 <skill>/scripts/host_config.py save --host claude --project <仓库> --project-overrides <私有目标设置.json> --overrides <角色覆盖.json>
-python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓库> --stage execute --platform web --session-id <会话ID>
-```
-
-用户通过结构化问答做选择，参数和私有输入文件由 Agent 生成。并发写入要求 Python 3.11+ 与 macOS/Linux POSIX 本地文件系统，条件不满足时自动持久化 BLOCKED。
+两者都接受私有 JSON 文件路径或不含敏感信息的内联 JSON，参数全集见 `--help`。并发写入依赖 macOS/Linux POSIX 本地文件系统的文件锁，条件不满足时 BLOCKED。
 
 ## 人工用例评审开关
 
 `execution.requireHumanCaseReview` 默认 `true`，缺少字段时同样开启。开启时生成用例后按 [人工用例评审门禁](../../argus/references/contracts.md#人工用例评审门禁) 等待人员批准。
 
-关闭需要真实的用户授权记录，保存为后续默认值需要用户明确授权这一保存范围。每个 run 按 [评审证据契约](../../argus/references/case-review.md#本地证据契约) 关联关闭依据，持久化的 false 本身只是设置，授权以证据为准。关闭后其余已授权流程自动继续，来源核对、scripts 真实入口核对和安全门禁照常执行。开关随快照冻结，更改后的值从下一个 run 开始生效。
+关闭需要真实的用户授权记录，保存为后续默认值需要用户明确授权这一保存范围。每个 run 按 [评审证据契约](../../argus/references/case-review.md#本地证据契约) 关联关闭依据，持久化的 false 本身只是设置，授权以证据为准。开关随快照冻结，更改后的值从下一个 run 开始生效。
 
 ## Web 辅助选择
 
@@ -47,14 +41,14 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 | defaultEffort / roles.*.effort | 默认强度与角色覆盖；取 session/model-default 或该模型实际支持的档位，各宿主用各自的级别；决策模型强度 N/A |
 | roles.*.mode | 只有 delegate：经宿主子 Agent 调用所绑定的 provider/model，沿用宿主现有认证；先验证委派能力与授权，缺少时 BLOCKED。旧配置中的 api 模式会被拒绝，用 `save --overrides` 为该角色保存 delegate 绑定 |
 | vision | requires 包含 image-input，需要实测或可信的宿主能力证据 |
-| execution | retries 0..1，资源与数据隔离实测；requireHumanCaseReview 默认 true |
+| execution | retries 0..1，资源与数据隔离实测 |
 | execution.exploration | 可选；预算与缓存字段及默认值由 [探索工具](../../argus/scripts/exploration.py) 的 limits 校验，流程见 [探索契约](../../argus/references/page-diagnostics.md)；随 run 冻结，与 runner retries 相互独立 |
 | bugPublisher | provider 与 method 分开；provider 为企微、飞书、其他实际平台或 local；默认未启用，所选方式需能力验证 |
 | delivery | 本地也是正式交付，both 两边都要完成；onFailure 默认 ask；online/both 需要在线通道 |
 
 环境变量名匹配 `[A-Za-z_][A-Za-z0-9_]*`。URL 只接受预期协议，并拒绝用户信息和 token 查询；执行目标限制在授权主机与路径。密钥以环境变量名引用，config 和输出中都只出现变量名；headers 只记录头名与 secretEnv 引用。
 
-执行方式验证通过后才标为已切换。本包不含供应商专用 Laya、办公 CLI 或通用配置校验运行时，宿主按上表验证，未知协议 BLOCKED。
+执行方式验证通过后才标为已切换，未知协议 BLOCKED。
 
 ## Bug 记录设置
 
