@@ -7,8 +7,9 @@ import tempfile
 from pathlib import Path
 
 
-RUNTIME_KEYS = {"roles", "decision", "execution", "defaultEffort"}
-PROJECT_KEYS = {"prdPath", "baseUrlEnv", "allowedHosts", "coverage", "execution", "bugPublisher", "delivery"}
+RUNTIME_KEYS = {"roles", "execution", "defaultEffort"}
+PROJECT_KEYS = {"prdPath", "baseUrlEnv", "allowedHosts", "execution", "bugPublisher", "delivery"}
+RETIRED_KEYS = {"decision", "coverage"}  # 已停用：旧配置读取时丢弃，下次保存即清除
 
 
 def execution_settings(execution):
@@ -59,10 +60,12 @@ def update_sheet(path, overrides, validate):
 def agent_settings(data):
     if data.get("schemaVersion") != 1:
         raise ValueError("unsupported Argus config version")
-    runtime = runtime_overrides({k: v for k, v in data.items() if k != "projects"})
+    runtime = runtime_overrides({k: v for k, v in data.items() if k != "projects" and k not in RETIRED_KEYS})
     projects = data.get("projects", {})
     if not isinstance(projects, dict):
         raise ValueError("invalid project settings map")
+    projects = {pid: {k: v for k, v in s.items() if k not in RETIRED_KEYS} if isinstance(s, dict) else s
+                for pid, s in projects.items()}
     for project_id, settings in projects.items():
         if not re.fullmatch(r"[\w][\w.-]{0,127}", project_id) or project_id in {".", ".."} or not isinstance(settings, dict) or settings.get("schemaVersion") != 1:
             raise ValueError("invalid project entry")
@@ -158,8 +161,6 @@ def initial_config():
     config = {"schemaVersion": 1, "host": {"detect": "auto"},
               "defaultEffort": "session",
               "roles": {r: {"mode": "delegate", "model": "inherit-parent"} for r in ["reasoning", "generation", "exploration", "bug_analysis", "vision"]},
-              "coverage": {"ruleCoverage": 0.9, "matrixCoverage": 0.9,
-                           "score": 0.9, "scenarioThreshold": 0.95, "p0Threshold": 1, "failOnFlaky": True},
               "execution": {"retries": 1, "requireHumanCaseReview": True},
               "delivery": {"mode": "online", "requiresReadback": True},
               "bugPublisher": {"provider": "none", "enabled": False}}

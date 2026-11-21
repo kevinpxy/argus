@@ -283,6 +283,30 @@ class HumanCaseReviewConfigTests(unittest.TestCase):
                             "requireHumanCaseReview": value}})
 
 
+class RetiredFieldTests(unittest.TestCase):
+    def test_saved_retired_fields_are_dropped_and_new_ones_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            project = root / "project"
+            project.mkdir()
+            runtime = root / "runtime"
+            runtime.mkdir()
+            config_path = runtime / "argus-model.json"
+            config_path.write_text(json.dumps({
+                "schemaVersion": 1, "decision": {"maxCallsPerRun": 5},
+                "projects": {"project": {"schemaVersion": 1, "coverage": {"score": 0.9}}}}))
+            config, _, _, snapshot, _ = configure(project, "codex", runtime_dir=runtime,
+                                                  state_dir=root / "state", initialize=True)
+            frozen = json.loads(snapshot.read_text())
+            saved = json.loads(config_path.read_text())
+            for data in (config, frozen, saved, saved["projects"]["project"]):
+                self.assertFalse({"decision", "coverage"} & set(data))
+        with self.assertRaises(ValueError):
+            runtime_overrides({"schemaVersion": 1, "decision": {}})
+        with self.assertRaises(ValueError):
+            project_settings({"schemaVersion": 1, "coverage": {}})
+
+
 
 
 

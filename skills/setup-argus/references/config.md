@@ -45,7 +45,7 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 | --- | --- |
 | schemaVersion | 固定 1 |
 | host | 只在运行快照元信息中记录当前宿主 |
-| roles | reasoning/generation/bug_analysis/vision；mode 为 delegate/api |
+| roles | reasoning/generation/exploration/bug_analysis/vision；mode 为 delegate/api |
 | defaultEffort / roles.*.effort | 默认强度与角色覆盖；取 session/model-default 或该模型实际支持的档位，各宿主用各自的级别；决策模型强度 N/A |
 | delegate 模式 | 绑定 provider/model，先验证宿主模型委派 API 与授权，缺少时 BLOCKED |
 | api 模式 | provider/model/protocol、baseUrl 与 baseUrlEnv 恰一、endpointPath 与 endpointPathEnv 恰一、认证环境引用；与 inherit 互斥 |
@@ -53,8 +53,6 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 | prdPath | 用户指定、完整可读的实际文件，更换 PRD 需用户明确指定 |
 | baseUrlEnv | 合法环境变量名，运行时解析后校验 allowedHosts |
 | allowedHosts | 项目设置中的精确主机白名单；Playwright 私有文件省略时只允许 baseUrl 主机，显式填写时重定向每跳校验 |
-| decision | 已停用。语义判断由宿主按 decision-router 规则完成，旧值忽略 |
-| coverage | 已停用。规则覆盖由 `cases_tool.py lint` 要求每条规则有用例或写进 outOfScope，旧值忽略 |
 | execution | workers 正整数，retries 0..1，资源与数据隔离实测；requireHumanCaseReview 布尔值，默认 true |
 | execution.exploration | 可选；预算与缓存字段及默认值由 [探索工具](../../argus/scripts/exploration.py) 的 limits 校验，流程见 [探索契约](../../argus/references/page-diagnostics.md)；随 run 冻结，与 runner retries 相互独立 |
 | bugPublisher | provider 与 method 分开；provider 为企微、飞书、其他实际平台或 local，method=auto/mcp/api/cli/browser/webhook/local，tableAction=create/existing/import；默认未启用，所选方式需能力验证 |
