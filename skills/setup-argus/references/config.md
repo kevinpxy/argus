@@ -35,7 +35,7 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 
 `execution.parallelEnabled` 缺失或为 false 时，新 run 固定 executionConcurrency=1。用户选择启用后，引导其在本机私有文件准备 [专用并发账号池](../../argus/references/execution-planning.md#专用并发账号池)，并可填写正整数 `maxConcurrency` 作为上限。
 
-上限优先级为 maxConcurrency > 旧 executionConcurrency > 旧 workers，无上限时依据实际资源；已有 workers=2 不等于并行授权，新默认也不注入 workers。generationConcurrency 独立计算。实际 executionConcurrency 在资源与任务就绪后由 [共享调度规划器](../../argus/references/execution-planning.md#新-run-执行规划必需) 计算并冻结到 queue/plan.json，运行中和恢复时都沿用该计划。
+上限取值与实际 executionConcurrency 由 [共享调度规划器](../../argus/references/execution-planning.md#新-run-执行规划必需) 计算并冻结；已有 workers=2 不等于并行授权。
 
 ## 字段与验证
 
@@ -54,13 +54,11 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 
 环境变量名匹配 `[A-Za-z_][A-Za-z0-9_]*`。URL 只接受预期协议，并拒绝用户信息和 token 查询；执行目标限制在授权主机与路径。密钥以环境变量名引用，config 和输出中都只出现变量名；headers 只记录头名与 secretEnv 引用。
 
-执行方式验证通过后才标为已切换。
-
-doctor 需列出实际工具版本、targetFingerprint、testedAt 与证据路径；只发现二进制、配置项或模型名时标未验证。本包不含供应商专用 Laya、办公 CLI 或通用配置校验运行时，宿主按上表验证，未知协议 BLOCKED。
+执行方式验证通过后才标为已切换。本包不含供应商专用 Laya、办公 CLI 或通用配置校验运行时，宿主按上表验证，未知协议 BLOCKED。
 
 ## Bug 记录设置
 
-记录方式及回退以 [通道规范](../../bug-reporter/references/channels.md) 为准。method=auto 只在已验证的能力中选择。目标用 targetEnv 或非敏感 targetUrl 引用，含认证信息的 Webhook 只用安全引用。本地 CSV 输入和回执路径由 run 快照推导。记录方式的变更从新 run 开始，或在本次 manifest 中记录明确的回退选择。
+provider/method 取值、auto 路由、回退与读回验收以 [通道规范](../../bug-reporter/references/channels.md) 为准。目标用 targetEnv 或非敏感 targetUrl 引用，含认证信息的 Webhook 只用安全引用。记录方式的变更从新 run 开始，或在本次 manifest 中记录明确的回退选择。
 
 传给 `save --project-overrides` 的本地表格设置片段如下，Agent 会把它写入 `projects.<projectId>`：
 
@@ -71,5 +69,3 @@ doctor 需列出实际工具版本、targetFingerprint、testedAt 与证据路�
   "bugPublisher": {"provider": "local", "method": "local", "tableAction": "create", "enabled": true}
 }
 ```
-
-在线通道可选 method=mcp/api/cli/browser/webhook 或 auto，真实能力与权限验收后才执行。both 的在线部分走在线通道，本地表格由本地脚本维护。发布成功以读回回执为准；配置成功、LOCAL_NOT_VERIFIED 和 NOT_VERIFIED 都只是状态。
