@@ -141,6 +141,8 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
                 except FileExistsError:
                     continue
         snapshot = paths["projectDir"] / "runs" / run_id / "argus-model.json"
+        for directory in (snapshot.parent.parent, snapshot.parent):
+            directory.mkdir(exist_ok=True, mode=0o700)
         write_json(snapshot, {"schemaVersion": 1, "runId": run_id, "host": host,
                               "config": effective, "sources": sources, "sessionEffective": session or {}}, immutable=True)
     return effective, sources, runtime_path, snapshot, run_id

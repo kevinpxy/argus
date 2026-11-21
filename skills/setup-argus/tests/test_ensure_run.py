@@ -46,6 +46,8 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(saved["roles"]["generation"]["model"], "inherit-parent")
         snapshot = Path(report["runConfigPath"])
         self.assertTrue(snapshot.is_file())
+        for directory in (snapshot.parent, snapshot.parent.parent):
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700, directory)
         self.assertEqual(report["workspacePath"], str(snapshot.parent))
         self.assertEqual(report["privateFiles"], [])
         self.assertFalse((self.project_dir / "setup-answers.json").exists())
