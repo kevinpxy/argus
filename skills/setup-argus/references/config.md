@@ -29,23 +29,21 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 
 ## Web 辅助选择
 
-`execution.webAssistant` 取值 `none` 或 `ego`，缺省执行效果为 `none`。缺失字段与明确选择 none 是两种状态：仅 macOS 的 Web/both 探索或执行阶段会对缺失字段提问。回答保存为项目偏好并随新 run 冻结；它只记录选择，依赖就绪与安装授权按 [ego 引导](../../web-e2e-test/references/ego.md) 单独记录。
+`execution.webAssistant` 缺省按 `none` 执行，提问时机见 [问答顺序](interaction.md#问答顺序)。它只记录选择，依赖就绪与安装授权按 [ego 引导](../../web-e2e-test/references/ego.md) 单独记录。
 
 ## 执行并发
 
 `execution.parallelEnabled` 缺失或为 false 时，新 run 固定 executionConcurrency=1。用户选择启用后，引导其在本机私有文件准备 [专用并发账号池](../../argus/references/scheduling.md#专用并发账号池)，并可填写正整数 `maxConcurrency` 作为上限。
 
-上限优先级为 maxConcurrency > 旧 executionConcurrency > 旧 workers，无上限时依据实际资源；已有 workers=2 不等于并行授权，新默认也不注入 workers。generationConcurrency 独立计算。布尔开关严格校验，四个并发数值字段只接受正整数。实际 executionConcurrency 在资源与任务就绪后由 [共享调度规划器](../../argus/references/scheduling.md#新-run-执行规划必需) 计算并冻结到 queue/plan.json，运行中和恢复时都沿用该计划。
+上限优先级为 maxConcurrency > 旧 executionConcurrency > 旧 workers，无上限时依据实际资源；已有 workers=2 不等于并行授权，新默认也不注入 workers。generationConcurrency 独立计算。实际 executionConcurrency 在资源与任务就绪后由 [共享调度规划器](../../argus/references/scheduling.md#新-run-执行规划必需) 计算并冻结到 queue/plan.json，运行中和恢复时都沿用该计划。
 
 ## 字段与验证
 
-运行前由宿主补齐并校验以下字段，未知字段报错。目标、账户和发布设置只存在本机。
+字段名、类型与枚举值由 `config_schema.py` 校验，以脚本报错为准；下表只写脚本判断不了的语义。目标、账户和发布设置只存在本机。
 
 | 字段 | 约束 |
 | --- | --- |
-| schemaVersion | 固定 1 |
 | host | 只在运行快照元信息中记录当前宿主 |
-| roles | reasoning/generation/exploration/bug_analysis/vision；mode 为 delegate/api |
 | defaultEffort / roles.*.effort | 默认强度与角色覆盖；取 session/model-default 或该模型实际支持的档位，各宿主用各自的级别；决策模型强度 N/A |
 | delegate 模式 | 绑定 provider/model，先验证宿主模型委派 API 与授权，缺少时 BLOCKED |
 | api 模式 | provider/model/protocol、baseUrl 与 baseUrlEnv 恰一、endpointPath 与 endpointPathEnv 恰一、认证环境引用；与 inherit 互斥 |
@@ -53,10 +51,10 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 | prdPath | 用户指定、完整可读的实际文件，更换 PRD 需用户明确指定 |
 | baseUrlEnv | 合法环境变量名，运行时解析后校验 allowedHosts |
 | allowedHosts | 项目设置中的精确主机白名单；Playwright 私有文件省略时只允许 baseUrl 主机，显式填写时重定向每跳校验 |
-| execution | workers 正整数，retries 0..1，资源与数据隔离实测；requireHumanCaseReview 布尔值，默认 true |
+| execution | retries 0..1，资源与数据隔离实测；requireHumanCaseReview 默认 true |
 | execution.exploration | 可选；预算与缓存字段及默认值由 [探索工具](../../argus/scripts/exploration.py) 的 limits 校验，流程见 [探索契约](../../argus/references/page-diagnostics.md)；随 run 冻结，与 runner retries 相互独立 |
-| bugPublisher | provider 与 method 分开；provider 为企微、飞书、其他实际平台或 local，method=auto/mcp/api/cli/browser/webhook/local，tableAction=create/existing/import；默认未启用，所选方式需能力验证 |
-| delivery | mode=online/local/both，requiresReadback=true；本地也是正式交付，both 两边都要完成；onFailure=ask/local/stop，默认 ask；online/both 需要在线通道 |
+| bugPublisher | provider 与 method 分开；provider 为企微、飞书、其他实际平台或 local；默认未启用，所选方式需能力验证 |
+| delivery | 本地也是正式交付，both 两边都要完成；onFailure 默认 ask；online/both 需要在线通道 |
 
 环境变量名匹配 `[A-Za-z_][A-Za-z0-9_]*`。URL 只接受预期协议，并拒绝用户信息和 token 查询；执行目标限制在授权主机与路径。密钥以环境变量名引用，config 和输出中都只出现变量名；headers 只记录头名与 secretEnv 引用。
 
