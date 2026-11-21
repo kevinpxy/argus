@@ -47,9 +47,6 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 | defaultEffort / roles.*.effort | 默认强度与角色覆盖；取 session/model-default 或该模型实际支持的档位，各宿主用各自的级别；决策模型强度 N/A |
 | roles.*.mode | 只有 delegate：经宿主子 Agent 调用所绑定的 provider/model，沿用宿主现有认证；先验证委派能力与授权，缺少时 BLOCKED。旧配置中的 api 模式会被拒绝，用 `save --overrides` 为该角色保存 delegate 绑定 |
 | vision | requires 包含 image-input，需要实测或可信的宿主能力证据 |
-| prdPath | 用户指定、完整可读的实际文件，更换 PRD 需用户明确指定 |
-| baseUrlEnv | 合法环境变量名，运行时解析后校验 allowedHosts |
-| allowedHosts | 项目设置中的精确主机白名单；Playwright 私有文件省略时只允许 baseUrl 主机，显式填写时重定向每跳校验 |
 | execution | retries 0..1，资源与数据隔离实测；requireHumanCaseReview 默认 true |
 | execution.exploration | 可选；预算与缓存字段及默认值由 [探索工具](../../argus/scripts/exploration.py) 的 limits 校验，流程见 [探索契约](../../argus/references/page-diagnostics.md)；随 run 冻结，与 runner retries 相互独立 |
 | bugPublisher | provider 与 method 分开；provider 为企微、飞书、其他实际平台或 local；默认未启用，所选方式需能力验证 |

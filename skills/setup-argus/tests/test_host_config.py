@@ -294,17 +294,19 @@ class RetiredFieldTests(unittest.TestCase):
             config_path = runtime / "argus-model.json"
             config_path.write_text(json.dumps({
                 "schemaVersion": 1, "decision": {"maxCallsPerRun": 5},
-                "projects": {"project": {"schemaVersion": 1, "coverage": {"score": 0.9}}}}))
+                "projects": {"project": {"schemaVersion": 1, "coverage": {"score": 0.9}, "prdPath": "/prd.md",
+                                         "baseUrlEnv": "APP_URL", "allowedHosts": ["a.example"]}}}))
             config, _, _, snapshot, _ = configure(project, "codex", runtime_dir=runtime,
                                                   state_dir=root / "state", initialize=True)
             frozen = json.loads(snapshot.read_text())
             saved = json.loads(config_path.read_text())
             for data in (config, frozen, saved, saved["projects"]["project"]):
-                self.assertFalse({"decision", "coverage"} & set(data))
+                self.assertFalse({"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts"} & set(data))
         with self.assertRaises(ValueError):
             runtime_overrides({"schemaVersion": 1, "decision": {}})
-        with self.assertRaises(ValueError):
-            project_settings({"schemaVersion": 1, "coverage": {}})
+        for key in ("coverage", "prdPath", "baseUrlEnv", "allowedHosts"):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                project_settings({"schemaVersion": 1, key: {}})
 
 
 

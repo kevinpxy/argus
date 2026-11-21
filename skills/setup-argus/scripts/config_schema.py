@@ -12,8 +12,9 @@ class ConfigError(ValueError):
 
 
 RUNTIME_KEYS = {"roles", "execution", "defaultEffort"}
-PROJECT_KEYS = {"prdPath", "baseUrlEnv", "allowedHosts", "execution", "bugPublisher", "delivery"}
-RETIRED_KEYS = {"decision", "coverage"}  # 已停用：旧配置读取时丢弃，下次保存即清除
+PROJECT_KEYS = {"execution", "bugPublisher", "delivery"}
+# 已停用：旧配置读取时丢弃，下次保存即清除。测试目标与白名单只来自 web-private.json。
+RETIRED_KEYS = {"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts"}
 
 
 def execution_settings(execution):
