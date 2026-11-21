@@ -62,7 +62,7 @@ def main():
         if args.host in {"claude", "grok"} and not args.config:
             paths = [runtime_directory(args.host) / ("config.toml" if args.host == "grok" else "settings.json")]
         if args.runtime_dir and not args.config and args.host != "cursor":
-            paths = [args.runtime_dir / ("config.toml" if args.host in {"codex", "grok"} else "settings.json")]
+            paths = [args.runtime_dir / {"codex": "config.toml", "grok": "config.toml", "agy": "../settings.json"}.get(args.host, "settings.json")]
         records = inspect_config(args.host, paths, args.profile)
         discovered = codex_session(runtime_directory("codex", args.runtime_dir)) if args.host == "codex" else {}
         session = {"model": public(args.session_model), "provider": public(args.session_provider), "effort": public(args.session_effort), "source": "caller-supplied-session-metadata"}

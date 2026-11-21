@@ -33,7 +33,7 @@ def project_settings(data):
     if set(data) - PROJECT_KEYS - {"schemaVersion"}:
         raise ConfigError("personal project settings contain unknown fields")
     if "execution" in data and not isinstance(data["execution"], dict):
-        raise ConfigError("execution.requireHumanCaseReview must be a boolean")
+        raise ConfigError("execution must be an object")
     execution_settings(data.get("execution", {}))
     delivery = data.get("delivery", {})
     if (not isinstance(delivery, dict) or set(delivery) - {"mode", "requiresReadback", "onFailure"}

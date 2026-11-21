@@ -20,12 +20,12 @@ SCRIPT = str(Path(__file__).resolve().parents[1] / "scripts" / "host_config.py")
 INHERIT = '{"model_mapping": "inherit"}'
 
 
-def cli(root, command, *extra, host="codex", project=None, session=None):
+def cli(root, command, *extra, host="codex", project=None, session=None, runtime_dir=None):
     env = {k: v for k, v in os.environ.items() if k not in {"CODEX_THREAD_ID", "CODEX_SESSION_ID"}}
     if session:
         env["CODEX_THREAD_ID"] = session
     result = subprocess.run([sys.executable, "-B", SCRIPT, command, "--host", host,
-                             "--project", str(project or root / "project"), "--runtime-dir", str(root / "runtime"),
+                             "--project", str(project or root / "project"), "--runtime-dir", str(runtime_dir or root / "runtime"),
                              "--state-dir", str(root / "state"), *extra], env=env, capture_output=True, text=True)
     return result.returncode, json.loads(result.stdout)
 
@@ -274,6 +274,10 @@ class HumanCaseReviewConfigTests(unittest.TestCase):
                 "schemaVersion": 1, "execution": {"requireHumanCaseReview": True}})[0]
             self.assertIs(config["execution"]["requireHumanCaseReview"], True)
 
+    def test_execution_must_be_an_object(self):
+        with self.assertRaisesRegex(ValueError, "^execution must be an object$"):
+            project_settings({"schemaVersion": 1, "execution": True})
+
     def test_switch_rejects_non_booleans(self):
         for validate in (project_settings, runtime_overrides):
             for value in ("false", "true", 0, 1, None, [], {}):
@@ -478,6 +482,18 @@ class AgentSlotsTests(unittest.TestCase):
             self.assertEqual(host_agent_slots("codex", inspect_config("codex", [path]))["value"], 3)
         self.assertEqual(host_agent_slots("codex", []), {"value": 3, "source": "observed-default"})
         self.assertIsNone(host_agent_slots("pi", [])["value"])
+
+
+class HostConfigSourceTests(unittest.TestCase):
+    def test_agy_reads_settings_beside_its_runtime_dir(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "gemini" / "config"
+            runtime.mkdir(parents=True)
+            (root / "gemini" / "settings.json").write_text('{"model": "g1"}')
+            code, report = cli(root, "doctor", host="agy", runtime_dir=runtime)
+            self.assertEqual(code, 0, report)
+            self.assertEqual([r["model"] for r in report["configuredSources"]], ["g1"])
 
 
 if __name__ == "__main__":
