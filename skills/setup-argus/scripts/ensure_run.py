@@ -178,9 +178,9 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
             patches["project"] = merge(patches["project"], bug["projectOverrides"])
             consumed |= set(BUG_QUESTIONS)
     if patches["runtime"] or patches["project"]:
-        configure(project, host, runtime_dir, {"schemaVersion": 1, **patches["runtime"]}, initialize=True,
+        configure(project, host, runtime_dir, {"schemaVersion": 1, **patches["runtime"]}, save=True,
                   state_dir=state_dir, project_overrides={"schemaVersion": 1, **patches["project"]},
-                  project_id=project_id, config_only=True)
+                  project_id=project_id)
     pending = {k: v for k, v in pending.items() if k not in consumed}
     if pending:
         write_json(pending_path, {"schemaVersion": 1, "answers": pending})

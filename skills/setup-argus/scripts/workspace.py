@@ -8,23 +8,23 @@ from pathlib import Path
 
 from config_schema import (ConfigError, agent_settings, initial_config, load_json, merge, model_catalog_entries,
                            project_settings, runtime_overrides, update_sheet, write_json)
-from prune_runs import prune_state_root
+from prune_runs import prune_state_root, resolve_state_root
 
 
-RUNTIME_DIRS = {
-    "cursor": (None, ".cursor"),
-    "codex": ("CODEX_HOME", ".codex"),
-    "pi": ("PI_CODING_AGENT_DIR", ".pi/agent"),
-    "claude": ("CLAUDE_CONFIG_DIR", ".claude"),
-    "grok": ("GROK_HOME", ".grok"),
-    "agy": (None, ".gemini/config"),
+# 宿主 → (Agent 根环境变量, 默认 Agent 根, 宿主模型配置相对 Agent 根的位置)
+HOSTS = {
+    "cursor": (None, ".cursor", None),
+    "codex": ("CODEX_HOME", ".codex", "config.toml"),
+    "pi": ("PI_CODING_AGENT_DIR", ".pi/agent", "settings.json"),
+    "claude": ("CLAUDE_CONFIG_DIR", ".claude", "settings.json"),
+    "grok": ("GROK_HOME", ".grok", "config.toml"),
+    "agy": (None, ".gemini/config", "../settings.json"),
 }
 
 
 def workspace_paths(project, host, runtime_dir=None, state_dir=None, project_id=None, allocate=False):
     project = project.resolve()
-    root = (state_dir or Path(os.environ.get("ARGUS_HOME") or
-            str(Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local/state"))) / "argus"))).expanduser().resolve()
+    root = resolve_state_root(state_dir)
     if root.is_relative_to(project) or any((parent / ".git").exists() for parent in [root, *root.parents]):
         raise ConfigError("personal state must be outside project and Git repositories")
     projects = root / "projects"
@@ -80,72 +80,74 @@ def workspace_paths(project, host, runtime_dir=None, state_dir=None, project_id=
 def runtime_directory(host, explicit=None):
     if explicit:
         return explicit.expanduser().resolve()
-    if host not in RUNTIME_DIRS:
+    if host not in HOSTS:
         raise ConfigError("runtime identity is required")
-    env, relative = RUNTIME_DIRS[host]
+    env, relative, _ = HOSTS[host]
     return Path(os.environ[env]).expanduser().resolve() if env and os.environ.get(env) else Path.home() / relative
 
 
-def configure(project, host, runtime_dir=None, overrides=None, initialize=False, run_id=None, session=None,
-              state_dir=None, project_overrides=None, model_catalog=None, project_id=None, config_only=False):
-    paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, initialize or run_id is not None)
+def host_config_files(host, runtime_dir=None):
+    if HOSTS.get(host, (None, None, None))[2] is None:
+        return []
+    return [Path(os.path.normpath(runtime_directory(host, runtime_dir) / HOSTS[host][2]))]
+
+
+def configure(project, host, runtime_dir=None, overrides=None, save=False, session=None, state_dir=None,
+              project_overrides=None, model_catalog=None, project_id=None):
+    """返回 (生效配置, 来源, argus-model.json 路径)；save=True 时合并写入，否则只读预览。不创建 run。"""
+    paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=save)
     runtime_path = paths["configPath"]
-    if initialize and runtime_path is None:
+    if save and runtime_path is None:
         raise ConfigError("select a runtime before initializing")
     overrides = runtime_overrides(overrides or {"schemaVersion": 1})
     # 已保存配置先与覆盖合并再校验，覆盖可替换已失效的条目。
     current = load_json(runtime_path) if runtime_path else {"schemaVersion": 1}
     if model_catalog is not None:
-        catalog = model_catalog_entries(model_catalog)
-        for binding in overrides.get("roles", {}).values():
-            model = binding.get("model")
-            if model and model != "inherit-parent" and model not in catalog:
-                raise ConfigError("selected model was not discovered")
-            if model and model != "inherit-parent" and binding.get("effort", "session") not in {"session", "model-default"} and binding["effort"] not in catalog[model]["efforts"]:
-                raise ConfigError("selected effort is unsupported for this model")
-        if overrides.get("defaultEffort") not in {None, "session", "model-default"}:
-            if not any(overrides["defaultEffort"] in entry["efforts"] for entry in catalog.values()):
-                raise ConfigError("default effort was not discovered")
-            merged = agent_settings(merge(current, overrides))
-            preview = merge(initial_config(), {k: v for k, v in merged.items() if k != "projects"})
-            for binding in preview["roles"].values():
-                level = binding.get("effort", preview["defaultEffort"])
-                model = binding.get("model", "inherit-parent")
-                if model == "inherit-parent":
-                    model = (session or {}).get("model", "unknown")
-                if level not in {"session", "model-default"} and (model not in catalog or level not in catalog[model]["efforts"]):
-                    raise ConfigError("default effort is not verified for every assigned model")
-    project_overrides = project_settings(project_overrides or {"schemaVersion": 1})
-    if initialize:
-        current = update_sheet(runtime_path, {**overrides, "projects": {paths["projectId"]: project_overrides}}, agent_settings)
-    else:
-        current = agent_settings(merge(current, {**overrides, "projects": {paths["projectId"]: project_overrides}}))
+        check_catalog(model_catalog, overrides, current, session)
+    patch = {**overrides, "projects": {paths["projectId"]: project_settings(project_overrides or {"schemaVersion": 1})}}
+    current = update_sheet(runtime_path, patch, agent_settings) if save else agent_settings(merge(current, patch))
     runtime = {k: v for k, v in current.items() if k != "projects"}
-    common = current["projects"][paths["projectId"]]
-    effective = merge(merge(initial_config(), common), runtime)
+    effective = merge(merge(initial_config(), current["projects"][paths["projectId"]]), runtime)
     effective.pop("host", None)
     project_settings({"schemaVersion": 1, "delivery": effective["delivery"], "bugPublisher": effective["bugPublisher"]})
     sources = {"configPath": str(runtime_path) if runtime_path else None,
                "projectId": paths["projectId"],
                "projectDir": str(paths["projectDir"]), "stateRoot": str(paths["stateRoot"])}
-    snapshot = None
-    if not config_only and (initialize or run_id is not None):
-        if run_id is None:
-            runs = paths["projectDir"] / "runs"
-            runs.mkdir(parents=True, exist_ok=True, mode=0o700)
-            while True:
-                run_id = str(uuid.uuid4())
-                try:
-                    (runs / run_id).mkdir(mode=0o700)
-                    break
-                except FileExistsError:
-                    continue
-        snapshot = paths["projectDir"] / "runs" / run_id / "argus-model.json"
-        for directory in (snapshot.parent.parent, snapshot.parent):
-            directory.mkdir(exist_ok=True, mode=0o700)
-        write_json(snapshot, {"schemaVersion": 1, "runId": run_id, "host": host,
-                              "config": effective, "sources": sources, "sessionEffective": session or {}}, immutable=True)
-    return effective, sources, runtime_path, snapshot, run_id
+    return effective, sources, runtime_path
+
+
+def check_catalog(model_catalog, overrides, current, session):
+    catalog = model_catalog_entries(model_catalog)
+    for binding in overrides.get("roles", {}).values():
+        model = binding.get("model")
+        if model and model != "inherit-parent" and model not in catalog:
+            raise ConfigError("selected model was not discovered")
+        if model and model != "inherit-parent" and binding.get("effort", "session") not in {"session", "model-default"} and binding["effort"] not in catalog[model]["efforts"]:
+            raise ConfigError("selected effort is unsupported for this model")
+    if overrides.get("defaultEffort") not in {None, "session", "model-default"}:
+        if not any(overrides["defaultEffort"] in entry["efforts"] for entry in catalog.values()):
+            raise ConfigError("default effort was not discovered")
+        merged = agent_settings(merge(current, overrides))
+        preview = merge(initial_config(), {k: v for k, v in merged.items() if k != "projects"})
+        for binding in preview["roles"].values():
+            level = binding.get("effort", preview["defaultEffort"])
+            model = binding.get("model", "inherit-parent")
+            if model == "inherit-parent":
+                model = (session or {}).get("model", "unknown")
+            if level not in {"session", "model-default"} and (model not in catalog or level not in catalog[model]["efforts"]):
+                raise ConfigError("default effort is not verified for every assigned model")
+
+
+def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=None, project_id=None):
+    """按已保存配置写出不可变的 run 快照，返回 (生效配置, 来源, argus-model.json 路径, 快照路径)。"""
+    project_id = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)["projectId"]
+    effective, sources, runtime_path = configure(project, host, runtime_dir, state_dir=state_dir, project_id=project_id)
+    snapshot = Path(sources["projectDir"]) / "runs" / run_id / "argus-model.json"
+    for directory in (snapshot.parent.parent, snapshot.parent):
+        directory.mkdir(exist_ok=True, mode=0o700)
+    write_json(snapshot, {"schemaVersion": 1, "runId": run_id, "host": host,
+                          "config": effective, "sources": sources, "sessionEffective": session or {}}, immutable=True)
+    return effective, sources, runtime_path, snapshot
 
 
 def configure_session(project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id=None):
@@ -159,8 +161,8 @@ def configure_session(project, host, runtime_dir, session, state_dir, project_id
         data = load_json(snapshot)
         return data["config"], data["sources"], paths["configPath"], snapshot, run_id, True
     if not session_id:
-        return (*configure(project, host, runtime_dir, None, False, str(uuid.uuid4()), session,
-                           state_dir, None, None, project_id), False)
+        run_id = str(uuid.uuid4())
+        return (*freeze_run(project, host, run_id, session, runtime_dir, state_dir, project_id), run_id, False)
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, True)
     sessions = paths["projectDir"] / ".sessions"
     sessions.mkdir(mode=0o700, exist_ok=True)
@@ -183,8 +185,8 @@ def configure_session(project, host, runtime_dir, session, state_dir, project_id
             run_id = str(uuid.uuid4())
             write_json(marker, {"schemaVersion": 1, "runId": run_id})
         try:
-            return (*configure(project, host, runtime_dir, None, False, run_id, session,
-                               state_dir, None, None, paths["projectId"]), False)
+            return (*freeze_run(project, host, run_id, session, runtime_dir, state_dir, paths["projectId"]),
+                    run_id, False)
         except Exception:
             if previous:
                 write_json(marker, previous)

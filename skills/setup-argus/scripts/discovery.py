@@ -65,8 +65,7 @@ def inspect_config(host, paths, profile=None):
         if not path.is_file():
             continue
         raw = path.read_bytes()
-        before = hashlib.sha256(raw).hexdigest()
-        record = {"source": str(path), "sha256": before, "status": "declared", "model": "unknown", "provider": "unknown", "effort": "unknown"}
+        record = {"source": str(path), "sha256": hashlib.sha256(raw).hexdigest(), "status": "declared", "model": "unknown", "provider": "unknown", "effort": "unknown"}
         try:
             obj = tomllib.loads(raw.decode()) if path.suffix == ".toml" else json.loads(raw)
             if host == "codex":
@@ -90,7 +89,6 @@ def inspect_config(host, paths, profile=None):
                 record["status"] = "candidate-unverified-for-installed-version"
         except (ValueError, TypeError, AttributeError, UnicodeError):
             record["status"] = "unreadable-format"
-        record["unchanged"] = hashlib.sha256(path.read_bytes()).hexdigest() == before
         records.append(record)
     return records
 

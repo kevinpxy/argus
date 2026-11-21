@@ -13,17 +13,7 @@ from config_schema import ConfigError, agent_settings, load_json, load_override,
 from discovery import (codex_session, host_agent_slots, inspect_config, mapping_markdown, model_mapping,
                        publication_status, resolve_declared)
 from ensure_run import STAGES, ensure_run, parse_answers
-from workspace import configure, runtime_directory
-
-
-PATHS = {
-    "cursor": (),
-    "codex": (".codex/config.toml",),
-    "pi": (".pi/agent/settings.json",),
-    "claude": (".claude/settings.json",),
-    "grok": (".grok/config.toml",),
-    "agy": (".gemini/settings.json",),
-}
+from workspace import HOSTS, configure, host_config_files, runtime_directory
 
 
 def main():
@@ -34,7 +24,7 @@ def main():
     p.add_argument("--stage", choices=STAGES, help="ensure-run: the workflow stage about to start")
     p.add_argument("--platform", choices=["web", "mobile", "api", "both"], help="ensure-run: target platform for explore/execute")
     p.add_argument("--answers", help="ensure-run: JSON object of question id to chosen label or value")
-    p.add_argument("--host", choices=[*PATHS, "unknown"], default="unknown", help="Use session metadata, not model-name guesses")
+    p.add_argument("--host", choices=[*HOSTS, "unknown"], default="unknown", help="Use session metadata, not model-name guesses")
     p.add_argument("--config", type=Path, action="append", help="Explicit config source(s), in documented low-to-high precedence")
     p.add_argument("--profile")
     p.add_argument("--session-model", default="unknown")
@@ -54,15 +44,7 @@ def main():
     args = p.parse_args()
     stage = "host-config-discovery"
     try:
-        paths = args.config or [Path.home() / x for x in PATHS.get(args.host, ())]
-        if args.host == "codex" and not args.config and os.environ.get("CODEX_HOME"):
-            paths = [Path(os.environ["CODEX_HOME"]) / "config.toml"]
-        if args.host == "pi" and not args.config and os.environ.get("PI_CODING_AGENT_DIR"):
-            paths = [Path(os.environ["PI_CODING_AGENT_DIR"]) / "settings.json"]
-        if args.host in {"claude", "grok"} and not args.config:
-            paths = [runtime_directory(args.host) / ("config.toml" if args.host == "grok" else "settings.json")]
-        if args.runtime_dir and not args.config and args.host != "cursor":
-            paths = [args.runtime_dir / {"codex": "config.toml", "grok": "config.toml", "agy": "../settings.json"}.get(args.host, "settings.json")]
+        paths = args.config or host_config_files(args.host, args.runtime_dir)
         records = inspect_config(args.host, paths, args.profile)
         discovered = codex_session(runtime_directory("codex", args.runtime_dir)) if args.host == "codex" else {}
         session = {"model": public(args.session_model), "provider": public(args.session_provider), "effort": public(args.session_effort), "source": "caller-supplied-session-metadata"}
@@ -93,9 +75,9 @@ def main():
         save = args.command == "save"
         if not save and (overrides or project_overrides):
             raise ConfigError("doctor is read-only; use save for overrides")
-        config, sources, runtime_path, _, _ = configure(
-            args.project, args.host, args.runtime_dir, overrides, save, None, session,
-            args.state_dir, project_overrides, catalog, args.project_id, config_only=True)
+        config, sources, runtime_path = configure(
+            args.project, args.host, args.runtime_dir, overrides, save, session, args.state_dir,
+            project_overrides, catalog, args.project_id)
         if save and args.format == "json":
             print(json.dumps({"schemaVersion": 1, "status": "SAVED", "projectId": sources["projectId"],
                               "configWritten": str(runtime_path)}, ensure_ascii=False))

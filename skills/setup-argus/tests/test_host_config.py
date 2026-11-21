@@ -13,7 +13,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from config_schema import load_override, project_settings, runtime_overrides
 from discovery import host_agent_slots, inspect_config
-from workspace import configure, workspace_paths
+from workspace import configure, configure_session, freeze_run, workspace_paths
 
 
 SCRIPT = str(Path(__file__).resolve().parents[1] / "scripts" / "host_config.py")
@@ -36,14 +36,15 @@ class RunIdTests(unittest.TestCase):
             root = Path(directory)
             project = root / "项目 name"
             project.mkdir()
-            options = dict(runtime_dir=root / "runtime", state_dir=root / "state", initialize=True)
+            session = lambda run_id=None: configure_session(project, "codex", root / "runtime", None, root / "state",
+                                                            None, None, False, run_id)
             with ThreadPoolExecutor(max_workers=4) as executor:
-                runs = list(executor.map(lambda _: configure(project, "codex", **options), range(4)))
+                runs = list(executor.map(lambda _: session(), range(4)))
             self.assertEqual(len({run[4] for run in runs}), 4)
             self.assertTrue(all(uuid.UUID(run[4]).version == 4 for run in runs))
             self.assertEqual({run[1]["projectId"] for run in runs}, {"项目-name"})
             self.assertTrue(all(run[3].is_file() for run in runs))
-            self.assertEqual(configure(project, "codex", run_id=runs[0][4], **options)[4], runs[0][4])
+            self.assertEqual(session(runs[0][4])[4:], (runs[0][4], True))
 
     def test_cli_reuses_session_run_and_preserves_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -98,7 +99,7 @@ class RunIdTests(unittest.TestCase):
             first, second = root / "a" / "app", root / "b" / "app"
             first.mkdir(parents=True)
             second.mkdir(parents=True)
-            options = dict(runtime_dir=root / "runtime", state_dir=root / "state", initialize=True)
+            options = dict(runtime_dir=root / "runtime", state_dir=root / "state", save=True)
             one = configure(first, "codex", **options)
             two = configure(second, "codex", **options)
             self.assertEqual(one[1]["projectId"], "app")
@@ -131,11 +132,12 @@ class InlineOverridesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
-            expected, sources, config_path, old_snapshot, _ = configure(
-                root / "project", "codex", **options, initialize=True,
+            expected, sources, config_path = configure(
+                root / "project", "codex", **options, save=True,
                 overrides={"schemaVersion": 1, "roles": {}, "execution": {"requireHumanCaseReview": False}},
                 project_overrides={"schemaVersion": 1, "delivery": {"mode": "local"},
                                    "bugPublisher": {"method": "local", "localFormat": "csv"}})
+            old_snapshot = freeze_run(root / "project", "codex", str(uuid.uuid4()), **options)[3]
             project_dir = Path(sources["projectDir"])
             private_files = [project_dir / name for name in ("web-private.json", "mysql-private.json")]
             for path in private_files:
@@ -167,13 +169,14 @@ class InlineOverridesTests(unittest.TestCase):
             root = Path(directory)
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
             project = root / "project"
-            configure(project, "codex", **options, initialize=True)
-            _, _, config_path, snapshot, _ = configure(project, "codex", **options, run_id="new-run")
-            before = snapshot.read_bytes(), config_path.read_bytes()
+            configure(project, "codex", **options, save=True)
+            snapshot = freeze_run(project, "codex", "new-run", **options)[3]
+            before = snapshot.read_bytes()
+            configure(project, "codex", **options, save=True, overrides={
+                "schemaVersion": 1, "execution": {"requireHumanCaseReview": False}})
             with self.assertRaises(FileExistsError):
-                configure(project, "codex", **options, run_id="new-run", overrides={
-                    "schemaVersion": 1, "execution": {"requireHumanCaseReview": False}})
-            self.assertEqual((snapshot.read_bytes(), config_path.read_bytes()), before)
+                freeze_run(project, "codex", "new-run", **options)
+            self.assertEqual(snapshot.read_bytes(), before)
 
     def test_cli_accepts_confirmed_inline_overrides_and_freezes_them(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -221,7 +224,7 @@ class SetupArtifactTests(unittest.TestCase):
                 existing.write_text("historical data\n")
                 before = {p.relative_to(state): p.read_bytes() for p in state.rglob("*") if p.is_file()}
                 configure(project, "codex", runtime_dir=root / "runtime", state_dir=state,
-                          initialize=True, project_overrides={"schemaVersion": 1,
+                          save=True, project_overrides={"schemaVersion": 1,
                           "delivery": {"mode": mode}, "bugPublisher": publisher})
                 tables = {p.relative_to(state): p.read_bytes() for p in state.rglob("*")
                           if p.is_file() and p.suffix in {".csv", ".xlsx"}}
@@ -241,25 +244,22 @@ class HumanCaseReviewConfigTests(unittest.TestCase):
                 "schemaVersion": 1, "execution": {"workers": 3}, "projects": {}
             }))
 
-            def run(run_id, **options):
-                return configure(project, "codex", runtime_dir=runtime,
-                                 state_dir=root / "state", run_id=run_id, **options)
+            options = dict(runtime_dir=runtime, state_dir=root / "state")
+            run = lambda run_id: freeze_run(project, "codex", run_id, **options)
 
-            config, _, _, snapshot, _ = run("default")
+            config, _, _, snapshot = run("default")
             self.assertIs(config["execution"]["requireHumanCaseReview"], True)
             original_snapshot = snapshot.read_bytes()
-            config, _, _, _, _ = run("disabled", initialize=True, overrides={
-                "schemaVersion": 1, "execution": {"requireHumanCaseReview": False}
-            })
+            preview = configure(project, "codex", **options, overrides={
+                "schemaVersion": 1, "execution": {"requireHumanCaseReview": False}})[0]
+            self.assertIs(preview["execution"]["requireHumanCaseReview"], False)
+            self.assertIs(run("preview-not-saved")[0]["execution"]["requireHumanCaseReview"], True)
+            configure(project, "codex", **options, save=True, overrides={
+                "schemaVersion": 1, "execution": {"requireHumanCaseReview": False}})
+            config = run("disabled")[0]
             self.assertIs(config["execution"]["requireHumanCaseReview"], False)
             self.assertEqual(config["execution"]["workers"], 3)
-            self.assertIs(run("persisted")[0]["execution"]["requireHumanCaseReview"], False)
             self.assertEqual(snapshot.read_bytes(), original_snapshot)
-            config, _, _, _, _ = run("enabled", overrides={
-                "schemaVersion": 1, "execution": {"requireHumanCaseReview": True}
-            })
-            self.assertIs(config["execution"]["requireHumanCaseReview"], True)
-            self.assertIs(run("still-disabled")[0]["execution"]["requireHumanCaseReview"], False)
 
     def test_project_switch_and_runtime_precedence(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -300,8 +300,8 @@ class RetiredFieldTests(unittest.TestCase):
                 "schemaVersion": 1, "decision": {"maxCallsPerRun": 5},
                 "projects": {"project": {"schemaVersion": 1, "coverage": {"score": 0.9}, "prdPath": "/prd.md",
                                          "baseUrlEnv": "APP_URL", "allowedHosts": ["a.example"]}}}))
-            config, _, _, snapshot, _ = configure(project, "codex", runtime_dir=runtime,
-                                                  state_dir=root / "state", initialize=True)
+            configure(project, "codex", runtime_dir=runtime, state_dir=root / "state", save=True)
+            config, _, _, snapshot = freeze_run(project, "codex", "retired", runtime_dir=runtime, state_dir=root / "state")
             frozen = json.loads(snapshot.read_text())
             saved = json.loads(config_path.read_text())
             for data in (config, frozen, saved, saved["projects"]["project"]):
@@ -332,14 +332,15 @@ class WebAssistantConfigTests(unittest.TestCase):
             project = root / "project"
             project.mkdir()
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
-            config, _, _, snapshot, _ = configure(project, "codex", **options,
-                initialize=True, run_id="ego", project_overrides={
-                    "schemaVersion": 1, "execution": {"webAssistant": "ego"}})
+            configure(project, "codex", **options, save=True, project_overrides={
+                "schemaVersion": 1, "execution": {"webAssistant": "ego"}})
+            config, _, _, snapshot = freeze_run(project, "codex", "ego", **options)
             self.assertEqual(config["execution"]["webAssistant"], "ego")
             frozen = snapshot.read_bytes()
             self.assertEqual(configure(project, "codex", **options)[0]["execution"]["webAssistant"], "ego")
-            changed = configure(project, "codex", **options, run_id="none", overrides={
-                "schemaVersion": 1, "execution": {"webAssistant": "none"}})[0]
+            configure(project, "codex", **options, save=True, overrides={
+                "schemaVersion": 1, "execution": {"webAssistant": "none"}})
+            changed = freeze_run(project, "codex", "none", **options)[0]
             self.assertEqual(changed["execution"]["webAssistant"], "none")
             self.assertEqual(snapshot.read_bytes(), frozen)
 
@@ -374,7 +375,7 @@ class ProjectNamingTests(unittest.TestCase):
     def test_configure_persists_named_project(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            options = dict(runtime_dir=root / "runtime", state_dir=root / "state", initialize=True)
+            options = dict(runtime_dir=root / "runtime", state_dir=root / "state", save=True)
             first = configure(root / "todo-app", "codex", **options)
             self.assertEqual(first[1]["projectId"], "todo-app")
             self.assertEqual(configure(root / "todo-app", "codex", **options)[1]["projectId"], "todo-app")
@@ -383,9 +384,11 @@ class ProjectNamingTests(unittest.TestCase):
         publish = runpy.run_path(str(Path(__file__).resolve().parents[2] / "bug-reporter/scripts/local_table.py"))["publish"]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            _, sources, _, snapshot, run_id = configure(root / "todo-app", "codex", runtime_dir=root / "runtime",
-                state_dir=root / "state", initialize=True, project_overrides={"schemaVersion": 1,
-                    "delivery": {"mode": "local"}, "bugPublisher": {"method": "local"}})
+            options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
+            configure(root / "todo-app", "codex", **options, save=True, project_overrides={"schemaVersion": 1,
+                "delivery": {"mode": "local"}, "bugPublisher": {"method": "local"}})
+            run_id = str(uuid.uuid4())
+            _, sources, _, snapshot = freeze_run(root / "todo-app", "codex", run_id, **options)
             summary = dict.fromkeys(("status", "scope", "coverage", "p0", "counts", "cleanup", "limitations"), "test")
             summary.update(featureOverview="test", caseCount=0, executedCount=0, passedCount=0,
                            incompleteCases=[], executor="", executedAt="2026-11-05T00:00:00+00:00")
@@ -423,7 +426,7 @@ class ParallelConfigTests(unittest.TestCase):
             project = root / 'project'
             project.mkdir()
             result = configure(project, 'codex', runtime_dir=root / 'runtime', state_dir=root / 'state',
-                run_id='parallel', overrides={'schemaVersion': 1, 'execution': {'parallelEnabled': False}},
+                overrides={'schemaVersion': 1, 'execution': {'parallelEnabled': False}},
                 project_overrides={'schemaVersion': 1, 'execution': {'parallelEnabled': True, 'maxConcurrency': 3}})
             self.assertFalse(result[0]['execution']['parallelEnabled'])
             self.assertEqual(result[0]['execution']['maxConcurrency'], 3)

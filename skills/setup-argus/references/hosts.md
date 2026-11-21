@@ -15,7 +15,7 @@
 
 所有宿主都可使用无前缀的兜底指令：「读取 `<实际绝对路径>/argus/SKILL.md` 并遵循；PRD 是……，范围是……；Playwright 目标和账号按私有文件配置」。这只证明显式读取可用，菜单原生发现需另行实测。
 
-共享 Skill 目录只存指令和脚本，宿主原有的全局模型和凭据配置保持原样。Agent 根由 `workspace.py` 的 `RUNTIME_DIRS` 按 `--runtime-dir` > 宿主环境变量 > 默认目录解析，配置文件与产物位置见 [存储规则](storage.md)。
+共享 Skill 目录只存指令和脚本，宿主原有的全局模型和凭据配置保持原样。Agent 根由 `workspace.py` 的 `HOSTS` 按 `--runtime-dir` > 宿主环境变量 > 默认目录解析，配置文件与产物位置见 [存储规则](storage.md)。
 
 模型与强度的宿主差异：
 

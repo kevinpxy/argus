@@ -16,7 +16,7 @@ PROJECT_SHELL_ITEMS = {".project-id", ".prune.lock", ".DS_Store", "runs", ".sess
 
 
 def resolve_state_root(state_dir=None):
-    """Return the resolved Argus state root matching host_config.py."""
+    """Argus 产物根：--state-dir > ARGUS_HOME > XDG_STATE_HOME/argus，setup 与清理共用。"""
     root = state_dir or Path(
         os.environ.get("ARGUS_HOME")
         or Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "argus"
