@@ -18,7 +18,7 @@ For direct calls, follow [workflow composition](../argus/references/workflows.md
 
 ## 2. Populate and validate private configuration
 
-Populate `projectDir/mobile-private.json` per [mobile private config](../setup-argus/references/storage.md#移动端私有配置), which owns reuse, device and app detection, accounts, and how to ask for missing fields. Then validate:
+Populate `projectDir/mobile-private.json` per [mobile private config](references/private-config.md), which owns reuse, device and app detection, accounts, and how to ask for missing fields. Then validate:
 
 ```text
 python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
@@ -29,6 +29,8 @@ The execution process reads role/tenant accounts from `accounts` into memory. Wh
 Done when the validator prints `mobile config valid`.
 
 ## 3. Check platform prerequisites
+
+Install or verify missing Appium components per [Appium setup](references/appium.md).
 
 - Android uses Appium UiAutomator2. Check ADB authorization, the named device serial, OS version, application ID, APK, and installed app version.
 - iOS uses Appium XCUITest and WebDriverAgent. Check Xcode, driver, UDID, OS version, developer mode, trust, signing, provisioning, bundle ID, and installed app version.

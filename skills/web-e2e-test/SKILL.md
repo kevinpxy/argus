@@ -14,7 +14,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 ## 1. 创建隔离的测试环境
 
 - 只读发现项目页面/API 和业务规则，记录源码版本。
-- 确认 [Playwright 安装引导](../setup-argus/references/playwright.md) 所需依赖为 READY；缺失时按引导装到私有目录并验证。
+- 确认 [Playwright 安装引导](references/playwright.md) 所需依赖为 READY；缺失时按引导装到私有目录并验证。
 - 在 workspacePath/harness 创建本 run 专用 Playwright 配置、脚本和依赖，显式设置 outputDir、reporter、trace、认证状态、缓存与浏览器 profile。运行时只指定这份配置；项目的 Playwright 配置、fixtures、globalSetup、环境文件、认证状态和浏览器会话都留在项目里，需要复用的断言逻辑复制到私有 harness 并审查依赖。
 - 批量通过只来自 runner，浏览器探索不计。
 
@@ -22,7 +22,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## ego 辅助（按需）
 
-冻结配置 execution.webAssistant=ego、本机为 macOS 且 [依赖检查](../setup-argus/references/ego.md) READY 时使用，调用前读取当前 ego-browser skill 并按其 `ego-browser skill` 指引执行；未选时直接用 Playwright。选了 ego 时，把适用性判定与理由（`applicable` / `not_applicable` 及原因）写入 `manifest.execution.webAssistant`。
+冻结配置 execution.webAssistant=ego、本机为 macOS 且 [依赖检查](references/ego.md) READY 时使用，调用前读取当前 ego-browser skill 并按其 `ego-browser skill` 指引执行；未选时直接用 Playwright。选了 ego 时，把适用性判定与理由（`applicable` / `not_applicable` 及原因）写入 `manifest.execution.webAssistant`。
 
 - 只对陌生页面做只读结构探索，输出页面结构、稳定语义定位线索和观察证据供 harness 使用；snapshot ref 只在当次会话有效，长期脚本用语义定位。
 - 遵守相同目标白名单与人工评审门禁；门禁前只做只读准备。

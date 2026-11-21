@@ -13,7 +13,7 @@ description: Prepares Argus for a project once, then readies each new run by ask
 | 恢复已有任务、切换模型或跨 Agent 接管 | [Argus 恢复入口](../argus/references/resume.md)，直接读原快照 |
 | 已有 run 的配置调整 | [配置变更路由](../decision-router/references/config-changes.md) |
 | 显式要求 setup、重配、切换默认模型、reset 或 doctor | [完整 setup 与诊断](references/full-setup.md) |
-| 仅配置或测试 MySQL | [MySQL 项目配置](references/storage.md#mysql-项目配置) |
+| 仅配置或测试 MySQL | [MySQL 项目配置](../argus/references/mysql.md#mysql-项目配置) |
 
 ## 1. 确定项目
 
@@ -42,7 +42,7 @@ python3 <本目录>/scripts/host_config.py ensure-run --host <当前宿主> --st
 
 把 runId 与 runConfigHash 写入 manifest 并保存调用回执；`sessionRunReused: true` 表示同会话已有 run，以返回的 runId 为准。`privateFiles` 中 `blocking: true` 且状态不是 `FILLED` 的文件，告知绝对路径与缺失字段名，等用户确认已填好；MySQL 只影响需要查库的用例。
 
-向用户简要展示项目、runId、快照位置和「沿用已保存配置」，并列出本轮新保存的选择，然后直接进入调用方的下一阶段。Playwright、Appium、ego、TLC 等依赖在首次实际使用时按 [Playwright](references/playwright.md)、[Appium](references/appium.md)、[ego](references/ego.md)、[TLC](references/tlc.md) 引导检查，只补缺的那一项，安装前取得授权。人工用例评审照常执行，审批与执行证据只来自本 run。
+向用户简要展示项目、runId、快照位置和「沿用已保存配置」，并列出本轮新保存的选择，然后直接进入调用方的下一阶段。Playwright、Appium、ego、TLC 等依赖在首次实际使用时按 [Playwright](../web-e2e-test/references/playwright.md)、[Appium](../mobile-e2e-test/references/appium.md)、[ego](../web-e2e-test/references/ego.md)、[TLC](../argus/skills/formal-verification/SKILL.md) 引导检查，只补缺的那一项，安装前取得授权。人工用例评审照常执行，审批与执行证据只来自本 run。
 
 完成条件：manifest 已写入，阻断型私有文件已确认填好，调用方已进入下一阶段。
 

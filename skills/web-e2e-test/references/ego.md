@@ -6,8 +6,8 @@
 
 1. 用宿主系统元信息或 Python `platform.system()` 检测当前执行设备；仅 `Darwin` 是 macOS。系统未知先补证据，不猜测。Web/both 才进入本分支。
 2. 非 macOS 不提示 ego 选择、不检测或安装 Ego Lite，辅助能力为 UNSUPPORTED；未选择则 SKIPPED。保留已有偏好但报告本机不可执行，继续 Playwright。API-only/移动端直接 SKIPPED。
-3. macOS 上 Web/both 的探索或执行阶段，没有已明确的有效选择时，ensure-run 返回 `web_assistant` 问题，按 [阻塞问答](interaction.md) 提问：“是否使用 ego 辅助探索页面和排查失败？”选项：“仅 Playwright（推荐）”“Playwright + ego 辅助”。等待真实回答；已有选择不重复问。只读 doctor 不提问。
-4. 选择仅 Playwright 时 ensure-run 保存 execution.webAssistant=none，跳过 Ego Lite 检查。选择辅助保存 ego，但不将该回答视为安装或升级授权。保存范围、最终生效来源与冻结遵循 [配置规范](config.md)。
+3. macOS 上 Web/both 的探索或执行阶段，没有已明确的有效选择时，ensure-run 返回 `web_assistant` 问题，按 [阻塞问答](../../setup-argus/references/interaction.md) 提问：“是否使用 ego 辅助探索页面和排查失败？”选项：“仅 Playwright（推荐）”“Playwright + ego 辅助”。等待真实回答；已有选择不重复问。只读 doctor 不提问。
+4. 选择仅 Playwright 时 ensure-run 保存 execution.webAssistant=none，跳过 Ego Lite 检查。选择辅助保存 ego，但不将该回答视为安装或升级授权。保存范围、最终生效来源与冻结遵循 [配置规范](../../setup-argus/references/config.md)。
 
 ## 检测、安装与验证
 

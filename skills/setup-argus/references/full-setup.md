@@ -24,10 +24,10 @@
 
 只验证用户选择且当前范围需要的能力，未选项标 SKIPPED。
 
-- Web：按 [Playwright 安装引导](playwright.md) 检查 Node.js/npm、隔离 harness 内的 Playwright 和浏览器；选了 ego 时按 [ego 辅助引导](ego.md) 检查。目标与账号文件按 [存储规则](storage.md) 由用户填写。
-- 移动端：按存储规则识别设备与应用、补齐私有配置，再按 [Appium 安装引导](appium.md) 检查依赖。
-- MySQL：报告当前项目配置状态；用户要求配置时按 [MySQL 项目配置](storage.md#mysql-项目配置) 创建模板，连接验证按其中条件执行。
-- TLC：按 [TLC 安装引导](tlc.md) 只读探测 Java 11+ 与 `tla2tools.jar`，安装留到实际启用形式化验证时。
+- Web：按 [Playwright 安装引导](../../web-e2e-test/references/playwright.md) 检查 Node.js/npm、隔离 harness 内的 Playwright 和浏览器；选了 ego 时按 [ego 辅助引导](../../web-e2e-test/references/ego.md) 检查。目标与账号文件按 [存储规则](storage.md) 由用户填写。
+- 移动端：按 [移动端私有配置](../../mobile-e2e-test/references/private-config.md) 识别设备与应用、补齐私有配置，再按 [Appium 安装引导](../../mobile-e2e-test/references/appium.md) 检查依赖。
+- MySQL：报告当前项目配置状态；用户要求配置时按 [MySQL 项目配置](../../argus/references/mysql.md#mysql-项目配置) 创建模板，连接验证按其中条件执行。
+- TLC：按 [形式化验证](../../argus/skills/formal-verification/SKILL.md) 的 `tlc_runner.py doctor` 只读探测 Java 11+ 与 `tla2tools.jar`，安装留到实际启用形式化验证时。
 - Bug 记录通道：本地 CSV/Excel 在本轮临时目录验证创建、写入与读回；在线通道只读核对身份、目标和权限，写权限无法证明时标未验证。k6/sysbench/ZAP 按需探测。
 - 证据是版本、help、样例输出与退出码。实际验证通过才标 READY，found-not-verified 保持未验证。缺少组件时先取得安装授权，再安装并验证。互不依赖的只读检查可以并发执行。
 

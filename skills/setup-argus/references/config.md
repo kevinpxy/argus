@@ -29,11 +29,11 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 
 ## Web 辅助选择
 
-`execution.webAssistant` 取值 `none` 或 `ego`，缺省执行效果为 `none`。缺失字段与明确选择 none 是两种状态：仅 macOS 的 Web/both 探索或执行阶段会对缺失字段提问。回答保存为项目偏好并随新 run 冻结；它只记录选择，依赖就绪与安装授权按 [ego 引导](ego.md) 单独记录。
+`execution.webAssistant` 取值 `none` 或 `ego`，缺省执行效果为 `none`。缺失字段与明确选择 none 是两种状态：仅 macOS 的 Web/both 探索或执行阶段会对缺失字段提问。回答保存为项目偏好并随新 run 冻结；它只记录选择，依赖就绪与安装授权按 [ego 引导](../../web-e2e-test/references/ego.md) 单独记录。
 
 ## 执行并发
 
-`execution.parallelEnabled` 缺失或为 false 时，新 run 固定 executionConcurrency=1。用户选择启用后，引导其在本机私有文件准备 [专用并发账号池](storage.md#专用并发账号池)，并可填写正整数 `maxConcurrency` 作为上限。
+`execution.parallelEnabled` 缺失或为 false 时，新 run 固定 executionConcurrency=1。用户选择启用后，引导其在本机私有文件准备 [专用并发账号池](../../argus/references/scheduling.md#专用并发账号池)，并可填写正整数 `maxConcurrency` 作为上限。
 
 上限优先级为 maxConcurrency > 旧 executionConcurrency > 旧 workers，无上限时依据实际资源；已有 workers=2 不等于并行授权，新默认也不注入 workers。generationConcurrency 独立计算。布尔开关严格校验，四个并发数值字段只接受正整数。实际 executionConcurrency 在资源与任务就绪后由 [共享调度规划器](../../argus/references/scheduling.md#新-run-执行规划必需) 计算并冻结到 queue/plan.json，运行中和恢复时都沿用该计划。
 

@@ -147,3 +147,23 @@ python3 <argus>/scripts/scheduler.py <plan> <state> report --leases <registry>
 - 设计交付至少记录 generation 与 designTotal，人工等待单独记录。去掉作废轮次的重算值只能当反事实估计。
 - report 按平台与生成/执行分组统计占用时间、完成数、失败/重试和已知成本。利用率以实际分配槽位时间为分母，没有槽位轨迹就 unknown。Appium 另算设备占用，合理设备等待不计 AI 空转。
 - 对照实验固定输入、模型、runner、环境和质量门禁，两端各跑一次比较墙钟、token、完成率与断言。提速结论只来自实测，模拟调度只证明调度行为。
+
+## 专用并发账号池
+
+启用执行并行时，引导用户在现有 `web-private.json` 或 `mobile-private.json` 中本地编辑 `accountPools`，格式为角色 → 租户 → 账号数组，无租户用空字符串。文件保持权限 0600，密码只存在于这些文件和 runner 内存中。创建模板只增加空字段。
+
+```json
+{
+  "accountPools": {
+    "admin": {
+      "tenant-a": [
+        {"username": "", "password": "", "principalId": "", "loginPolicyVerified": false}
+      ]
+    }
+  }
+}
+```
+
+模板空值需本地补齐，或移除可选的 principalId 后再校验。principalId 是同一实际登录主体的稳定标识，Web/Mobile 用别名登录同一账号时填相同值。登录策略与身份映射验证通过后才把 loginPolicyVerified 设为 true，并在私有 run 留下不含凭据的证据；未知时为 false，调度保守串行。即使为 true，同一账号仍互斥。每个 worker 分配独立专用账号或完整角色组合，认证缓存各自独立。
+
+旧 accounts 按角色和可选 tenant 继续可用，缺省 tenant 为空字符串。同一角色/租户存在 accountPools 时以池为准，空池表示该组合不可用；没有池的组合才用 accounts。池不足时降低并行数，需要登录却完全没有匹配组合时阻塞该任务。无需登录的任务标 requiresLogin=false，可用空 accounts。移动校验器和 execution.py 共用同一账号校验逻辑，错误信息只描述字段。

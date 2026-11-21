@@ -10,7 +10,8 @@
 4. **同一概念放在一处。** 一个概念的定义、规则和例外放在同一标题下；句子出现在不相干的段落里（如“以上为执行分片”接在用例生成后面）就挪回原处。全文太长时按分支拆分。（Co-location 与 Sprawl；mattpocock）
 5. **正向表述。** 写应该怎么做和原因，例如「目标只来自 web-private.json」而不是「禁止自建环境」。凭据不进聊天、不改被测仓库、不覆盖已有文件这类安全底线可以保留否定句，并配上正向目标。（Negation 失效模式，Prompt the positive；mattpocock）
 6. **单一事实来源。** 每类信息只有一个所属文件，其他地方只放链接。setup-argus 的分工：
-   - `storage.md`：文件位置、项目与 run 身份、私有文件。
+   - `storage.md`：文件位置、项目与 run 身份、Web 私有文件模板、迁移。
+   - 执行期内容归使用方：Playwright/ego 在 web-e2e-test，Appium 与移动端私有配置在 mobile-e2e-test，账号池在 argus `scheduling.md`，MySQL 连接在 argus `mysql.md`，TLC 在 formal-verification。
    - `config.md`：argus-model.json 字段与开关语义。
    - `models.md`：模型映射与强度。
    - `interaction.md`：怎么提问。
@@ -44,5 +45,4 @@
 ## 已知差距
 
 - 测试和链接检查只证明没改坏，不证明 Agent 更省力。判断效果要用同一个 setup 任务分别跑旧版 `7424181` 和新版，对比读取文件数、提问轮数和是否到 READY。
-- setup-argus 的 references 仍比 prd-to-cases 重一个量级，主要是移动端探测、MySQL 验证、宿主差异这些没有别处可放的规则。
 - Leading words（引导词，mattpocock）还没系统用上：用一个模型已熟悉的词代替反复出现的整句解释。下一轮改写时找重复三次以上的同义描述试用。
