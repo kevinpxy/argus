@@ -25,7 +25,7 @@ class EnsureRunTests(unittest.TestCase):
     def run_ensure(self, *extra, session="s1"):
         command = [sys.executable, SCRIPT, "ensure-run", "--host", "claude", "--project", str(self.project),
                    "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
-                   "--session-id", session, *extra]
+                   *(["--session-id", session] if session else []), *extra]
         result = subprocess.run(command, capture_output=True, text=True)
         return result.returncode, json.loads(result.stdout)
 
@@ -132,6 +132,27 @@ class EnsureRunTests(unittest.TestCase):
         code, report = self.run_ensure("--stage", "cases", "--overrides", '{"schemaVersion": 1}')
         self.assertEqual(code, 2)
         self.assertFalse(self.config.exists())
+
+    def test_run_id_reuses_existing_run_when_host_has_no_session_id(self):
+        code, first = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}', session=None)
+        self.assertEqual(first["status"], "READY", first)
+        code, again = self.run_ensure("--stage", "execute", "--platform", "api", "--run-id", first["runId"], "--answers",
+                                      '{"human_case_review": "yes", "parallel_enabled": "no", "bug_destination": "local", "local_format": "csv"}',
+                                      session=None)
+        self.assertEqual(again["status"], "READY", again)
+        self.assertEqual(again["runId"], first["runId"])
+        self.assertEqual(again["runConfigHash"], first["runConfigHash"])
+        self.assertTrue(again["sessionRunReused"])
+        self.assertEqual([p.name for p in (self.project_dir / "runs").iterdir()], [first["runId"]])
+
+    def test_run_id_must_name_an_existing_run(self):
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}')
+        code, report = self.run_ensure("--stage", "cases", "--run-id", "00000000-0000-4000-8000-000000000000", session=None)
+        self.assertEqual((code, report["reason"]), (2, "existing run snapshot not found"))
+        code, report = self.run_ensure("--stage", "cases", "--run-id", "../app", session=None)
+        self.assertEqual((code, report["reason"]), (2, "invalid run ID"))
+        code, report = self.run_ensure("--stage", "cases", "--run-id", "00000000-0000-4000-8000-000000000000", "--new-task")
+        self.assertEqual((code, report["reason"]), (2, "--run-id cannot be combined with --new-task"))
 
     def test_config_errors_report_their_reason(self):
         saved = subprocess.run([sys.executable, SCRIPT, "save", "--host", "claude", "--project", str(self.project),

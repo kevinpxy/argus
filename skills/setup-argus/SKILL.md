@@ -25,10 +25,10 @@ description: Prepares Argus for a project once, then readies each new run by ask
 
 ```bash
 python3 <本目录>/scripts/host_config.py ensure-run --host <当前宿主> --stage <阶段> \
-  [--platform web|mobile|api|both] [--project-id <ID>] [--session-id <ID>] [--new-task] [--answers '<JSON>']
+  [--platform web|mobile|api|both] [--project-id <ID>] [--session-id <ID> | --run-id <ID>] [--new-task] [--answers '<JSON>']
 ```
 
-阶段取调用方的下一步：用例设计或导入 `cases`，页面探索 `explore`，仅生成脚本 `scripts`，执行 `execute`，仅发布缺陷 `publish`。`explore` 和 `execute` 带上 `--platform`。Codex 自动读取会话 ID，其他宿主传可验证的 `--session-id`；同一会话开始独立新任务时加 `--new-task`。
+阶段取调用方的下一步：用例设计或导入 `cases`，页面探索 `explore`，仅生成脚本 `scripts`，执行 `execute`，仅发布缺陷 `publish`。`explore` 和 `execute` 带上 `--platform`。同一任务的各阶段复用同一个 run：Codex 自动读取会话 ID；其他宿主能拿到可验证的会话 ID 时传 `--session-id`，否则首次调用后把返回的 runId 作为 `--run-id` 传给后续阶段。同一会话开始独立新任务时加 `--new-task`（不与 `--run-id` 同用）。
 
 返回的 `status` 决定下一步：`NEEDS_INPUT` 进第 3 步，`READY` 进第 4 步，`BLOCKED` 时按返回的 stage 与 reason 排查本地配置。
 
@@ -40,7 +40,7 @@ python3 <本目录>/scripts/host_config.py ensure-run --host <当前宿主> --st
 
 ## 4. 交付 run
 
-把 runId 与 runConfigHash 写入 manifest 并保存调用回执；`sessionRunReused: true` 表示同会话已有 run，以返回的 runId 为准。`privateFiles` 中 `blocking: true` 且状态不是 `FILLED` 的文件，告知绝对路径与缺失字段名，等用户确认已填好；MySQL 只影响需要查库的用例。
+把 runId 与 runConfigHash 写入 manifest 并保存调用回执；`sessionRunReused: true` 表示复用了已有 run，以返回的 runId 为准。`privateFiles` 中 `blocking: true` 且状态不是 `FILLED` 的文件，告知绝对路径与缺失字段名，等用户确认已填好；MySQL 只影响需要查库的用例。
 
 向用户简要展示项目、runId、快照位置和「沿用已保存配置」，并列出本轮新保存的选择，然后直接进入调用方的下一阶段。Playwright、Appium、ego、TLC 等依赖在首次实际使用时按 [Playwright](../web-e2e-test/references/playwright.md)、[Appium](../mobile-e2e-test/references/appium.md)、[ego](../web-e2e-test/references/ego.md)、[TLC](../argus/skills/formal-verification/SKILL.md) 引导检查，只补缺的那一项，安装前取得授权。人工用例评审照常执行，审批与执行证据只来自本 run。
 

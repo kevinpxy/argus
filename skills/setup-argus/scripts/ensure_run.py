@@ -139,10 +139,12 @@ def private_files(project_dir, stage, platform):
 
 
 def ensure_run(project, host, stage, platform, answers, session, records, runtime_dir=None, state_dir=None,
-               project_id=None, session_id=None, new_task=False):
+               project_id=None, session_id=None, new_task=False, run_id=None):
     """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。"""
     if stage in TARGET_STAGES and platform is None:
         raise ConfigError("platform is required for this stage")
+    if run_id is not None and new_task:
+        raise ConfigError("--run-id cannot be combined with --new-task")
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)
     if paths["configPath"] is None:
         raise ConfigError("select a runtime before initializing")
@@ -190,7 +192,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
     if questions or guides:
         return {**base, "status": "NEEDS_INPUT", "questions": questions[:3], "guides": guides}
     config, sources, _, snapshot, run_id, reused = configure_session(
-        project, host, runtime_dir, session, state_dir, project_id, session_id, new_task)
+        project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id)
     execution = config["execution"]
     report = {**base, "status": "READY", "runId": run_id, "runConfigPath": str(snapshot),
               "runConfigHash": hashlib.sha256(snapshot.read_bytes()).hexdigest(),

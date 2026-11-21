@@ -144,7 +144,16 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
     return effective, sources, runtime_path, snapshot, run_id
 
 
-def configure_session(project, host, runtime_dir, session, state_dir, project_id, session_id, new_task):
+def configure_session(project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id=None):
+    if run_id is not None:
+        if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", run_id):
+            raise ConfigError("invalid run ID")
+        paths = workspace_paths(project, host, runtime_dir, state_dir, project_id)
+        snapshot = paths["projectDir"] / "runs" / run_id / "argus-model.json"
+        if not snapshot.is_file():
+            raise ConfigError("existing run snapshot not found")
+        data = load_json(snapshot)
+        return data["config"], data["sources"], paths["configPath"], snapshot, run_id, True
     if not session_id:
         return (*configure(project, host, runtime_dir, None, False, str(uuid.uuid4()), session,
                            state_dir, None, None, project_id), False)
