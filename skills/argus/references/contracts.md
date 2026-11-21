@@ -2,15 +2,13 @@
 
 技能必须整包安装，跨 Skill 的相对路径以实际 SKILL.md 所在目录解析。核心仅要求宿主可读文件和执行工具；Python 脚本用标准库、Python 3.11+。宿主缺少某项能力时明确降级或阻断，不换用虚构工具。
 
-直接调用、阶段组合及仅交付某类产物时，按 [独立调用与工作流组合](workflows.md) 补齐必要依赖并在所选终点结束，argus 主入口可以跳过。未选能力不阻断当前阶段，当前阶段的必需门禁仍全部生效。
-
 ## 文件与状态
 
 配置与测试资产均在仓库外，存储和迁移规则见 [本机工作区](../../setup-argus/references/storage.md)。唯一持久配置为当前 Agent 根的 argus-model.json；以返回的 configPath/workspacePath/runConfigPath 为准，不从 cwd 拼 .argus。按阶段生成所需报告、代码、证据和回执，项目 PRD/源码/既有测试只读，不改依赖或配置来适配本机，也不靠 .gitignore 隐藏污染。
 
-子 Skill 只读本 run 快照；后续模型调用同时应用[配置变更路由](../../decision-router/references/config-changes.md)验证过的追加调整，业务门禁仍以原快照为准；不再区分人员。配置按 Agent 分离，环境/表格设置按项目分离，证据、认证与 fixtures 按 run/目标隔离。Argus 的 Playwright 目标和账号由用户自行填写在 [仓库外私有文件](../../setup-argus/references/storage.md)，聊天只告知路径与缺失字段名，不索取或回显账号、密码及其他敏感值；项目 Playwright 配置、环境文件、账号、认证状态和浏览器 profile 仅可只读了解业务；执行配置和默认值只来自私有文件。缺少目标或所需账号时标 blocked，等用户自行补齐，不从项目补齐。同 ID 异内容不可覆盖，同 run 由唯一协调者合并分片。模型、会话或 Agent 切换不改变任务身份；接任协调者按[恢复契约](resume.md)沿用原 runId、快照和检查点，并先完成资源交接。online/local/both 均须 Bug 和运行汇总读回；回退选择及独立状态写 manifest，不改快照或冒充远端成功。累计表更新使用锁。
+子 Skill 只读本 run 快照；后续模型调用同时应用[配置变更路由](../../decision-router/references/config-changes.md)验证过的追加调整，业务门禁仍以原快照为准。配置按 Agent 分离，环境/表格设置按项目分离，证据、认证与 fixtures 按 run/目标隔离。Argus 的 Playwright 目标和账号由用户自行填写在 [仓库外私有文件](../../setup-argus/references/storage.md)，聊天只告知路径与缺失字段名，不索取或回显账号、密码及其他敏感值；项目 Playwright 配置、环境文件、账号、认证状态和浏览器 profile 仅可只读了解业务；执行配置和默认值只来自私有文件。缺少目标或所需账号时标 blocked，等用户自行补齐，不从项目补齐。同 ID 异内容不可覆盖，同 run 由唯一协调者合并分片。模型、会话或 Agent 切换不改变任务身份；接任协调者按[恢复契约](resume.md)沿用原 runId、快照和检查点，并先完成资源交接。
 
-流程工具跨 run 复用：先查对应 Skill 的 scripts 和引用契约。用例结构检查与评审表渲染使用 prd-to-cases/scripts/cases_tool.py 的 lint 与 render；门禁使用 argus/scripts/phase_gate.py。输入格式与命令见对应阶段契约。新 run 只提供输入和路径，不为已有能力重写脚本。业务用例、项目专用测试代码和实际模型回执仍按本次事实生成；工具不代替人工判断、审批或真实执行。缺少可复用工具时明确记录缺口，不将历史 run 中硬编码项目的脚本当通用工具。
+流程工具跨 run 复用各 Skill 的 `scripts/`，新 run 只提供输入和路径。业务用例、项目专用测试代码和模型回执按本次事实生成；缺少可复用工具时记录缺口，历史 run 里硬编码项目的脚本不当通用工具。
 
 持久化对象使用 `schemaVersion: 1`。私有目标配置格式见 [JSON Schema](schemas.json)；用例、结果和门禁格式以 `case_contract.py`、`phase_gate.py` 为准；数组文件由相应对象组成，外层聚合对象也带版本。ID 在项目内稳定唯一；内容变更升级版本/哈希。关联 ID 必须存在。JSON 为事实来源，不从自然语言报告反推状态。
 
@@ -18,7 +16,7 @@
 
 ## 输入冻结与计算
 
-PRD sourceHash 是源文件原始字节的 SHA-256；多文件 PRD 先建立包含路径和各文件哈希的稳定来源清单，sourceHash 为该清单的规范化 JSON 哈希。JSON 摘要统一用 argus/scripts/common.py 的 digest：sort_keys=True、ensure_ascii=False、separators=(",", ":") 的 UTF-8 SHA-256。
+PRD sourceHash 是源文件原始字节的 SHA-256；多文件 PRD 先建立包含路径和各文件哈希的稳定来源清单，sourceHash 为该清单的规范化 JSON 哈希。JSON 摘要统一用 `common.digest`。
 
 `cases/cases.json` 是用例的唯一来源，包含规则清单、待确认事项、用例和范围外条款，结构由 `cases_tool.py lint` 校验。预期写可观察结果，分歧写进 questions 并给出工作假设。评审表和 `cases.md` 都由它渲染。人工评审通过后，argus 用 `case_contract.execution_cases` 把它转成执行用例：步骤编号为 S1..Sn，全部预期在最后一步后断言。scripts 门禁核对已批准用例都有真实入口。执行结果以 results.json 为准。子集展示 partial。原分母固定，删去失败项不缩小分母；授权变更要另存原基线指标。
 
@@ -28,8 +26,6 @@ PRD sourceHash 是源文件原始字节的 SHA-256；多文件 PRD 先建立包�
 
 用例生成不分片。prd-to-cases 写成一份 cases.json，规模大时按分组派子 Agent 并行写，主 Agent 合并并统一编号。
 
-所有子 Agent 按 [统一派发规则](scheduling.md#所有子-agent-的派发规则) 对就绪任务先并行派满、完成即补位；分片只写独占产物，协调者统一合并。生成和平台执行按 [共享调度](scheduling.md) 领取任务；平台 runner、资源隔离和业务断言保持独立。
-
 ## 人工用例评审门禁
 
 所有测试执行入口均受本门禁约束，包括主流程、直接调用平台或非功能 Skill、缺陷修复回归、恢复和重试。只读准备、用例生成和 runner discovery 可先完成；discovery 仅列出入口，不执行测试。业务验证、用例所需数据库核验、负载和安全测试必须等待门禁通过。
@@ -38,15 +34,13 @@ PRD sourceHash 是源文件原始字节的 SHA-256；多文件 PRD 先建立包�
 
 开关是本 run 冻结配置的 `execution.requireHumanCaseReview`，缺省 `true`，保存规则见 [配置规范](../../setup-argus/references/config.md)。只有布尔值 `false` 且有用户针对该开关的明确授权才关闭；未回答、「全自动」「继续测试」等泛化授权都保持开启。关闭时的 N/A 记录与授权证据见 [本地证据契约](case-review.md#本地证据契约)。
 
-开关开启时，design 门禁通过后交付 `cases_tool.py render` 生成的 `cases/功能名称用例(V版本号).xlsx`（版本读不到时为 `功能名称用例.xlsx`）和 `cases/cases.md`，并列出 questions 里待拍板的事项。若所选终点包含探索、脚本或执行，明确请求人员评审本轮用例，将 `manifest.state` 设为 `awaiting_case_review`，`manifest.gates.humanCaseReview.status` 设为 `BLOCKED`，暂停验证流程。仅交付用例时记录 design_completed，humanCaseReview 保持 BLOCKED 并注明尚未请求后续验证；用例交付无需等待批准。解除门禁只认人员的明确通过回复；超时、空回复、仅收到文件、模型审查通过和用例条目的 approved 都保持 BLOCKED。
+开关开启时，design 门禁通过后交付渲染出的评审表和 `cases/cases.md`，并列出 questions 里待拍板的事项。若所选终点包含探索、脚本或执行，明确请求人员评审本轮用例，将 `manifest.state` 设为 `awaiting_case_review`，`manifest.gates.humanCaseReview.status` 设为 `BLOCKED`，暂停验证流程。仅交付用例时记录 design_completed，humanCaseReview 保持 BLOCKED 并注明尚未请求后续验证；用例交付无需等待批准。解除门禁只认人员的明确通过回复；超时、空回复、仅收到文件、模型审查通过和用例条目的 approved 都保持 BLOCKED。
 
-人员查看本轮评审材料后明确表示用例评审通过并允许验证，才记录 `status=PASSED`。门禁对象的字段、哈希与覆盖范围由 `lifecycle.approved_cases` 核对；`approvalRef` 指向 [本地证据契约](case-review.md#本地证据契约) 的证据文件，其 sourceRef 关联真实人员回复或可核验的人工审批记录，签署人只能是人员本人。
+人员查看本轮评审材料后明确表示用例评审通过并允许验证，才记录 `status=PASSED`，证据按 [本地证据契约](case-review.md#本地证据契约) 保存，由 `lifecycle.approved_cases` 核对。
 
 在线修改、附件交回、最终版审批，以及恢复、重试、启动分片前的复核，都按 [人工评审交回与证据](case-review.md) 处理。人员要求 Agent 修改业务内容时回到用例生成，重新生成评审材料并重新评审。每个新 run 取得自己这一轮的审批。
 
 门禁通过后，按原顺序自动完成后续已授权步骤。关闭人工门禁时仍做来源核对、scripts 真实入口核对、权限和安全门禁。
-
-评审材料冻结后保留原始命名评审表，执行阶段复制为 `cases/results.xlsx`，按用例编号从本次真实测试的结构化执行事实更新测试结果下拉值并读回；已审批文件保持原样。每条用例在必需矩阵有多个结果时，结果列填写「查看明细」，并在结果工作簿的明细表逐项列出矩阵、状态和证据；将「查看明细」加入结果表下拉选项。尚未执行填「未测试」。结果表仅用于阅读，事实与评审依据始终是 JSON；同步失败时报告未同步及原因。结果表交付副本按 Argus 报告中的命名规则命名，保留内部固定路径。
 
 ## 保密与授权
 

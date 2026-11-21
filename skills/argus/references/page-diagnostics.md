@@ -66,7 +66,7 @@ Web 沿用 `phase_gate.py --phase target` 的目标来源和证据要求；移�
 
 ## 预算和失败诊断
 
-开始前在 manifest 的 `budgets` 中记录探索、诊断及修复的上限和已用数量。探索默认值在 `exploration.py:DEFAULTS`，由 `allow` 强制；通过冻结的 `execution.exploration` 覆盖，记录到计划和 manifest.budgets.exploration，现有更严格上限优先。修复预算是每个 caseId+matrixId 一次有证据的脚本修复及修复后重跑；runner 重试和修复后重跑分别记录，遵守平台已有重试规则。预算耗尽时停止对应探索或修复，保留 partial/BLOCKED 和未完成的元素、用例、矩阵，覆盖分母不变。必要失败证据走独立诊断预算，不受探索截图限额裁剪。
+开始前在 manifest 的 `budgets` 中记录探索、诊断及修复的上限和已用数量。探索默认值在 `exploration.py:DEFAULTS`，由 `allow` 强制；通过冻结的 `execution.exploration` 覆盖，记录到计划和 manifest.budgets.exploration，现有更严格上限优先。修复次数按 [重试纪律](gates.md#重试纪律第-5-阶段每次失败后)。预算耗尽时停止对应探索或修复，保留 partial/BLOCKED 和未完成的元素、用例、矩阵，覆盖分母不变。必要失败证据走独立诊断预算，不受探索截图限额裁剪。
 
 **保留证据。** 失败时保留每次原始 runner 输出、首次失败及平台规定的完整证据，按现有脱敏和留存规则处理。建立诊断摘要，关联 caseId、matrixId、attempt、失败步骤、原始错误、定位器、前置状态、相关页面节点或片段、截图及对应时间段日志/trace 的证据引用，缺失项标 `evidence_missing`。先读摘要和相关片段，证据不足时再按需读原始文件。摘要只是索引，原始证据和断言结果保持原样。
 
@@ -74,10 +74,8 @@ Web 沿用 `phase_gate.py --phase target` 的目标来源和证据要求；移�
 
 **确定性错误用 recover。** 脚本只在证据充分时给出恢复动作：定位错误需 correctState=true 且 locatorChanged=true 才走 local-exploration；导航/超时需 transientState=true 且 safeToRepeat=true 才 restore-state；断言失败、应用错误、Appium session 故障一律 report，走原诊断流程。超时本身不证明定位器失效。会话故障恢复后全部元素句柄失效，重验当前必要候选，非幂等业务动作只执行一次。任何恢复先消耗预算、保留首次失败，成功重跑仍为 flaky。
 
-**修脚本。** 仅当证据表明测试脚本有误时，按 [模块维护契约](script-modules.md) 定位责任模块及传递依赖的消费者，修改与失败直接相关的定位器、等待或断言，保留原断言意图和原失败证据；记录修改依据并重跑失败用例及受影响的必要用例。修复后仍失败时停止自动修改，记录新旧错误、未解决原因及剩余范围。断言和用例保持原样，不靠删除、弱化或跳过获得通过。
+**修脚本。** 仅当证据表明测试脚本有误时，按 [模块维护契约](script-modules.md) 定位责任模块及传递依赖的消费者，修改与失败直接相关的定位器、等待或断言，保留原断言意图和原失败证据；记录修改依据后按重试纪律定向重跑。断言和用例保持原样，不靠删除、弱化或跳过获得通过。
 
 ## 计量
 
-每次操作事件保存 platform、taskId、category、durationMs、command（如 getPageSource/findElements/screenshot）、status 及证据引用，按需附 visitStart、locatorRetry、element、caseId/matrixId、collected/used 元素名数组、cacheResult=hit/miss/invalid。计时用单调时钟覆盖真实调用（含失败），category 取脚本的排他分类；嵌套命令只记叶子耗时，父级墙钟另记。Android UiAutomator2 与 iOS XCUITest/WDA 分平台记录。
-
-统计结构读取/截图/重复访问次数、定位器采集与实际使用、缓存命中与失效比例、各命令耗时，以及探索、地图命中、重探索、诊断、修复及重跑的次数和耗时，写入 run 事实与报告。脚本生成记“引用”，真实 runner 执行时才记 used。协调者另测探索墙钟与 E2E 墙钟，通过情况从 results.json 统计；事件耗时之和只是累计。未采集的平台报告 unknown。提速结论只来自相同范围、环境、版本和设备的复测，分别报告脚本准备、诊断和执行耗时；历史 1073s/30.6%/6 页面/8 截图仅作参考。
+每次探索操作在 `allow` 之后记录事件，失败也记。事件含 platform、taskId、category、durationMs、command（如 getPageSource/findElements/screenshot）、status 和证据引用，按需附 visitStart、locatorRetry、element、caseId/matrixId、collected/used 元素名数组、cacheResult=hit/miss/invalid；嵌套命令只记叶子耗时。`report` 的统计（结构读取、截图、缓存命中、定位器使用、各命令耗时）汇入 run 报告。脚本生成只记引用，真实 runner 执行时才记 used。没采集的平台写 unknown。
