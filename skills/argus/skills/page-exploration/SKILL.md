@@ -23,9 +23,9 @@ description: 按批准用例探索 Web、Android 或 iOS 页面并交付经探�
 4. **每个动作都过预算。** 执行前调用 `allow`，结束后立即记录事件，失败也记。同一浏览器页面或 Appium session 串行。
 5. **按 spec 放行。** 每次地图更新后对受影响 spec 运行 `check`，`caseIds` 等于该 spec 的全部用例，`cases` 传全部批准用例。PASSED 才释放该脚本任务，返回 missing 只补所列元素。无关页面未完成不阻塞已就绪 spec，调度见 [探索与脚本生成重叠](../../references/scheduling.md#探索与脚本生成重叠)。
 6. **交快照。** 脚本 worker 拿到本任务不可变的地图快照及哈希、批准用例、check 回执和证据指针，缺信息找协调者，不自己遍历页面。相关条目失效时停止受影响 worker 并按新计划重新校验；只增补无关条目不使已有快照失效。
-7. **全量 check。** 执行前省略 `caseIds` 运行 `check`，保存 `scope=all` 的 PASSED 回执。
+7. **全量 check。** 地图定稿后保持 `evidence/exploration-plan.json` 与 `evidence/page-map.json` 为最终版本，执行前由 `phase_gate.py --phase cases` 按全部批准用例重算 check。
 
-完成标准是全量 check 返回 `scope=all` 且 PASSED，覆盖所有 UI 步骤、断言和必需矩阵。局部 PASSED 只允许生成对应脚本。
+完成标准是 cases 门禁的全量地图 check PASSED，覆盖所有 UI 步骤、断言和必需矩阵。局部 PASSED 只允许生成对应脚本。
 
 ## 补探与失效
 

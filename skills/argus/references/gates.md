@@ -1,14 +1,15 @@
 # 阶段门禁与反绕过
 
-独立阶段与组合任务按 [工作流组合](workflows.md) 选择必需门禁。设计阶段只跑 design 门禁；人工评审通过即接受执行，脚本发布后再跑 review、scripts、真实 discovery 和适用的全量地图 check。设计完成后仍等待人工审批。
+独立阶段与组合任务按 [工作流组合](workflows.md) 选择必需门禁。主流程顺序是 design → review → target → scripts/cases → execution → report，`next_step.py` 按此给出下一步。设计完成后仍等待人工审批。
 
 命令：`python3 <本目录>/../scripts/phase_gate.py <runDir> --phase <design|target|review|publish|scripts|cases|execution|report>`
 退出 0 = PASSED，退出 2 = BLOCKED 并输出缺口清单。BLOCKED 时停在该阶段，按缺口逐条补齐过程证据后重跑。字段、文件和哈希的核对以脚本为准；本文只写脚本无法判断、需要 Agent 自行把握的部分。
 
 ## 目标冻结（第 4 阶段首次访问目标前）
 
-- 目标只来自本项目 `projectDir/web-private.json` 的 `baseUrl` 与 `accounts`。项目文档、项目 Playwright 配置、`.env`、docker-compose、运维手册和源码默认端口只用来了解业务。
-- `probeEvidence` 来自对运行中目标的实际探测（HTTP 状态、构建版本或健康接口）。
+- 门禁按 `manifest.platforms` 判断：含 web 时目标只来自本项目 `projectDir/web-private.json` 的 `baseUrl` 与 `accounts`；纯移动端来自 `mobile-private.json`。项目文档、项目 Playwright 配置、`.env`、docker-compose、运维手册和源码默认端口只用来了解业务。
+- 测试直接面对这个目标，本地后端、dev server、容器、反向代理和 mock 都在范围之外。目标不可达时按 error 等待恢复。
+- `probeEvidence` 来自对运行中目标的实际探测（HTTP 状态、构建版本、健康接口或真机应用版本）。
 - 账号缺失，或用例需要多角色而只有一项时 BLOCKED，只报告文件绝对路径与缺失字段名。
 
 ## 用例设计（第 2 阶段）
@@ -17,11 +18,11 @@
 
 lint 只查结构。业务质量由 prd-to-cases 第 5 节的独立评审子 Agent 和人工评审负责。
 
-`--phase cases` 在脚本发布后运行，核对 automationRef、页面地图和 runner discovery。
+`--phase cases` 在脚本发布后运行，核对 automationRef 和 runner discovery；含 UI 用例时用 `evidence/exploration-plan.json`、`evidence/page-map.json` 与已批准用例重算全量地图 check。
 
 ## 页面地图（第 4 阶段，UI 执行前）
 
-- UI 用例执行前取得 exploration.py check 不带 caseIds 的全量 PASSED 回执（scope=all），分批的局部回执只算过程产物。本 run 的 `evidence/page-map.json`（结构见 [页面探索与失败诊断](page-diagnostics.md)）覆盖每条 UI 用例实际进入的页面状态。
+- 全量地图 check 由 cases 门禁重算，分批的局部回执只算过程产物。本 run 的 `evidence/page-map.json`（结构见 [页面探索与失败诊断](page-diagnostics.md)）覆盖每条 UI 用例实际进入的页面状态。
 - 按 [探索异常诊断](page-diagnostics.md#探索异常与归因) 记录阻断的 caseId/矩阵和原因。可安全取得全部所需地图的 spec 继续按原 check 放行，阻断项保留在全量门禁分母内。
 - 探索先于脚本。新页面状态先由探针采集定位器与可观察状态，断言只用验证过的定位器。
 - 已知页面直接命中地图。同一页面状态最多一次首次探索加一次失效定点重探索，超出预算记录原因并停止。
@@ -37,6 +38,7 @@ lint 只查结构。业务质量由 prd-to-cases 第 5 节的独立评审子 Age
 ## 重试纪律（第 5 阶段每次失败后）
 
 - runner 重试冻结为 0。首次失败即停，先出诊断包再决定修复。
+- runner 原始输出按平台保存：web 为 `evidence/playwright-results.json`，mobile 为 `evidence/appium-results.json`，execution 门禁逐平台核对。
 - 诊断包写入 `evidence/diagnosis/<caseId>-<attempt>.md`，含原始错误、失败步骤、定位器或接口、前置数据、截图/trace/日志引用。
 - 修复后只重跑该用例及其直接受影响用例，命令用 `-g` 或文件名加行号定位。
 - 每个 caseId 最多一次有证据的脚本修复与修复后重跑；仍失败就停止自动修改，记录新旧错误。

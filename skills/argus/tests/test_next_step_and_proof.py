@@ -101,7 +101,7 @@ class NextStepAndProofTest(unittest.TestCase):
         write(self.run_dir / "manifest.json", manifest)
         self.assertEqual(next_step.inspect_run(self.run_dir)["currentStage"], "review", "评审期间不回退到设计")
 
-        stages = ["review", "scripts", "execution", "report", "completed"]
+        stages = ["review", "target", "scripts", "execution", "report", "completed"]
         passing = set()
         for expected in stages:
             with ExitStack() as stack:

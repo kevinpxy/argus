@@ -66,6 +66,7 @@ Called by page exploration after this skill's configuration, authorization and d
 ## 6. Save attempt evidence
 
 - Save each attempt, first failure, redacted assertions, screenshots, device and Appium logs, page source, and video when available. Playwright traces do not apply.
+- Keep the raw runner output at `evidence/appium-results.json`; the execution gate checks it.
 - Missing evidence is `evidence_missing`; a screenshot alone does not pass a case. A retry after an earlier failure stays flaky.
 - For specific screenshot checks, prepare clear original or cropped screenshots for the frozen vision role; business-state assertions remain required.
 

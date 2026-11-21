@@ -18,9 +18,11 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 
 按 [新 run 复用入口](../setup-argus/SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath 和冻结的 runConfigPath，写 manifest。脚本返回问题时提出选择并暂停等回答。
 
-登记 PRD 来源与哈希。有源码仓库时记录被测项目 main@SHA；没有也能测，记录应用版本即可。
+在 manifest 写入：
 
-**被测环境只用已配置的目标。** 目标只来自 `web-private.json`，测试直接面对它，本地后端、dev server、容器、反向代理和 mock 都在范围之外。目标不可达时按 error 等待恢复。
+- `source`：`{"prdHash": <PRD 原始字节 SHA-256>, "revision": <有源码写 main@SHA，否则写应用版本>}`。
+- `platforms`：按 [平台路由](../decision-router/references/platform-routing.md) 取 `["web"]`、`["mobile"]` 或两者，纯 API 用 `["web"]`。target 与 execution 门禁按它判断。
+- `requiredMatrix`：必需矩阵，评审审批和探索计划都绑定它。
 
 ## 2. 写用例
 
@@ -40,21 +42,28 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete
 
 ## 3. 人工评审
 
-把评审表、`cases.md` 和 `questions` 里待拍板的事项交给用户，然后暂停。用户在线改表或交回附件时，按 [评审交回](references/case-review.md) 同步后运行 `phase_gate.py --phase review`。要求改业务内容就回第 2 阶段。
+把评审表、`cases.md` 和 `questions` 里待拍板的事项交给用户，然后暂停。用户在线改表或交回附件时按 [评审交回](references/case-review.md) 同步；要求改业务内容就回第 2 阶段。人员明确通过后，把原始回复存进 run，再记录审批：
 
-完成标准是 review 门禁 PASSED。规则见 [人工用例评审门禁](references/contracts.md#人工用例评审门禁)。
+```bash
+python3 <本目录>/scripts/lifecycle.py <runDir> approve --raw cases/review/<轮次>/raw.json \
+  --actor <人员> --recorded-at <带时区时间> --source-ref <消息或审批记录引用> --round <轮次>
+python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
+```
+
+完成标准是 review 门禁 PASSED。什么算明确通过见 [人工用例评审门禁](references/contracts.md#人工用例评审门禁)。
 
 ## 4. 探索页面并生成脚本
 
-1. 按 [新 run 执行规划](references/execution-planning.md#新-run-执行规划必需) 运行 `execution.py`，冻结执行并发与 bindings。
-2. UI 用例先按 [轻量校验](references/page-diagnostics.md#探索前轻量校验) 核实环境，再用 [页面探索](skills/page-exploration/SKILL.md) 采集地图。纯 API 跳过。
-3. 用 [脚本生成](skills/script-generation/SKILL.md) 按已就绪的 spec 分批生成、发布、discovery。探索与生成共享队列重叠进行。
+1. 首次访问被测目标前按 [目标冻结](references/gates.md#目标冻结第-4-阶段首次访问目标前) 探测目标，运行 `phase_gate.py --phase target`。
+2. 按 [新 run 执行规划](references/execution-planning.md#新-run-执行规划必需) 运行 `execution.py`，冻结执行并发与 bindings。
+3. UI 用例先按 [轻量校验](references/page-diagnostics.md#探索前轻量校验) 核实环境，再用 [页面探索](skills/page-exploration/SKILL.md) 采集地图。纯 API 跳过。
+4. 用 [脚本生成](skills/script-generation/SKILL.md) 按已就绪的 spec 分批生成、发布、discovery。探索与生成共享队列重叠进行。
 
-完成标准是 review、scripts、真实 discovery 和 UI 全量地图 check 都 PASSED。用例一改就回第 2 阶段。
+完成标准是 target、scripts、cases 门禁都 PASSED；cases 门禁对 UI 用例重算全量地图 check。用例一改就回第 2 阶段。
 
 ## 5. 执行
 
-按 [平台路由](../decision-router/references/platform-routing.md) 选 web、mobile 或 both，再读 [web-e2e-test](../web-e2e-test/SKILL.md) 或 [mobile-e2e-test](../mobile-e2e-test/SKILL.md) 执行。移动端只支持本地真机。
+按 `manifest.platforms` 读 [web-e2e-test](../web-e2e-test/SKILL.md) 或 [mobile-e2e-test](../mobile-e2e-test/SKILL.md) 执行。移动端只支持本地真机。
 
 - 定位器只来自本 run 地图或当场探针。
 - `retries=0`。首次失败即停，出诊断包，只定向重跑该用例。规则见 [重试纪律](references/gates.md#重试纪律第-5-阶段每次失败后)。

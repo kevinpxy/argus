@@ -79,7 +79,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 - teardown 前采集安全的失败截图、trace、相关 console/network，API 保存脱敏请求/响应/correlation ID；API 截图 N/A。多角色按 [账号、证据与收尾](../argus/references/multi-role.md#账号证据与收尾) 记录步骤/批次、失败角色与前置结果，明细由 TestResult.evidence 引用。
 - 认证信息不得进入附件；缺截图或无法安全留存的证据标 evidence_missing。
 - 每个 attempt 记录时间、duration、环境、断言和 error。
-- 原始 reporter 无法适配为契约时记 UNSUPPORTED，空结果不算通过。
+- 原始 reporter 输出保存为 `evidence/playwright-results.json`，execution 门禁核对它；无法适配为契约时记 UNSUPPORTED，空结果不算通过。
 - 截图检查准备清晰原图或局部图，交冻结的 vision 角色判断；业务状态仍由 runner、API 和必要 DB 断言。
 
 ## 7. 复现失败并核查根因

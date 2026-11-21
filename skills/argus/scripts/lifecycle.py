@@ -87,6 +87,48 @@ def approved_cases(run, manifest):
     return cases
 
 
+def approve(run, raw_ref, actor, recorded_at, source_ref, review_round):
+    """Record an explicit human approval; every hash is computed here, never hand-written."""
+    from phase_gate import verify_design_proof
+    from scheduler import save
+    with locked(run):
+        manifest = read(run, "manifest.json")
+        require(manifest.get("gates", {}).get("design", {}).get("status") == "PASSED", "design gate is not PASSED")
+        gaps = verify_design_proof(run, manifest)
+        require(not gaps, "; ".join(gaps))
+        require(datetime.fromisoformat(recorded_at).utcoffset() is not None, "recordedAt requires timezone")
+        source = manifest.get("source") or {}
+        require(bool(source.get("prdHash")) and bool(source.get("revision")), "missing manifest.source.prdHash/revision")
+        matrix = manifest.get("requiredMatrix")
+        require(isinstance(matrix, list) and matrix, "missing required review matrix")
+        doc = load_cases(run)
+        cases = convert(doc)
+        manifest["baselineHash"] = digest(cases)
+        manifest["inputHash"] = digest({"source": source, "runConfigHash": manifest.get("runConfigHash"),
+                                        "requiredMatrix": matrix, "baselineHash": manifest["baselineHash"]})
+        names = list(review_artifacts(doc)) + list((manifest.get("reviewImport") or {}).get("artifactRefs") or [])
+        hashes = {name: file_hash(safe_path(run, name)) for name in names}
+        scope = {key: manifest[key] for key in ("runId", "baselineHash", "inputHash", "runConfigHash")}
+        scope.update(artifactHashes=hashes, caseIds=sorted(c["caseId"] for c in cases), requiredMatrix=matrix)
+        approval_ref = f"cases/review/{review_round}/approval.json"
+        target = safe_path(run, approval_ref)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        publish_bytes(target, (json.dumps({
+            "schemaVersion": 1, "sourceRef": source_ref, "actorType": "human", "actor": actor,
+            "recordedAt": recorded_at, "decision": "approve-cases-and-validate", "rawRef": raw_ref,
+            "rawHash": file_hash(safe_path(run, raw_ref)), "scope": scope,
+        }, ensure_ascii=False, indent=2) + "\n").encode())
+        manifest["state"] = "case_review_passed"
+        manifest.setdefault("gates", {})["humanCaseReview"] = {
+            "status": "PASSED", "runId": manifest["runId"], "baselineHash": manifest["baselineHash"],
+            "inputHash": manifest["inputHash"], "artifactHashes": hashes, "reviewer": actor,
+            "reviewedAt": recorded_at, "approvalRef": approval_ref, "approvalHash": file_hash(target)}
+        manifest.setdefault("timing", {}).setdefault("review", {})["approvedAt"] = recorded_at
+        approved_cases(run, manifest)
+        save(safe_path(run, "manifest.json"), manifest)
+    return {"status": "PASSED", "approvalRef": approval_ref, "cases": len(cases)}
+
+
 def publication_inputs(run, task_id):
     manifest = read(run, "manifest.json")
     cases = approved_cases(run, manifest)
@@ -235,12 +277,21 @@ def execution_cases(run):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
-    parser.add_argument("operation", choices=("publish", "cleanup", "bind"))
+    parser.add_argument("operation", choices=("publish", "cleanup", "bind", "approve"))
     parser.add_argument("task", nargs="?")
     parser.add_argument("--attempt", type=int)
+    parser.add_argument("--raw", help="approve: run 内保存的人员原始回复或平台审批回执")
+    parser.add_argument("--actor", help="approve: 原始记录中的人员身份")
+    parser.add_argument("--recorded-at", help="approve: 原始记录时间，ISO 8601 带时区")
+    parser.add_argument("--source-ref", help="approve: 可重新读取的真实消息或审批记录引用")
+    parser.add_argument("--round", type=int, default=1, help="approve: 评审轮次")
     args = parser.parse_args()
     try:
-        if args.operation == "bind":
+        if args.operation == "approve":
+            require(all((args.raw, args.actor, args.recorded_at, args.source_ref)),
+                    "approve requires --raw --actor --recorded-at --source-ref")
+            result = approve(args.run, args.raw, args.actor, args.recorded_at, args.source_ref, args.round)
+        elif args.operation == "bind":
             with locked(args.run):
                 cases = execution_cases(args.run)
                 publish_bytes(safe_path(args.run, "cases/execution-cases.json"),

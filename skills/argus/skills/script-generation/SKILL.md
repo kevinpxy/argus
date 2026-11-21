@@ -21,7 +21,7 @@ description: 按批准用例和已验证地图生成、发布测试脚本并绑�
    python3 <argus>/scripts/phase_gate.py <runDir> --phase scripts
    ```
 
-完成标准是 scripts 门禁 PASSED。它要求回执齐全、`approvedCasesHash` 与当前用例一致、discovery 不多不少覆盖全部批准用例，并且脚本生成时间晚于人工批准。UI 还要求页面探索全量 check 通过。
+完成标准是 scripts 门禁 PASSED。它要求回执齐全、`approvedCasesHash` 与当前用例一致、discovery 不多不少覆盖全部批准用例，并且脚本生成时间晚于人工批准。UI 用例还要 cases 门禁的全量地图 check 通过。
 
 ## 多角色业务链
 

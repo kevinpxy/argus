@@ -14,7 +14,7 @@
 5. **比对内容。** 逐项比对前置、步骤、预期、角色、平台和矩阵。范围内补充按原业务规则纳入；范围外新增、规则冲突、模糊预期及删改义务先澄清。需求/目标/授权范围变化按现有规则建关联新 run；只是尚未执行的本轮评审修订时保留 runId，以新轮次保存 cases.json、inputHash 和渲染结果，旧快照保留。已有脚本或执行结果时保留历史，输入变化让对应旧审批、地图、脚本和结果失效。
 6. **写回并渲染。** 把确认的变更写回 `cases.json`；业务内容变了按 prd-to-cases 第 5 节补齐遗漏，再 lint 并 render 出一致的 Markdown 和评审表。新增或修改的每条用例关联规则编号，冲突写进 questions。交回源文件和变更清单加入 `manifest.reviewImport.artifactRefs` 并纳入审批 `artifactHashes`。评审表里补的用例（如“无权限审批应拒绝”）同时进入 cases.json 和后续脚本。
 7. **格式转换沿用审批。** 人员已明确批准固定最终源版本且转换只是无损字段规范化时，宿主逐项核验原始审批和转换映射，把同一真实审批关联到规范化产物并保存理由与证据，人员无需为纯格式转换重复批准。转换改变业务含义、补猜规则、漏行、改变矩阵或审批未覆盖最终范围时，展示最终材料并重新评审。
-8. **绑定并过门禁。** 按下面证据格式绑定最终材料，状态更新为 `ready` 并记录 `PASSED`，运行 `phase_gate.py RUN --phase review`。失败恢复 BLOCKED 并列缺口；通过才进入用户已请求的探索、脚本或执行阶段，仅设计请求在交付处结束。执行前及恢复、重试、分片启动前再次核对原始审批、版本和本地门禁；发布失败只恢复发布。
+8. **绑定并过门禁。** 按下面的证据契约运行 `lifecycle.py approve` 绑定最终材料，再运行 `phase_gate.py RUN --phase review`。失败恢复 BLOCKED 并列缺口；通过才进入用户已请求的探索、脚本或执行阶段，仅设计请求在交付处结束。执行前及恢复、重试、分片启动前再次核对原始审批、版本和本地门禁；发布失败只恢复发布。
 
 完成条件：执行消费的是人员批准的最终版本；全部行与变更有处置，覆盖无缺口，来源版本和审批可核验，当前文件哈希一致。只收到文件或成功导入不算完成评审。
 
@@ -22,32 +22,8 @@
 
 初始化时把 setup 返回的 `runConfigHash` 原样写入 manifest，与冻结 `argus-model.json` 绑定。旧 run 缺此值时从原 setup 回执和可信来源核对快照，当前文件可能已修改，不能用来补算；无法核验则阻断，重新配置并审批新的关联 run。模型追加调整走原配置变更契约，冻结文件不变。
 
-`approvalRef` 指向 run 内证据 JSON，`approvalHash` 是该文件原始字节 SHA-256；外部消息/审批链接放在证据的 `sourceRef`。最小结构：
+审批由 `lifecycle.py <runDir> approve` 记录，参数见 SKILL.md 第 3 阶段。`--raw` 是 run 内保存的真实用户消息快照或平台审批回执，`--source-ref` 是可重新读取的原始来源，`--actor` 与 `--recorded-at`（带时区）取自原始记录。命令计算 `baselineHash`（已批准执行用例摘要）与 `inputHash`（`manifest.source`、`runConfigHash`、`requiredMatrix` 与基线的摘要），把评审表、`cases.md`、`cases.json` 和 `reviewImport.artifactRefs` 的哈希写进 `cases/review/<轮次>/approval.json`，更新 `gates.humanCaseReview` 与 `timing.review.approvedAt`，最后用 `lifecycle.approved_cases` 自检。同一轮次已存在不同内容的证据时命令拒绝覆盖，修订后用新轮次。
 
-```json
-{
-  "schemaVersion": 1,
-  "sourceRef": "可重新读取的真实消息或平台审批记录引用",
-  "actorType": "human",
-  "actor": "原始记录中的人员身份",
-  "recordedAt": "2026-11-06T10:00:00+08:00",
-  "decision": "approve-cases-and-validate",
-  "rawRef": "cases/review/1/approval-raw.json",
-  "rawHash": "原始工具返回或真实用户消息快照的 SHA-256",
-  "scope": {
-    "runId": "本轮 runId",
-    "baselineHash": "当前基线哈希",
-    "inputHash": "当前输入哈希",
-    "runConfigHash": "初始化返回的配置哈希",
-    "caseIds": ["按字典序排列的全部选中 caseId"],
-    "requiredMatrix": ["与 manifest.requiredMatrix 相同的必需矩阵"],
-    "artifactHashes": {"cases/cases.json": "示意；含 cases.json、cases.md、命名评审表及交回材料"}
-  }
-}
-```
+关闭评审只适用于冻结配置为 false 的 run：gate 写 `status=N/A`、reason、`authorizationRef`、`authorizationHash`。授权证据是 run 内 JSON，字段为 schemaVersion=1、sourceRef、actorType=human、actor、带时区的 recordedAt、rawRef、rawHash，decision 为 `disable-human-review`，scope 只含 runId 与 runConfigHash。持久 false 沿用时，宿主核验并关联当时明确授权保存该默认值的真实记录，只有配置值没有授权来源时不放行。当前 run 等待评审期间快照保持冻结。
 
-gate 的 reviewer/reviewedAt 取证据的 actor/recordedAt。矩阵冻结在 manifest.requiredMatrix，与覆盖输入及执行计划一致，矩阵变化时 inputHash 随之变化。
-
-关闭评审只适用于冻结配置为 false 的 run：gate 写 `status=N/A`、reason、`authorizationRef`、`authorizationHash`，授权证据同结构，decision 为 `disable-human-review`，scope 只绑定 runId/runConfigHash。持久 false 沿用时，宿主核验并关联当时明确授权保存该默认值的真实记录，只有配置值没有授权来源时不放行。当前 run 等待评审期间快照保持冻结。
-
-以上文件、哈希、结构、带时区时间和范围绑定由 `lifecycle.approved_cases` 检查，以脚本输出为准。脚本证明不了人员身份：宿主先从真实消息上下文或平台审计回执核验人员、授权原文与版本并保留原始输出，跨宿主无法重新核验时继续等待。Agent、子 Agent 的总结或自填“已验证”字段都不是原始证据。同一写入者可改动全部本地文件，这套哈希不防恶意篡改。
+文件、哈希、结构、时间和范围绑定以 `lifecycle.approved_cases` 的输出为准。脚本证明不了人员身份：宿主先从真实消息上下文或平台审计回执核验人员、授权原文与版本并保留原始输出，跨宿主无法重新核验时继续等待。Agent、子 Agent 的总结或自填“已验证”字段都不是原始证据。同一写入者可改动全部本地文件，这套哈希不防恶意篡改。

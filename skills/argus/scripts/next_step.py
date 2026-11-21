@@ -129,8 +129,13 @@ def inspect_run(run_dir: Path) -> dict:
     gate = f"python3 <argus>/scripts/phase_gate.py {run_dir} --phase"
     for stage, checks, command, doc in (
         ("review", ("review",),
-         f"仅交付用例时本 run 到此结束；要继续验证就交付评审表并等待人员明确通过，交回后运行 {gate} review",
+         f"仅交付用例时本 run 到此结束；要继续验证就交付评审表并等待人员明确通过，"
+         f"通过后运行 python3 <argus>/scripts/lifecycle.py {run_dir} approve --raw <原始回复> --actor <人员> "
+         f"--recorded-at <带时区时间> --source-ref <消息引用>，再运行 {gate} review",
          "skills/argus/references/case-review.md"),
+        ("target", ("target",),
+         f"首次访问被测目标前探测目标，把 target、budgets 写入 manifest，然后运行 {gate} target",
+         "skills/argus/references/gates.md#目标冻结第-4-阶段首次访问目标前"),
         ("scripts", ("scripts", "cases"),
          f"冻结执行计划、探索页面、生成并发布脚本、写 discovery，然后运行 {gate} scripts 和 {gate} cases",
          "skills/argus/SKILL.md#4-探索页面并生成脚本"),

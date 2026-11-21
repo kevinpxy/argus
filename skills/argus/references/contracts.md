@@ -6,7 +6,7 @@
 
 配置与测试资产均在仓库外，存储和迁移规则见 [本机工作区](../../setup-argus/references/storage.md)。唯一持久配置为当前 Agent 根的 argus-model.json；以返回的 configPath/workspacePath/runConfigPath 为准，不从 cwd 拼 .argus。按阶段生成所需报告、代码、证据和回执，项目 PRD/源码/既有测试只读，不改依赖或配置来适配本机，也不靠 .gitignore 隐藏污染。
 
-子 Skill 只读本 run 快照；后续模型调用同时应用[配置变更路由](../../decision-router/references/config-changes.md)验证过的追加调整，业务门禁仍以原快照为准。配置按 Agent 分离，环境/表格设置按项目分离，证据、认证与 fixtures 按 run/目标隔离。Argus 的 Playwright 目标和账号由用户自行填写在 [仓库外私有文件](../../setup-argus/references/storage.md)，聊天只告知路径与缺失字段名，不索取或回显账号、密码及其他敏感值；项目 Playwright 配置、环境文件、账号、认证状态和浏览器 profile 仅可只读了解业务；执行配置和默认值只来自私有文件。缺少目标或所需账号时标 blocked，等用户自行补齐，不从项目补齐。同 ID 异内容不可覆盖，同 run 由唯一协调者合并分片。模型、会话或 Agent 切换不改变任务身份；接任协调者按[恢复契约](resume.md)沿用原 runId、快照和检查点，并先完成资源交接。
+子 Skill 只读本 run 快照；后续模型调用同时应用[配置变更路由](../../decision-router/references/config-changes.md)验证过的追加调整，业务门禁仍以原快照为准。配置按 Agent 分离，环境/表格设置按项目分离，证据、认证与 fixtures 按 run/目标隔离。目标和账号由用户自行填写在 [仓库外私有文件](../../setup-argus/references/storage.md)，来源规则见 [目标冻结](gates.md#目标冻结第-4-阶段首次访问目标前)。聊天只告知路径与缺失字段名，不索取或回显账号、密码及其他敏感值；缺少时标 blocked，等用户自行补齐。同 ID 异内容不可覆盖，同 run 由唯一协调者合并分片。模型、会话或 Agent 切换不改变任务身份；接任协调者按[恢复契约](resume.md)沿用原 runId、快照和检查点，并先完成资源交接。
 
 流程工具跨 run 复用各 Skill 的 `scripts/`，新 run 只提供输入和路径。业务用例、项目专用测试代码和模型回执按本次事实生成；缺少可复用工具时记录缺口，历史 run 里硬编码项目的脚本不当通用工具。
 
@@ -36,7 +36,7 @@ PRD sourceHash 是源文件原始字节的 SHA-256；多文件 PRD 先建立包�
 
 开关开启时，design 门禁通过后交付渲染出的评审表和 `cases/cases.md`，并列出 questions 里待拍板的事项。若所选终点包含探索、脚本或执行，明确请求人员评审本轮用例，将 `manifest.state` 设为 `awaiting_case_review`，`manifest.gates.humanCaseReview.status` 设为 `BLOCKED`，暂停验证流程。仅交付用例时记录 design_completed，humanCaseReview 保持 BLOCKED 并注明尚未请求后续验证；用例交付无需等待批准。解除门禁只认人员的明确通过回复；超时、空回复、仅收到文件、模型审查通过和用例条目的 approved 都保持 BLOCKED。
 
-人员查看本轮评审材料后明确表示用例评审通过并允许验证，才记录 `status=PASSED`，证据按 [本地证据契约](case-review.md#本地证据契约) 保存，由 `lifecycle.approved_cases` 核对。
+人员查看本轮评审材料后明确表示用例评审通过并允许验证，才按 [本地证据契约](case-review.md#本地证据契约) 运行 `lifecycle.py approve` 记录 `status=PASSED`。
 
 在线修改、附件交回、最终版审批，以及恢复、重试、启动分片前的复核，都按 [人工评审交回与证据](case-review.md) 处理。人员要求 Agent 修改业务内容时回到用例生成，重新生成评审材料并重新评审。每个新 run 取得自己这一轮的审批。
 

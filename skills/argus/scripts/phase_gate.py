@@ -25,6 +25,8 @@ LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
 STAGES = ("targetProbe", "exploration", "generation", "caseReview", "execution", "diagnosis", "publish")
 FORMAL_ARTIFACTS = ("formal/results.json", "cases/formal/findings.json")
+RAW_OUTPUTS = {"web": "evidence/playwright-results.json", "mobile": "evidence/appium-results.json"}
+PLATFORMS = set(RAW_OUTPUTS)
 
 
 def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str], str]:
@@ -109,21 +111,29 @@ class Gate:
     def need_file(self, rel: str, why: str) -> bool:
         return self.need((self.run_dir / rel).is_file(), f"缺少 {rel}（{why}）")
 
+    def platforms(self) -> set[str]:
+        """manifest.platforms 取 web/mobile 子集；旧 run 未记录时按 web 处理。"""
+        value = (self.manifest or {}).get("platforms", ["web"])
+        if not (isinstance(value, list) and value and set(value) <= PLATFORMS):
+            raise ValueError(f"manifest.platforms 必须是 {sorted(PLATFORMS)} 的非空子集，实际 {value!r}")
+        return set(value)
+
     # --- 目标冻结 ---
     def target(self) -> None:
         if not self.need(self.manifest is not None, "缺少 manifest.json（阶段 1 未冻结运行身份）"):
             return
         target = self.manifest.get("target") or {}
-        self.need(bool(target.get("baseUrl")), "manifest.target.baseUrl 为空（目标未冻结）")
-        self.need(
-            target.get("source") == "web-private.json",
-            f"manifest.target.source 必须为 web-private.json，实际 {target.get('source')!r}",
-        )
-        self.need(bool(target.get("hostHash")), "manifest.target.hostHash 缺失（未记录目标主机指纹）")
+        web = "web" in self.platforms()
+        source = "web-private.json" if web else "mobile-private.json"
+        self.need(target.get("source") == source, f"manifest.target.source 必须为 {source}，实际 {target.get('source')!r}")
+        if web:
+            self.need(bool(target.get("baseUrl")), "manifest.target.baseUrl 为空（目标未冻结）")
+            self.need(bool(target.get("hostHash")), "manifest.target.hostHash 缺失（未记录目标主机指纹）")
         self.need(bool(target.get("probedAt")), "manifest.target.probedAt 缺失（未记录目标探测时间）")
         self.need(bool(target.get("probeEvidence")), "manifest.target.probeEvidence 缺失（无可核验的存活探测）")
         self.need(bool(self.manifest.get("budgets")), "manifest.budgets 缺失（探索/诊断/修复预算未记录）")
-        self._scan_local_targets()
+        if web:
+            self._scan_local_targets()
 
     def _scan_local_targets(self) -> None:
         harness = self.run_dir / "harness"
@@ -171,8 +181,22 @@ class Gate:
         unbound = [item.get("caseId") or "<no-id>" for item in cases if not item.get("automationRef")]
         self.need(not unbound, "用例未绑定 automationRef：" + ", ".join(unbound[:10]))
         if any(item.get("suite") == "ui" for item in cases):
-            self.need_file("evidence/page-map.json", "UI 用例缺少本 run 页面地图")
+            self._full_map_check()
         self.need_file("cases/discovered.txt", "缺少 runner discovery 结果")
+
+    def _full_map_check(self) -> None:
+        """UI 执行前按全部批准用例重算 exploration check（scope=all），不信任单独保存的回执。"""
+        from exploration import check_map
+        from lifecycle import approved_cases
+        plan = read_json(self.run_dir / "evidence/exploration-plan.json")
+        page_map = read_json(self.run_dir / "evidence/page-map.json")
+        if not self.need(isinstance(plan, dict) and isinstance(page_map, dict),
+                         "UI 用例缺少 evidence/exploration-plan.json 或 evidence/page-map.json"):
+            return
+        result = check_map(plan, approved_cases(self.run_dir, self.manifest), page_map)
+        missing = [f"{m['taskId']}:{m['element']}" for m in result["missing"]]
+        self.need(result["status"] == "PASSED",
+                  "全量地图 check 未通过：" + (", ".join(missing[:8]) or f"计划状态 {plan.get('status')}"))
 
     def _formal_verification(self) -> None:
         """按需形式化门禁：未启用直接放行；启用时必须有真实 TLC 运行记录且反例已落到用例。"""
@@ -297,7 +321,9 @@ class Gate:
             execution.get("retries") == 0,
             f"manifest.execution.retries 必须为 0，实际 {execution.get('retries')!r}",
         )
-        self.need(bool((self.manifest.get("execution") or {}).get("webAssistant")), "manifest.execution.webAssistant 判定缺失")
+        platforms = self.platforms()
+        if "web" in platforms:
+            self.need(bool(execution.get("webAssistant")), "manifest.execution.webAssistant 判定缺失")
         results = read_json(self.run_dir / "results.json")
         if not self.need(results is not None, "缺少 results.json（执行事实未落盘）"):
             return
@@ -316,7 +342,8 @@ class Gate:
                 if not attempt.get("resultHash"):
                     missing.append(f"{case_id}: attempt 缺 resultHash")
         self.need(not missing, "执行事实缺口：" + "; ".join(missing[:10]))
-        self.need_file("evidence/playwright-results.json", "缺少 runner 原始输出")
+        for platform in sorted(platforms):
+            self.need_file(RAW_OUTPUTS[platform], f"缺少 {platform} runner 原始输出")
 
     # --- 报告 ---
     def report(self) -> None:
