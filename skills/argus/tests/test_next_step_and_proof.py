@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -82,12 +83,37 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertEqual(report["completed"], ["init", "cases", "render"])
 
         phase_gate.complete_design(self.run_dir)
-        self.assertEqual(next_step.inspect_run(self.run_dir)["status"], "COMPLETED")
+        report = next_step.inspect_run(self.run_dir)
+        self.assertEqual((report["status"], report["currentStage"]), ("NEXT", "review"))
+        self.assertIn("design_completed", report["completed"])
 
         write(self.run_dir / "scripts/build_cases.py", "# bypass\n")
         blocked = next_step.inspect_run(self.run_dir)
         self.assertEqual(blocked["status"], "BLOCKED")
         self.assertTrue(blocked["warnings"])
+
+    def test_next_step_walks_post_design_stages_by_gate(self):
+        write(self.run_dir / "manifest.json", {"runId": "r1", "projectId": "p1"})
+        write_cases(self.run_dir)
+        phase_gate.complete_design(self.run_dir)
+        manifest = json.loads((self.run_dir / "manifest.json").read_text(encoding="utf-8"))
+        manifest["state"] = "awaiting_case_review"
+        write(self.run_dir / "manifest.json", manifest)
+        self.assertEqual(next_step.inspect_run(self.run_dir)["currentStage"], "review", "评审期间不回退到设计")
+
+        stages = ["review", "scripts", "execution", "report", "completed"]
+        passing = set()
+        for expected in stages:
+            with ExitStack() as stack:
+                for phase in passing:
+                    stack.enter_context(patch.object(phase_gate.Gate, phase, lambda self: None))
+                report = next_step.inspect_run(self.run_dir)
+            self.assertEqual(report["currentStage"], expected)
+            if expected != "completed":
+                self.assertIn(f"--phase {expected}", report["nextCommand"])
+                self.assertTrue(report["missing"])
+            passing |= {"review"} if expected == "review" else {"scripts", "cases"} if expected == "scripts" else {expected}
+        self.assertEqual(report["status"], "COMPLETED")
 
     def test_next_step_blocks_on_lint_errors(self):
         write(self.run_dir / "manifest.json", {"runId": "r1"})
@@ -141,19 +167,11 @@ class NextStepAndProofTest(unittest.TestCase):
         gate.report()
         return gate.gaps
 
-    def test_report_gate_checks_only_stages_that_ran(self):
-        import timing
-        write(self.run_dir / "report.md", "计划 执行 通过 门禁 耗时")
+    def test_report_gate_needs_report_content_not_timing(self):
         write(self.run_dir / "manifest.json", {"runId": "r1"})
-        self.assertTrue(any("没有任何实测计时" in g for g in self.report_gaps()))
-        timing.stamp(self.run_dir / "manifest.json", "execution", "start")
-        timing.stamp(self.run_dir / "manifest.json", "execution", "end")
-        self.assertEqual(self.report_gaps(), [], "未运行的阶段不阻断")
-        manifest = json.loads((self.run_dir / "manifest.json").read_text(encoding="utf-8"))
-        manifest["timing"]["publish"] = {"startedAt": "2026-01-01T00:00:00+00:00", "endedAt": "2026-01-01T00:01:00+00:00"}
-        write(self.run_dir / "manifest.json", manifest)
-        self.assertTrue(any("publish" in g and "无计时探针" in g for g in self.report_gaps()))
-
+        self.assertTrue(any("report.md" in g for g in self.report_gaps()))
+        write(self.run_dir / "report.md", "计划 执行 通过 门禁 耗时：unknown")
+        self.assertEqual(self.report_gaps(), [], "未计时不阻断报告")
 
 if __name__ == "__main__":
     unittest.main()

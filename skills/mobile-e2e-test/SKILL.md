@@ -38,7 +38,7 @@ Install or verify missing Appium components per [Appium setup](references/appium
 
 ## 4. Isolate device sessions
 
-Freeze the new run and claim bindings per the [resource planning contract](../argus/references/scheduling.md#新-run-执行规划必需), binding the authorized device, actual host ports, and the full account combination in the host-wide lease registry. Verify actual capabilities match the lease. Devices, accounts, and business resources are mutually exclusive across runs; one device hosts at most one mutable UI session, and different isolated devices may run concurrently. On timeout or disconnect, keep the lease until the worker and Session are confirmed stopped; age alone never reassigns it.
+Freeze the new run and claim bindings per the [resource planning contract](../argus/references/execution-planning.md#新-run-执行规划必需), binding the authorized device, actual host ports, and the full account combination in the host-wide lease registry. Verify actual capabilities match the lease. Devices, accounts, and business resources are mutually exclusive across runs; one device hosts at most one mutable UI session, and different isolated devices may run concurrently. On timeout or disconnect, keep the lease until the worker and Session are confirmed stopped; age alone never reassigns it.
 
 For direct invocation, obtain published scripts, discovery and scripts gate results from [script generation](../argus/skills/script-generation/SKILL.md); delegate UI map preparation and missing locators to [page exploration](../argus/skills/page-exploration/SKILL.md). When dispatched by Argus, reuse completed handoffs with matching hashes. Generation keeps the existing Appium language/framework and leases no device.
 

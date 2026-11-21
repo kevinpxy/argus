@@ -33,9 +33,9 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 
 ## 执行并发
 
-`execution.parallelEnabled` 缺失或为 false 时，新 run 固定 executionConcurrency=1。用户选择启用后，引导其在本机私有文件准备 [专用并发账号池](../../argus/references/scheduling.md#专用并发账号池)，并可填写正整数 `maxConcurrency` 作为上限。
+`execution.parallelEnabled` 缺失或为 false 时，新 run 固定 executionConcurrency=1。用户选择启用后，引导其在本机私有文件准备 [专用并发账号池](../../argus/references/execution-planning.md#专用并发账号池)，并可填写正整数 `maxConcurrency` 作为上限。
 
-上限优先级为 maxConcurrency > 旧 executionConcurrency > 旧 workers，无上限时依据实际资源；已有 workers=2 不等于并行授权，新默认也不注入 workers。generationConcurrency 独立计算。实际 executionConcurrency 在资源与任务就绪后由 [共享调度规划器](../../argus/references/scheduling.md#新-run-执行规划必需) 计算并冻结到 queue/plan.json，运行中和恢复时都沿用该计划。
+上限优先级为 maxConcurrency > 旧 executionConcurrency > 旧 workers，无上限时依据实际资源；已有 workers=2 不等于并行授权，新默认也不注入 workers。generationConcurrency 独立计算。实际 executionConcurrency 在资源与任务就绪后由 [共享调度规划器](../../argus/references/execution-planning.md#新-run-执行规划必需) 计算并冻结到 queue/plan.json，运行中和恢复时都沿用该计划。
 
 ## 字段与验证
 

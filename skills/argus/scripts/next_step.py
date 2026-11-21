@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from case_contract import CASES, load_cases, rendered_markdown_matches, review_artifacts
-from phase_gate import read_json, verify_design_proof
+from phase_gate import Gate, read_json, verify_design_proof
 
 CASES_TOOL = "python3 <prd-to-cases>/scripts/cases_tool.py"
 
@@ -35,16 +35,30 @@ def timing_hint(run_dir: Path, stage: str):
     return None
 
 
+def design_passed(manifest: dict) -> bool:
+    return ((manifest.get("gates") or {}).get("design") or {}).get("status") == "PASSED"
+
+
 def start_design_total(run_dir: Path) -> None:
     """Best effort: open the design-delivery wall clock on the first guided call."""
     manifest = read_json(run_dir / "manifest.json")
-    if not isinstance(manifest, dict) or manifest.get("state") == "design_completed":
+    if not isinstance(manifest, dict) or design_passed(manifest):
         return
     try:
         import timing
         timing.stamp(run_dir / "manifest.json", "designTotal", "start")
     except (OSError, ValueError, json.JSONDecodeError):
         pass
+
+
+def phase_gaps(run_dir: Path, phases: tuple[str, ...]) -> list[str]:
+    gate = Gate(run_dir)
+    for phase in phases:
+        try:
+            getattr(gate, phase)()
+        except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+            gate.gaps.append(f"{phase}: {exc}")
+    return gate.gaps
 
 
 def inspect_run(run_dir: Path) -> dict:
@@ -58,7 +72,7 @@ def inspect_run(run_dir: Path) -> dict:
 
     def step(stage: str, command: str, doc: str, missing: list[str]) -> dict:
         return {
-            "status": "BLOCKED" if warnings else ("COMPLETED" if stage == "design_completed" else "NEXT"),
+            "status": "BLOCKED" if warnings else ("COMPLETED" if stage == "completed" else "NEXT"),
             "runDir": str(run_dir),
             "completed": completed,
             "currentStage": stage,
@@ -103,21 +117,36 @@ def inspect_run(run_dir: Path) -> dict:
     completed.append("render")
 
     proof_gaps = verify_design_proof(run_dir, manifest)
-    if manifest.get("state") != "design_completed" or proof_gaps:
+    if not design_passed(manifest) or proof_gaps:
         return step(
             "design_gate",
             f"python3 <argus>/scripts/phase_gate.py {run_dir} --phase design --complete",
             "skills/argus/references/gates.md",
-            proof_gaps or ["manifest.state != design_completed"],
+            proof_gaps or ["manifest.gates.design.status != PASSED"],
         )
     completed.append("design_completed")
 
-    return step(
-        "design_completed",
-        "设计阶段已完成且门禁签名有效，可向用户交付评审表并等待人工评审",
-        "skills/argus/references/contracts.md",
-        [],
-    )
+    gate = f"python3 <argus>/scripts/phase_gate.py {run_dir} --phase"
+    for stage, checks, command, doc in (
+        ("review", ("review",),
+         f"仅交付用例时本 run 到此结束；要继续验证就交付评审表并等待人员明确通过，交回后运行 {gate} review",
+         "skills/argus/references/case-review.md"),
+        ("scripts", ("scripts", "cases"),
+         f"冻结执行计划、探索页面、生成并发布脚本、写 discovery，然后运行 {gate} scripts 和 {gate} cases",
+         "skills/argus/SKILL.md#4-探索页面并生成脚本"),
+        ("execution", ("execution",),
+         f"按平台执行已发布脚本，失败先出诊断包，然后运行 {gate} execution",
+         "skills/argus/SKILL.md#5-执行"),
+        ("report", ("report",),
+         f"有产品缺陷时按 bug-reporter 落表并读回，再写 report.md，然后运行 {gate} report",
+         "skills/argus/references/report.md"),
+    ):
+        gaps = phase_gaps(run_dir, checks)
+        if gaps:
+            return step(stage, command, doc, gaps)
+        completed.append(stage)
+
+    return step("completed", "全部阶段门禁已通过，按 SKILL.md 第 8 节清理并交付", "skills/argus/SKILL.md#8-报告与清理", [])
 
 
 def main() -> int:

@@ -96,9 +96,8 @@ class SchedulerTests(unittest.TestCase):
             slot = json.loads((root / "manifest.json").read_text())["timing"]["generation"]
             self.assertAlmostEqual(datetime.fromisoformat(slot["startedAt"]).timestamp(), 100.1234567, places=6)
             self.assertAlmostEqual(datetime.fromisoformat(slot["endedAt"]).timestamp(), 104.1234567, places=6)
-            from timing import gaps, summary
+            from timing import summary
             manifest = json.loads((root / 'manifest.json').read_text())
-            self.assertEqual(gaps(root, manifest)[0], [])
             timing = next(row for row in summary(root, manifest)['stages'] if row['stage'] == 'generation')
             self.assertEqual(timing['status'], 'measured')
             self.assertEqual(timing['tasks'], 1)

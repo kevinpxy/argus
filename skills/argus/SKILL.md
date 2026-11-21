@@ -34,7 +34,6 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete
 - `cases.json` 是唯一来源。改用例只改它再重新渲染，表格由渲染生成。
 - `suite` 默认 `ui`；纯接口、性能、安全分别标 `api`、`performance`、`security`。
 - 本阶段只依据 PRD 写用例；测试站探测、查库、页面地图和脚本留到第 4、5 阶段。
-- 写用例前后各打一次 `timing.py <runDir> stamp --stage generation --event start|end`。
 - 多事件交错、并发、重试难推演时，按 [按需形式化准则](../decision-router/references/formal-routing.md) 调用 [TLA+ 子技能](skills/formal-verification/SKILL.md)，反例写成用例后 `tlc_runner.py sync-cases` 绑定。
 
 完成标准是门禁打印 `PASSED`。交付时附上这段输出，manifest 只由脚本写入。
@@ -47,7 +46,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete
 
 ## 4. 探索页面并生成脚本
 
-1. 按 [新 run 执行规划](references/scheduling.md#新-run-执行规划必需) 运行 `execution.py`，冻结执行并发与 bindings。
+1. 按 [新 run 执行规划](references/execution-planning.md#新-run-执行规划必需) 运行 `execution.py`，冻结执行并发与 bindings。
 2. UI 用例先按 [轻量校验](references/page-diagnostics.md#探索前轻量校验) 核实环境，再用 [页面探索](skills/page-exploration/SKILL.md) 采集地图。纯 API 跳过。
 3. 用 [脚本生成](skills/script-generation/SKILL.md) 按已就绪的 spec 分批生成、发布、discovery。探索与生成共享队列重叠进行。
 
@@ -58,7 +57,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete
 按 [平台路由](../decision-router/references/platform-routing.md) 选 web、mobile 或 both，再读 [web-e2e-test](../web-e2e-test/SKILL.md) 或 [mobile-e2e-test](../mobile-e2e-test/SKILL.md) 执行。移动端只支持本地真机。
 
 - 定位器只来自本 run 地图或当场探针。
-- `retries=0`。首次失败即停，出诊断包，只定向重跑该用例。规则见 [门禁四](references/gates.md#门禁四重试纪律阶段-5-每次失败后)。
+- `retries=0`。首次失败即停，出诊断包，只定向重跑该用例。规则见 [重试纪律](references/gates.md#重试纪律第-5-阶段每次失败后)。
 - 用例需要查库时，派独立 SQL agent 按 [数据库核验](references/mysql.md) 执行。
 - 配置选了 ego 时按 web-e2e-test 的辅助流程用，真实断言仍由 Playwright 负责。
 

@@ -183,16 +183,6 @@ class TimingTest(unittest.TestCase):
             self.assertEqual(report["uncoveredMs"], "unknown")
             self.assertEqual(report["designTotalMs"], "unknown")
 
-    def test_gaps_command_blocks_handwritten_slots(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            run = Path(tmp)
-            (run / "manifest.json").write_text(json.dumps({"timing": {
-                "publish": {"startedAt": "2026-01-01T00:00:00+00:00", "endedAt": "2026-01-01T00:01:00+00:00"}}}))
-            result = self.run_cli(run, "gaps")
-            self.assertEqual(result.returncode, 2)
-            self.assertIn("publish", result.stdout)
-            self.run_cli(run, "run", "--stage", "evidence", "--exec", sys.executable, "-c", "pass")
-
 
 if __name__ == "__main__":
     unittest.main()

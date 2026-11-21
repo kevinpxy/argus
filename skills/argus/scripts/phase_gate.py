@@ -2,7 +2,7 @@
 """Argus 阶段门禁检查：核对过程证据是否存在且自洽。
 
 用法：
-    python3 phase_gate.py <runDir> --phase design|target|review|scripts|cases|execution|report
+    python3 phase_gate.py <runDir> --phase design|target|review|publish|scripts|cases|execution|report
 
 退出码：0 = PASSED，2 = BLOCKED，1 = 参数或文件读取错误。
 只读检查，不写任何文件；不改动 run 快照。
@@ -109,7 +109,7 @@ class Gate:
     def need_file(self, rel: str, why: str) -> bool:
         return self.need((self.run_dir / rel).is_file(), f"缺少 {rel}（{why}）")
 
-    # --- 门禁一：目标冻结 ---
+    # --- 目标冻结 ---
     def target(self) -> None:
         if not self.need(self.manifest is not None, "缺少 manifest.json（阶段 1 未冻结运行身份）"):
             return
@@ -162,7 +162,7 @@ class Gate:
         self.need_file(xlsx, "评审表未渲染：运行 cases_tool.py render --out <runDir>/cases")
         self._formal_verification()
 
-    # --- 门禁三：页面地图与用例可执行性 ---
+    # --- 页面地图与用例可执行性 ---
     def cases(self) -> None:
         cases = read_json(self.run_dir / "cases/execution-cases.json")
         if not self.need(isinstance(cases, list) and bool(cases),
@@ -288,7 +288,7 @@ class Gate:
         self.need(not uncovered, "runner 未发现已批准用例的入口：" + ", ".join(map(str, uncovered[:8])))
         self.need(not extra, "runner 发现多余用例：" + ", ".join(map(str, extra[:8])))
 
-    # --- 门禁四：执行与重试纪律 ---
+    # --- 执行与重试纪律 ---
     def execution(self) -> None:
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
@@ -318,15 +318,10 @@ class Gate:
         self.need(not missing, "执行事实缺口：" + "; ".join(missing[:10]))
         self.need_file("evidence/playwright-results.json", "缺少 runner 原始输出")
 
-    # --- 门禁五：计时与报告 ---
+    # --- 报告 ---
     def report(self) -> None:
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
-        from timing import gaps as timing_gaps
-        found, completed = timing_gaps(self.run_dir, self.manifest)
-        self.need(bool(completed), "没有任何实测计时（manifest.timing 为空或全部未经计时探针）")
-        for message in found:
-            self.need(False, message)
         report = self.run_dir / "report.md"
         if self.need(report.is_file(), "缺少 report.md"):
             text = report.read_text(encoding="utf-8", errors="ignore")

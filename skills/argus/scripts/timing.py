@@ -140,24 +140,6 @@ def stamp(path, stage, event):
     return update(path, mutate)
 
 
-def gaps(run, manifest):
-    """Blocks that must stop the report: unmeasured stages and backfilled ones."""
-    found, completed = [], []
-    timing = manifest.get("timing") or {}
-    for stage in ALLOWED:
-        slot = timing.get(stage)
-        if not isinstance(slot, dict):
-            continue
-        if slot.get("status") == "unknown":
-            found.append(f"{stage} 记为 unknown：{slot.get('reason') or '无观测值'}")
-        elif slot.get("source") != SOURCE or "startedAt" not in slot or "endedAt" not in slot:
-            found.append(f"{stage} 无计时探针记录（source={slot.get('source') or '缺失'}）："
-                         "手写时间戳不计入耗时报告")
-        else:
-            completed.append(stage)
-    return found, completed
-
-
 def _usage_ms(rows, key):
     seen = [r["usage"][key] for r in rows
             if isinstance(r.get("usage"), dict) and isinstance(r["usage"].get(key), (int, float))]
@@ -261,7 +243,7 @@ def run_measured(path, run, stage, command):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
-    parser.add_argument("command", choices=("stamp", "show", "run", "summary", "gaps"))
+    parser.add_argument("command", choices=("stamp", "show", "run", "summary"))
     parser.add_argument("--stage")
     parser.add_argument("--event", choices=("start", "end"))
     parser.add_argument("--json", action="store_true", help="summary 输出机器可读 JSON")
@@ -282,12 +264,6 @@ def main():
             manifest = json.loads(path.read_text(encoding="utf-8"))
             print(json.dumps(manifest.get("timing") or {}, ensure_ascii=False, indent=2))
             return 0
-        if args.command == "gaps":
-            manifest = json.loads(path.read_text(encoding="utf-8"))
-            found, completed = gaps(args.run.resolve(), manifest)
-            print(json.dumps({"status": "BLOCKED" if found else "PASSED", "gaps": found,
-                              "measured": completed}, ensure_ascii=False))
-            return 2 if found else 0
         if args.command == "summary":
             manifest = json.loads(path.read_text(encoding="utf-8"))
             report = summary(args.run.resolve(), manifest)

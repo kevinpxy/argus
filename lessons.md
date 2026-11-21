@@ -11,7 +11,7 @@
 5. **正向表述。** 写应该怎么做和原因，例如「目标只来自 web-private.json」而不是「禁止自建环境」。凭据不进聊天、不改被测仓库、不覆盖已有文件这类安全底线可以保留否定句，并配上正向目标。（Negation 失效模式，Prompt the positive；mattpocock）
 6. **单一事实来源。** 每类信息只有一个所属文件，其他地方只放链接。setup-argus 的分工：
    - `storage.md`：文件位置、项目与 run 身份、Web 私有文件模板、迁移。
-   - 执行期内容归使用方：Playwright/ego 在 web-e2e-test，Appium 与移动端私有配置在 mobile-e2e-test，账号池在 argus `scheduling.md`，MySQL 连接在 argus `mysql.md`，TLC 在 formal-verification。
+   - 执行期内容归使用方：Playwright/ego 在 web-e2e-test，Appium 与移动端私有配置在 mobile-e2e-test，账号池在 argus `execution-planning.md`，MySQL 连接在 argus `mysql.md`，TLC 在 formal-verification。
    - `config.md`：argus-model.json 字段与开关语义。
    - `models.md`：模型映射与强度。
    - `interaction.md`：怎么提问。
