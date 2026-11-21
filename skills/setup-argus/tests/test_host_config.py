@@ -499,5 +499,63 @@ class HostConfigSourceTests(unittest.TestCase):
             self.assertEqual([r["model"] for r in report["configuredSources"]], ["g1"])
 
 
+class ModelCatalogTests(unittest.TestCase):
+    CATALOG = {"schemaVersion": 1, "models": [{"id": "m1", "efforts": ["low", "high"]}, {"id": "m2", "efforts": ["low"]}]}
+
+    def save(self, root, overrides, session=None):
+        return configure(root / "project", "claude", root / "runtime", {"schemaVersion": 1, **overrides}, save=True,
+                         state_dir=root / "state", model_catalog=self.CATALOG, session=session)
+
+    def test_save_rejects_models_and_efforts_the_host_did_not_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "project").mkdir()
+            for overrides, reason in [
+                    ({"roles": {"generation": {"mode": "delegate", "model": "m9"}}}, "selected model was not discovered"),
+                    ({"roles": {"generation": {"mode": "delegate", "model": "m2", "effort": "high"}}},
+                     "selected effort is unsupported for this model"),
+                    ({"defaultEffort": "xhigh"}, "default effort was not discovered"),
+                    ({"defaultEffort": "high"}, "default effort is not verified for every assigned model")]:
+                with self.assertRaisesRegex(ValueError, "^" + reason + "$"):
+                    self.save(root, overrides)
+            self.assertFalse((root / "runtime" / "argus-model.json").exists())
+            self.save(root, {"defaultEffort": "high"}, session={"model": "m1"})
+            saved = json.loads((root / "runtime" / "argus-model.json").read_text())
+            self.assertEqual(saved["defaultEffort"], "high")
+
+
+class CodexSessionTests(unittest.TestCase):
+    THREAD = "0199a000-0000-7000-8000-000000000001"
+
+    def rollout(self, root, *events):
+        day = root / "runtime" / "sessions" / "2026" / "11" / "20"
+        day.mkdir(parents=True, exist_ok=True)
+        (day / f"rollout-2026-11-20T00-00-00-{self.THREAD}.jsonl").write_text(
+            "\n".join(e if isinstance(e, str) else json.dumps(e) for e in events) + "\n")
+
+    def test_doctor_reads_last_turn_context_of_the_verified_thread(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.rollout(root, {"type": "session_meta", "payload": {"id": self.THREAD}},
+                         {"type": "turn_context", "payload": {"model": "gpt-a", "effort": "low"}}, "{truncated",
+                         {"type": "turn_context", "payload": {"model": "gpt-b", "effort": "high"}})
+            code, report = cli(root, "doctor", session=self.THREAD)
+            self.assertEqual(code, 0, report)
+            session = report["sessionEffective"]
+            self.assertEqual((session["model"], session["effort"], session["source"]),
+                             ("gpt-b", "high", "codex-last-recorded-turn-context"))
+            code, report = cli(root, "doctor", "--session-effort", "medium", session=self.THREAD)
+            self.assertEqual(report["sessionEffective"]["sources"],
+                             {"model": "codex-last-recorded-turn-context", "effort": "caller-supplied-session-metadata"})
+
+    def test_unverified_rollout_is_ignored(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.rollout(root, {"type": "session_meta", "payload": {"id": "someone-else"}},
+                         {"type": "turn_context", "payload": {"model": "gpt-b", "effort": "high"}})
+            code, report = cli(root, "doctor", session=self.THREAD)
+            self.assertEqual((report["sessionEffective"]["model"], report["sessionEffective"]["sources"]), ("unknown", {}))
+
+
 if __name__ == "__main__":
     unittest.main()
