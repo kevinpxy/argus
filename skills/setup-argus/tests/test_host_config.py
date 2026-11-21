@@ -438,7 +438,8 @@ class ParallelConfigTests(unittest.TestCase):
             self.assertEqual(report["reason"], "doctor is read-only; use save for overrides")
             code, report = cli(root, "save", session="config-only-session")
             self.assertEqual(code, 0, report)
-            self.assertEqual(report["configWritten"], str((root / "runtime" / "argus-model.json").resolve()))
+            self.assertEqual(report, {"schemaVersion": 1, "status": "SAVED", "projectId": "project",
+                                      "configWritten": str((root / "runtime" / "argus-model.json").resolve())})
             self.assertTrue((root / "runtime" / "argus-model.json").is_file())
             self.assertFalse((root / "state" / "projects" / "project" / "runs").exists())
             self.assertFalse((root / "state" / "projects" / "project" / ".sessions").exists())

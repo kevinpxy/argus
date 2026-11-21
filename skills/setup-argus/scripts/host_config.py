@@ -96,6 +96,10 @@ def main():
         config, sources, runtime_path, _, _ = configure(
             args.project, args.host, args.runtime_dir, overrides, save, None, session,
             args.state_dir, project_overrides, catalog, args.project_id, config_only=True)
+        if save and args.format == "json":
+            print(json.dumps({"schemaVersion": 1, "status": "SAVED", "projectId": sources["projectId"],
+                              "configWritten": str(runtime_path)}, ensure_ascii=False))
+            return 0
         stage = "report-generation"
         delivery_status = publication_status(config)
         tla_env = os.environ.get("TLA2TOOLS")
