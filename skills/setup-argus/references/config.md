@@ -45,8 +45,7 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 | --- | --- |
 | host | 只在运行快照元信息中记录当前宿主 |
 | defaultEffort / roles.*.effort | 默认强度与角色覆盖；取 session/model-default 或该模型实际支持的档位，各宿主用各自的级别；决策模型强度 N/A |
-| delegate 模式 | 绑定 provider/model，先验证宿主模型委派 API 与授权，缺少时 BLOCKED |
-| api 模式 | provider/model/protocol、baseUrl 与 baseUrlEnv 恰一、endpointPath 与 endpointPathEnv 恰一、认证环境引用；与 inherit 互斥 |
+| roles.*.mode | 只有 delegate：经宿主子 Agent 调用所绑定的 provider/model，沿用宿主现有认证；先验证委派能力与授权，缺少时 BLOCKED。旧配置中的 api 模式会被拒绝，用 `save --overrides` 为该角色保存 delegate 绑定 |
 | vision | requires 包含 image-input，需要实测或可信的宿主能力证据 |
 | prdPath | 用户指定、完整可读的实际文件，更换 PRD 需用户明确指定 |
 | baseUrlEnv | 合法环境变量名，运行时解析后校验 allowedHosts |
@@ -58,7 +57,7 @@ python3 <skill>/scripts/host_config.py ensure-run --host claude --project <仓�
 
 环境变量名匹配 `[A-Za-z_][A-Za-z0-9_]*`。URL 只接受预期协议，并拒绝用户信息和 token 查询；执行目标限制在授权主机与路径。密钥以环境变量名引用，config 和输出中都只出现变量名；headers 只记录头名与 secretEnv 引用。
 
-角色覆盖示例：generation 走独立 API 时指定 mode=api、provider、model、protocol=openai-chat、baseUrlEnv、endpointPathEnv、apiKeyEnv，其他角色保持 inherit-parent 子 Agent。委派沿用宿主现有认证。执行方式验证通过后才标为已切换。
+执行方式验证通过后才标为已切换。
 
 doctor 需列出实际工具版本、targetFingerprint、testedAt 与证据路径；只发现二进制、配置项或模型名时标未验证。本包不含供应商专用 Laya、办公 CLI 或通用配置校验运行时，宿主按上表验证，未知协议 BLOCKED。
 

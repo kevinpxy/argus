@@ -93,7 +93,8 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
     if initialize and runtime_path is None:
         raise ConfigError("select a runtime before initializing")
     overrides = runtime_overrides(overrides or {"schemaVersion": 1})
-    current = agent_settings(load_json(runtime_path)) if runtime_path else {"schemaVersion": 1, "projects": {}}
+    # 已保存配置先与覆盖合并再校验，覆盖可替换已失效的条目。
+    current = load_json(runtime_path) if runtime_path else {"schemaVersion": 1}
     if model_catalog is not None:
         catalog = model_catalog_entries(model_catalog)
         for binding in overrides.get("roles", {}).values():
@@ -105,7 +106,8 @@ def configure(project, host, runtime_dir=None, overrides=None, initialize=False,
         if overrides.get("defaultEffort") not in {None, "session", "model-default"}:
             if not any(overrides["defaultEffort"] in entry["efforts"] for entry in catalog.values()):
                 raise ConfigError("default effort was not discovered")
-            preview = merge(merge(initial_config(), {k: v for k, v in current.items() if k != "projects"}), overrides)
+            merged = agent_settings(merge(current, overrides))
+            preview = merge(initial_config(), {k: v for k, v in merged.items() if k != "projects"})
             for binding in preview["roles"].values():
                 level = binding.get("effort", preview["defaultEffort"])
                 model = binding.get("model", "inherit-parent")

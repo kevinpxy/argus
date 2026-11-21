@@ -48,6 +48,6 @@
 }
 ```
 
-调用参数以 `dispatch.py` 输出的 card 为准，它已应用 [配置变更路由](../../decision-router/references/config-changes.md) 验证过的调整。delegate 用宿主子 Agent 工具（Codex 为 spawn_agent 的 model/reasoning_effort，Claude Code 为 Agent 的对应参数）；api 按 Provider 实际协议传参。具体模型的 session 强度只用当前轮可靠元数据传入；只有最后记录值时，先问用户选固定强度还是 model-default。宿主不支持所需模型或强度、或策略禁止委派时，该角色 BLOCKED，主会话保持原模型。
+调用参数以 `dispatch.py` 输出的 card 为准，它已应用 [配置变更路由](../../decision-router/references/config-changes.md) 验证过的调整。delegate 用宿主子 Agent 工具（Codex 为 spawn_agent 的 model/reasoning_effort，Claude Code 为 Agent 的对应参数）。具体模型的 session 强度只用当前轮可靠元数据传入；只有最后记录值时，先问用户选固定强度还是 model-default。宿主不支持所需模型或强度、或策略禁止委派时，该角色 BLOCKED，主会话保持原模型。
 
 恢复时沿用原冻结的角色策略：`inherit-parent` 和 `session` 在当前轮重新解析，明确指定的模型与强度保持原绑定。只更换协调者模型或宿主时沿用原 run，能力不足按 [恢复契约](../../argus/references/resume.md) 阻塞对应步骤。报告分别记录请求值、解析值和实际调用值。

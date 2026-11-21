@@ -55,7 +55,8 @@ def update_sheet(path, overrides, validate):
     with path.with_suffix(".lock").open("a") as lock:
         os.chmod(lock.name, 0o600)
         fcntl.flock(lock, fcntl.LOCK_EX)
-        result = validate(merge(validate(load_json(path)), overrides))
+        # 先合并再校验：覆盖可以整体替换已保存但已失效的角色绑定。
+        result = validate(merge(load_json(path), overrides))
         if not path.exists() or load_json(path) != result:
             write_json(path, result)
     return result
@@ -108,7 +109,9 @@ def runtime_overrides(data):
             binding["model"] = "inherit-parent"
             binding.pop("inherit", None)
             binding.pop("provider", None)
-        if binding.get("mode") not in {"delegate", "api"} or "inherit" in binding:
+        if binding.get("mode") == "api":
+            raise ConfigError(f"roles.{role} uses retired api mode; save a delegate binding for it")
+        if binding.get("mode") != "delegate" or "inherit" in binding:
             raise ConfigError("invalid role binding")
         if binding["mode"] == "delegate" and not binding.get("model"):
             binding["model"] = "inherit-parent"

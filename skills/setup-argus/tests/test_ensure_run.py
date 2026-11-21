@@ -166,6 +166,29 @@ class EnsureRunTests(unittest.TestCase):
         self.assertNotIn("private-value", json.dumps(report))
         self.assertEqual(report["reason"], "inspect the indicated stage and local configuration")
 
+    def save(self, overrides):
+        result = subprocess.run([sys.executable, SCRIPT, "save", "--host", "claude", "--project", str(self.project),
+                                 "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
+                                 "--overrides", overrides], capture_output=True, text=True)
+        return result.returncode, json.loads(result.stdout)
+
+    def test_api_mode_is_retired_and_saved_api_role_can_be_replaced(self):
+        retired = "roles.generation uses retired api mode; save a delegate binding for it"
+        code, report = self.save('{"schemaVersion": 1, "roles": {"generation": {"mode": "api", "model": "m1"}}}')
+        self.assertEqual((code, report["reason"]), (2, retired))
+        self.config.parent.mkdir(parents=True)
+        self.config.write_text(json.dumps({"schemaVersion": 1, "roles": {
+            "reasoning": {"mode": "delegate", "model": "inherit-parent"},
+            "generation": {"mode": "api", "model": "m1", "protocol": "openai-chat", "apiKeyEnv": "KEY"}}}))
+        code, report = self.run_ensure("--stage", "cases")
+        self.assertEqual((code, report["reason"]), (2, retired))
+        code, report = self.save('{"schemaVersion": 1, "roles": {"generation": {"mode": "delegate", "model": "inherit-parent"}}}')
+        self.assertEqual(code, 0, report)
+        self.assertEqual(json.loads(self.config.read_text())["roles"]["generation"],
+                         {"mode": "delegate", "model": "inherit-parent"})
+        code, report = self.run_ensure("--stage", "cases")
+        self.assertEqual(report["status"], "READY", report)
+
 
 if __name__ == "__main__":
     unittest.main()
