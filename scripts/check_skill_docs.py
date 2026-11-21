@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""按 lesson.md 检查 Skill 文档：链接与锚点、description 触发句、开头强制先读；否定句只统计。
+"""按 lessons.md 检查 Skill 文档：链接与锚点、description 触发句、开头强制先读；否定句只统计。
 
 用法：python3 scripts/check_skill_docs.py [仓库根]
 退出码：0 = 通过，1 = 有错误。

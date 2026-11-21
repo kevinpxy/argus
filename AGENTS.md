@@ -15,7 +15,7 @@ plugin.json         # 插件元数据（同步 .claude-plugin / .codex-plugin / 
 
 - **相对路径与清单一致**：技能间通过相对路径互相引用；新增、重命名或迁移技能时，同步检查相关 `SKILL.md` 引用及各宿主插件清单。
 - **文档与脚本语言**：面向用户和 Agent 的说明、提示词与注释以简洁准确的中文为主；代码符号、配置键与 CLI 参数保持英文原名。
-- **改写 Skill 文档**：新增或修改 `SKILL.md`、`references/`、门禁脚本前，按 [lesson.md](lesson.md) 的原则与流程自检，改完运行 `python3 -B scripts/check_skill_docs.py` 至 PASSED。
+- **改写 Skill 文档**：新增或修改 `SKILL.md`、`references/`、门禁脚本前，按 [lessons.md](lessons.md) 的原则与流程自检，改完运行 `python3 -B scripts/check_skill_docs.py` 至 PASSED。
 - **测试验证**：修改 `scripts/` 或门禁逻辑后，运行对应技能的 `pytest`（如 `pytest skills/argus/tests`、`pytest skills/prd-to-cases/tests`）并确认全部通过。
 - **敏感数据隔离**：`.env*`、测试账号及运行产物保存在私有工作区，严禁提交到仓库。
 
