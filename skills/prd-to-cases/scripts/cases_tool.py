@@ -179,6 +179,7 @@ def render_xlsx(data, path):
              '、'.join(rule_ref.get(r, r) for r in c['rules']), '未测试'] for c in data['cases']]
     sheet(ws, ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果'],
           [14, 10, 32, 7, 34, 42, 46, 14, 10], rows)
+    ws.column_dimensions['B'].hidden = ws.column_dimensions['H'].hidden = True  # 编号供回表比对，评审人不看
     start = 2
     for r in range(3, ws.max_row + 2):
         if r > ws.max_row or ws.cell(r, 1).value != ws.cell(start, 1).value:
@@ -191,9 +192,10 @@ def render_xlsx(data, path):
         dv.add(f'I2:I{ws.max_row}')
 
     if data.get('questions'):
+        title = {c['id']: c['title'] for c in data['cases']}
         qs = wb.create_sheet('待确认事项')
-        sheet(qs, ['主题', '问题', '当前按此编写', '影响用例'], [16, 50, 46, 16],
-              [[q['topic'], q['question'], q['assumption'], '、'.join(q.get('cases') or [])]
+        sheet(qs, ['主题', '问题', '当前按此编写', '影响用例'], [16, 50, 46, 32],
+              [[q['topic'], q['question'], q['assumption'], '\n'.join(title.get(i, i) for i in q.get('cases') or [])]
                for q in data['questions']])
     wb.save(path)
 

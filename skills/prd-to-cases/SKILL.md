@@ -88,6 +88,6 @@ description: Turns a PRD into a human-review test case workbook (Excel + Markdow
 python3 <本目录>/scripts/cases_tool.py render <cases.json>
 ```
 
-生成「功能名称用例(V版本).xlsx」（用例主表 + 待确认事项，测试结果为下拉，默认「未测试」）和阅读版 `cases.md`。
+生成「功能名称用例(V版本).xlsx」（用例主表 + 待确认事项，测试结果为下拉，默认「未测试」；「用例编号」「需求条款」列隐藏，供回表比对与追溯）和阅读版 `cases.md`。
 
 交付时告诉用户：用例条数、按分组的分布、待确认事项条数和最需要拍板的 1~2 条、评审子 Agent 发现并修复了什么、文件路径。交付评审表即本技能结束；需要执行时，由人工评审通过后再交给执行技能。

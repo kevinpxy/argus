@@ -83,12 +83,14 @@ def test_render_writes_named_workbook_and_readable_markdown(tmp_path):
     assert [c.value for c in main[1]] == ['场景', '用例编号', '用例标题', '优先级', '前置条件',
                                           '操作步骤', '预期结果', '需求条款', '测试结果']
     assert main['G3'].value == '1. 流程进入下一节点，B 的待办消失'
+    assert main['B3'].value == 'TC-002'
     assert main['H3'].value == '4.3-6'
+    assert main.column_dimensions['B'].hidden and main.column_dimensions['H'].hidden
     assert main['I2'].value == '未测试'
     assert main.data_validations.dataValidation[0].formula1.startswith('"未测试,通过')
     notes = wb['待确认事项']
     assert [c.value for c in notes[2]] == ['多人节点', '会签降级为或签是否适用全部审批方式？',
-                                           '按任意一人通过即推进编写', 'TC-002']
+                                           '按任意一人通过即推进编写', '会签节点驳回后再次提交只需一人审批']
 
     md = (tmp_path / 'cases.md').read_text(encoding='utf-8')
     assert '### TC-002 会签节点驳回后再次提交只需一人审批' in md
