@@ -28,7 +28,7 @@ PRD 写的是变化，用例还要知道变化落在哪些既有规则上。需�
 - 结论只用于两件事：把预期写到具体的既有取值（如「终止流程」「驳回到指定节点」），或者对每种既有取值提出更准的待确认问题。
 - **源码现状不能推翻 PRD**。代码与 PRD 冲突时，用例按 PRD 写，冲突写进待确认事项。
 
-完成条件：`cases.json` 写入 `codeSurvey` 并通过 lint。做了写 `baseline` 和 `findings`（每条注明类或文件名）；纯新功能或读不到源码时写 `skipped` 和原因。
+完成条件：`cases.json` 写入 `codeSurvey` 并通过 lint。做了写 `repo`（源码绝对路径）、`baseline`（如 `main@<SHA>`）和 `findings`，每条 `file` 写仓库内相对路径，lint 会用 git 核对它在基线中存在；纯新功能或读不到源码时写 `skipped` 和原因。
 
 ## 3. 先定口径，再写用例
 
@@ -59,7 +59,8 @@ PRD 写的是变化，用例还要知道变化落在哪些既有规则上。需�
                "preconditions": ["…"], "steps": ["…"], "expected": ["…"], "suite": "ui"}],
   "questions": [{"topic": "…", "question": "…", "assumption": "…", "cases": ["TC-001"]}],
   "outOfScope": [{"rule": "R9", "reason": "PRD 1.3 明确本期不做"}],
-  "codeSurvey": {"baseline": "main@31afa52", "findings": ["BpmUserTaskRejectHandlerTypeEnum：驳回处理现有终止流程、驳回到指定节点两种"]}
+  "codeSurvey": {"repo": "/abs/path/to/project", "baseline": "main@31afa52",
+                 "findings": [{"file": "bpm/enums/BpmUserTaskRejectHandlerTypeEnum.java", "text": "驳回处理现有终止流程、驳回到指定节点两种"}]}
 }
 ```
 
@@ -89,6 +90,6 @@ PRD 写的是变化，用例还要知道变化落在哪些既有规则上。需�
 python3 <本目录>/scripts/cases_tool.py render <cases.json>
 ```
 
-生成「功能名称用例(V版本).xlsx」（用例主表 + 待确认事项，测试结果为下拉，默认「未测试」；「用例编号」「需求条款」列隐藏，供回表比对与追溯）和阅读版 `cases.md`。
+通过后生成「功能名称用例(V版本).xlsx」（用例主表 + 待确认事项，测试结果为下拉，默认「未测试」；「用例编号」「需求条款」列隐藏，供回表比对与追溯）和阅读版 `cases.md`。
 
-交付时告诉用户：用例条数、按分组的分布、源码摸底基线或跳过原因、待确认事项条数和最需要拍板的 1~2 条、评审子 Agent 发现并修复了什么、文件路径。交付评审表即本技能结束；需要执行时，由人工评审通过后再交给执行技能。
+render 输出的交付摘要是条数、分组、摸底和文件路径的唯一来源，交付消息照它转述，再补充最需要拍板的 1~2 条待确认事项和评审子 Agent 发现并修复了什么。没有交付摘要就如实报告卡在哪一步。交付评审表即本技能结束；需要执行时，由人工评审通过后再交给执行技能。

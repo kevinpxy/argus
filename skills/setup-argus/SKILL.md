@@ -40,11 +40,11 @@ python3 <本目录>/scripts/host_config.py ensure-run --host <当前宿主> --st
 
 ## 4. 交付 run
 
-把 runId 与 runConfigHash 写入 manifest；`sessionRunReused: true` 表示复用了已有 run，以返回的 runId 为准。`privateFiles` 中 `blocking: true` 且状态不是 `FILLED` 的文件，告知绝对路径与缺失字段名，等用户确认已填好；MySQL 只影响需要查库的用例。
+ensure-run 已在 `manifestPath` 写好 run 身份（runId、projectId、runConfigHash，带 `--platform` 时含 platforms），已有 manifest 保持原样；`sessionRunReused: true` 表示复用了已有 run，以返回的 runId 为准。`privateFiles` 中 `blocking: true` 且状态不是 `FILLED` 的文件，告知绝对路径与缺失字段名，等用户确认已填好；MySQL 只影响需要查库的用例。
 
 向用户简要展示项目、runId、快照位置和「沿用已保存配置」，并列出本轮新保存的选择，然后直接进入调用方的下一阶段。Playwright、Appium、TLC 等依赖在首次实际使用时按 [Playwright](../web-e2e-test/references/playwright.md)、[Appium](../mobile-e2e-test/references/appium.md)、[TLC](../argus/skills/formal-verification/SKILL.md) 引导检查，只补缺的那一项，安装前取得授权。
 
-完成条件：manifest 已写入，阻断型私有文件已确认填好，调用方已进入下一阶段。
+完成条件：阻断型私有文件已确认填好，调用方已进入下一阶段。
 
 ## 保存与清理
 

@@ -16,12 +16,12 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 
 ## 1. 登记 run
 
-按 [新 run 复用入口](../setup-argus/SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath 和冻结的 runConfigPath，写 manifest。脚本返回问题时提出选择并暂停等回答。
+按 [新 run 复用入口](../setup-argus/SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath、冻结的 runConfigPath 和 manifestPath。脚本返回问题时提出选择并暂停等回答。READY 时 manifest 已含 run 身份，projectId 按当前目录自动分配，直接沿用。
 
-在 manifest 写入：
+在 manifest 补写：
 
 - `source`：`{"prdHash": <PRD 原始字节 SHA-256>, "revision": <有源码写 main@SHA，否则写应用版本>}`。
-- `platforms`：按 [平台路由](../decision-router/references/platform-routing.md) 取 `["web"]`、`["mobile"]` 或两者，纯 API 用 `["web"]`。target 与 execution 门禁按它判断。
+- `platforms`：ensure-run 未写时按 [平台路由](../decision-router/references/platform-routing.md) 取 `["web"]`、`["mobile"]` 或两者，纯 API 用 `["web"]`。target 与 execution 门禁按它判断。
 - `requiredMatrix`：必需矩阵，评审审批和探索计划都绑定它。
 
 ## 2. 写用例
@@ -38,7 +38,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete
 - 本阶段以 PRD 为依据，按 prd-to-cases 第 2 步只读摸底项目源码；测试站探测、查库、页面地图和脚本留到第 4、5 阶段。
 - 多事件交错、并发、重试难推演时，按 [按需形式化准则](../decision-router/references/formal-routing.md) 调用 [TLA+ 子技能](skills/formal-verification/SKILL.md)，反例写成用例后 `tlc_runner.py sync-cases` 绑定。
 
-完成标准是门禁打印 `PASSED`。交付时附上这段输出，manifest 只由脚本写入。
+完成标准是门禁打印 `PASSED` 和交付摘要。交付消息以这段摘要为准；没有 PASSED 时如实报告未完成和 gaps。`state`、`gates` 由门禁脚本写入。
 
 ## 3. 人工评审
 

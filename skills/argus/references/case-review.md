@@ -20,7 +20,7 @@
 
 ## 本地证据契约
 
-初始化时把 setup 返回的 `runConfigHash` 原样写入 manifest。旧 run 缺此值时从原 setup 回执核对快照，当前文件可能已改，不用它补算；无法核验就重新配置并审批新的关联 run。
+ensure-run 初始化时把 `runConfigHash` 写入 manifest。旧 run 缺此值时从原 setup 回执核对快照，当前文件可能已改，不用它补算；无法核验就重新配置并审批新的关联 run。
 
 **审批。** 由 `lifecycle.py <runDir> approve` 记录，命令见 SKILL.md 第 3 阶段。`--raw` 是 run 内保存的真实用户消息快照或平台审批回执，`--source-ref` 是可重新读取的原始来源，`--actor` 与带时区的 `--recorded-at` 取自原始记录。哈希、范围和写入位置由命令计算并自检，同一轮次已有不同证据时拒绝覆盖，修订后用新轮次。
 

@@ -47,6 +47,12 @@ class EnsureRunTests(unittest.TestCase):
         for directory in (snapshot.parent, snapshot.parent.parent):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700, directory)
         self.assertEqual(report["workspacePath"], str(snapshot.parent))
+        manifest = json.loads(Path(report["manifestPath"]).read_text())
+        self.assertEqual(Path(report["manifestPath"]), snapshot.parent / "manifest.json")
+        self.assertEqual({k: manifest[k] for k in ("runId", "projectId", "runConfigHash", "state")},
+                         {"runId": report["runId"], "projectId": "app",
+                          "runConfigHash": report["runConfigHash"], "state": "initialized"})
+        self.assertNotIn("platforms", manifest)
         self.assertEqual(report["privateFiles"], [])
         self.assertFalse((self.project_dir / "setup-answers.json").exists())
 
@@ -57,9 +63,12 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(report["status"], "READY", report)
         self.assertFalse(report["sessionRunReused"])
         self.assertEqual(self.config.read_bytes(), before)
+        manifest = Path(report["manifestPath"])
+        manifest.write_text(json.dumps({"runId": report["runId"], "state": "design_completed"}))
         code, again = self.run_ensure("--stage", "cases", session="s2")
         self.assertTrue(again["sessionRunReused"])
         self.assertEqual(again["runId"], report["runId"])
+        self.assertEqual(json.loads(manifest.read_text())["state"], "design_completed")
 
     def test_execute_stage_collects_answers_across_rounds_and_reports_private_files(self):
         code, report = self.run_ensure("--stage", "execute", "--platform", "web")
@@ -84,6 +93,7 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(project["delivery"]["mode"], "local")
         self.assertEqual(project["bugPublisher"]["localFormat"], "csv")
         self.assertIs(report["effective"]["requireHumanCaseReview"], False)
+        self.assertEqual(json.loads(Path(report["manifestPath"]).read_text())["platforms"], ["web"])
 
         files = {entry["file"]: entry for entry in report["privateFiles"]}
         self.assertEqual(files["web-private.json"]["status"], "TEMPLATE_CREATED")

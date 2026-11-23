@@ -86,7 +86,7 @@ def inspect_run(run_dir: Path) -> dict:
     if not isinstance(manifest, dict):
         return step(
             "init",
-            "python3 <setup-argus>/scripts/host_config.py ensure-run --host <宿主> --stage <阶段> (返回 runId 与快照后写 manifest.json)",
+            "python3 <setup-argus>/scripts/host_config.py ensure-run --host <宿主> --stage <阶段> (READY 时自动写入 manifest.json)",
             "skills/setup-argus/SKILL.md#2-调用-ensure-run",
             ["manifest.json"],
         )

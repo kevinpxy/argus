@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 from bug_questions import DEFINITIONS as BUG_QUESTIONS, next_questions as next_bug_questions
@@ -136,6 +137,23 @@ def effective(config):
             "deliveryMode": config["delivery"]["mode"]}
 
 
+PLATFORMS = {"web": ["web"], "api": ["web"], "mobile": ["mobile"], "both": ["web", "mobile"]}
+
+
+def write_manifest(run_dir, run_id, project_id, run_config_hash, platform):
+    """run 身份由脚本落盘；已有 manifest 原样保留，调用方只补 source、requiredMatrix 等业务字段。"""
+    path = run_dir / "manifest.json"
+    if not path.exists():
+        manifest = {"schemaVersion": 1, "runId": run_id, "projectId": project_id,
+                    "runConfigHash": run_config_hash, "state": "initialized",
+                    "createdAt": datetime.now(timezone.utc).isoformat()}
+        if platform:
+            manifest["platforms"] = PLATFORMS[platform]
+        write_json(path, manifest)
+        path.chmod(0o600)
+    return path
+
+
 def ensure_run(project, host, stage, platform, answers, session, records, runtime_dir=None, state_dir=None,
                project_id=None, session_id=None, new_task=False, run_id=None, config_only=False):
     """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。
@@ -195,8 +213,10 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
                 "privateFiles": private_files(paths["projectDir"], stage, platform)}
     config, sources, _, snapshot, run_id, reused = configure_session(
         project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id)
+    run_config_hash = hashlib.sha256(snapshot.read_bytes()).hexdigest()
+    manifest = write_manifest(snapshot.parent, run_id, project_id, run_config_hash, platform)
     report = {**base, "status": "READY", "runId": run_id, "runConfigPath": str(snapshot),
-              "runConfigHash": hashlib.sha256(snapshot.read_bytes()).hexdigest(),
+              "runConfigHash": run_config_hash, "manifestPath": str(manifest),
               "workspacePath": str(snapshot.parent), "sessionRunReused": reused,
               "agentSlots": host_agent_slots(host, records),
               "effective": effective(config),

@@ -156,7 +156,7 @@ class InlineOverridesTests(unittest.TestCase):
                 self.assertEqual(data["config"], expected)
                 self.assertEqual(data["runId"], report["runId"])
                 self.assertEqual(snapshot.parent.parent, project_dir / "runs")
-                self.assertEqual(list(snapshot.parent.iterdir()), [snapshot])
+                self.assertEqual(sorted(snapshot.parent.iterdir()), [snapshot, snapshot.parent / "manifest.json"])
                 self.assertNotIn("private-test-secret", snapshot.read_text() + json.dumps(report))
                 snapshots.append(snapshot)
             self.assertNotEqual(*snapshots)
@@ -448,7 +448,7 @@ class ParallelConfigTests(unittest.TestCase):
             old_run_dir = Path(first["workspacePath"])
             proj_dir = old_run_dir.parent.parent
             old_ts = time.time() - 200 * 3600.0
-            for target in [old_run_dir, old_run_dir / "argus-model.json", * (proj_dir / ".sessions").iterdir()]:
+            for target in [old_run_dir, *old_run_dir.iterdir(), *(proj_dir / ".sessions").iterdir()]:
                 os.utime(target, (old_ts, old_ts))
 
             code, report = cli(root, "ensure-run", "--stage", "cases", session="new-session")

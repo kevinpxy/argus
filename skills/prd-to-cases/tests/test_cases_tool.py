@@ -1,5 +1,6 @@
 import copy
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,9 +32,26 @@ VALID = {
          'assumption': '按任意一人通过即推进编写', 'cases': ['TC-002']},
     ],
     'outOfScope': [{'rule': 'R3', 'reason': 'PRD 1.3 明确本期不做'}],
-    'codeSurvey': {'baseline': 'main@31afa52',
-                   'findings': ['BpmUserTaskApproveMethodEnum 现有随机一人、会签、或签、依次审批四种方式']},
+    'codeSurvey': {'repo': '/repo', 'baseline': 'main@31afa52',
+                   'findings': [{'file': 'bpm/BpmUserTaskApproveMethodEnum.java',
+                                 'text': '现有随机一人、会签、或签、依次审批四种方式'}]},
 }
+
+
+def surveyed(tmp_path, files=('bpm/BpmUserTaskApproveMethodEnum.java',)):
+    """在临时 git 仓库提交 files，返回 codeSurvey 指向该基线的文档副本。"""
+    repo = tmp_path / 'repo'
+    for name in files:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text('enum', encoding='utf-8')
+    git = ['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
+    subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+    subprocess.run([*git, 'add', '.'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'base'], check=True)
+    sha = subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+    data = copy.deepcopy(VALID)
+    data['codeSurvey'].update(repo=str(repo), baseline=f'main@{sha}')
+    return data
 
 
 def lint(data):
@@ -79,16 +97,39 @@ def test_code_survey_must_record_findings_or_skip_reason():
     data = copy.deepcopy(VALID)
     del data['codeSurvey']
     assert any('codeSurvey' in e for e in lint(data)[0])
-    data['codeSurvey'] = {'baseline': 'main@31afa52', 'findings': []}
+    data['codeSurvey'] = {'repo': '/repo', 'baseline': 'main@31afa52', 'findings': []}
+    assert any('codeSurvey' in e for e in lint(data)[0])
+    data['codeSurvey']['findings'] = ['BpmUserTaskApproveMethodEnum 四种方式']
     assert any('codeSurvey' in e for e in lint(data)[0])
     data['codeSurvey'] = {'skipped': '纯新功能，不改动既有行为'}
     assert lint(data) == ([], [])
 
 
-def test_render_writes_named_workbook_and_readable_markdown(tmp_path):
+def test_verify_survey_requires_baseline_and_files_to_exist(tmp_path):
+    data = surveyed(tmp_path)
+    assert cases_tool.verify_survey(data) == []
+    data['codeSurvey']['findings'].append({'file': 'bpm/Invented.java', 'text': '编造的类'})
+    assert cases_tool.verify_survey(data) == [
+        f"codeSurvey: 基线 {data['codeSurvey']['baseline']} 中不存在文件 bpm/Invented.java（file 写仓库内相对路径）"]
+    data['codeSurvey']['baseline'] = 'main@' + '0' * 40
+    assert '找不到基线提交' in cases_tool.verify_survey(data)[0]
+    assert cases_tool.verify_survey({'codeSurvey': {'skipped': '纯新功能'}}) == []
+
+
+def test_lint_command_rejects_unverifiable_survey(tmp_path, capsys):
     src = tmp_path / 'cases.json'
     src.write_text(json.dumps(VALID, ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['lint', str(src)]) == 1
+    assert '找不到基线提交' in capsys.readouterr().out
+
+
+def test_render_writes_named_workbook_and_readable_markdown(tmp_path, capsys):
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(surveyed(tmp_path), ensure_ascii=False), encoding='utf-8')
     assert cases_tool.main(['render', str(src)]) == 0
+    out = capsys.readouterr().out
+    assert '用例 2 条，覆盖规则 3 条' in out and '分组：配置开关 1、再次提交 1' in out
+    assert '发现 1 条' in out and '待确认 1 条，本轮不测 1 条' in out
 
     wb = load_workbook(tmp_path / '审批驳回后重新发起用例(V0.3).xlsx')
     main = wb['用例主表']
@@ -108,7 +149,7 @@ def test_render_writes_named_workbook_and_readable_markdown(tmp_path):
     assert '### TC-002 会签节点驳回后再次提交只需一人审批' in md
     assert '{' not in md
     assert '本轮不测' in md
-    assert '源码摸底（main@31afa52）' in md and 'BpmUserTaskApproveMethodEnum' in md
+    assert '`bpm/BpmUserTaskApproveMethodEnum.java`：现有随机一人' in md
 
 
 def test_render_refuses_invalid_document(tmp_path):

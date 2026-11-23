@@ -5,12 +5,15 @@
   python3 cases_tool.py lint   <cases.json>
   python3 cases_tool.py render <cases.json> [--out <目录>]
 
-lint 只做便宜的结构检查，不判断业务对错；业务质量由评审子 Agent 与人工评审负责。
+lint 做结构检查，并用 git 核对源码摸底引用的文件确实存在于基线；不判断业务对错，
+业务质量由评审子 Agent 与人工评审负责。render 通过后打印交付摘要，交付消息以它为准。
 """
 import argparse
 import json
 import re
+import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 RESULT_OPTIONS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
@@ -105,10 +108,43 @@ def lint(data):
                 errors.append(f'questions[{i}]: 引用了不存在的用例 {cid}')
 
     survey = data.get('codeSurvey') or {}
-    if not str(survey.get('skipped') or '').strip() and not (
-            str(survey.get('baseline') or '').strip() and _strings(survey.get('findings'))):
-        errors.append('codeSurvey: 写明源码摸底的 baseline 与 findings，或用 skipped 写明不摸底的原因')
+    if not str(survey.get('skipped') or '').strip():
+        findings = survey.get('findings')
+        if not (str(survey.get('repo') or '').strip() and str(survey.get('baseline') or '').strip()
+                and isinstance(findings, list) and findings
+                and all(isinstance(f, dict) and str(f.get('file') or '').strip() and str(f.get('text') or '').strip()
+                        for f in findings)):
+            errors.append('codeSurvey: 写明源码摸底的 repo、baseline 与 findings（每条含 file 和 text），'
+                          '或用 skipped 写明不摸底的原因')
     return errors, warnings
+
+
+def verify_survey(data):
+    """用 git 核对 codeSurvey 引用的基线与文件真实存在；只在生成和设计门禁时调用。"""
+    survey = data.get('codeSurvey') or {}
+    if str(survey.get('skipped') or '').strip():
+        return []
+    repo, rev = survey['repo'], str(survey['baseline']).rsplit('@', 1)[-1]
+
+    def exists(obj):
+        return subprocess.run(['git', '-C', repo, 'cat-file', '-e', obj], capture_output=True).returncode == 0
+
+    if not exists(rev + '^{commit}'):
+        return [f"codeSurvey: 在 {repo} 找不到基线提交 {survey['baseline']}"]
+    return [f"codeSurvey: 基线 {survey['baseline']} 中不存在文件 {f['file']}（file 写仓库内相对路径）"
+            for f in survey['findings'] if not exists(f"{rev}:{f['file']}")]
+
+
+def summary(data, files):
+    """交付摘要全部由 cases.json 与实际文件计算，交付消息照此转述。"""
+    groups = Counter(c['group'] for c in data['cases'])
+    survey = data.get('codeSurvey') or {}
+    lines = [f"用例 {len(data['cases'])} 条，覆盖规则 {len(data['rules'])} 条",
+             '分组：' + '、'.join(f'{g} {n}' for g, n in groups.items()),
+             (f"源码摸底：{survey['baseline']}，发现 {len(survey['findings'])} 条" if survey.get('findings')
+              else f"源码摸底：未做（{survey.get('skipped')}）"),
+             f"待确认 {len(data.get('questions') or [])} 条，本轮不测 {len(data.get('outOfScope') or [])} 条"]
+    return '\n'.join(['交付摘要：', *[f'- {line}' for line in lines], *[f'- 文件：{f}' for f in files]])
 
 
 def _numbered(items):
@@ -144,7 +180,8 @@ def render_markdown(data):
         lines.append('')
     survey = data.get('codeSurvey') or {}
     if survey.get('findings'):
-        lines += [f"## 源码摸底（{survey['baseline']}）", '', *[f'- {f}' for f in survey['findings']], '']
+        lines += [f"## 源码摸底（{survey['baseline']}）", '',
+                  *[f"- `{f['file']}`：{f['text']}" for f in survey['findings']], '']
     elif survey.get('skipped'):
         lines += [f"未做源码摸底：{survey['skipped']}", '']
     if data.get('outOfScope'):
@@ -219,6 +256,7 @@ def main(argv=None):
 
     data = json.loads(Path(args.cases).read_text(encoding='utf-8'))
     errors, warnings = lint(data)
+    errors = errors or verify_survey(data)
     for w in warnings:
         print(f'WARN  {w}')
     for e in errors:
@@ -236,7 +274,7 @@ def main(argv=None):
     md.write_text(render_markdown(data), encoding='utf-8')
     xlsx = out / deliverable_name(data)
     render_xlsx(data, xlsx)
-    print(f'评审表：{xlsx}\n阅读版：{md}')
+    print(summary(data, [xlsx, md, Path(args.cases)]))
     return 0
 
 

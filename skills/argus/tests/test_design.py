@@ -57,6 +57,18 @@ class DesignGateTest(unittest.TestCase):
         write_cases(self.run, edited, render=False)
         self.assertTrue(any("cases.md" in g for g in self.design_gaps()))
 
+    def test_survey_citing_missing_source_file_blocks(self):
+        import subprocess
+        repo = self.run / "repo"
+        git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+        doc = json.loads(json.dumps(DOC))
+        doc["codeSurvey"] = {"repo": str(repo), "baseline": "HEAD",
+                             "findings": [{"file": "Refund.java", "text": "已有退款状态"}]}
+        write_cases(self.run, doc, render=False)
+        self.assertTrue(any("不存在文件 Refund.java" in g for g in self.design_gaps()))
+
     def test_bypass_script_blocks(self):
         write_cases(self.run)
         (self.run / "scripts").mkdir()

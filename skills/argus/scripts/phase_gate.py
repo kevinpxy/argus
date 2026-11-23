@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import digest, file_hash, safe_path
-from case_contract import load_cases, rendered_markdown_matches, review_artifacts
+from case_contract import load_cases, rendered_markdown_matches, review_artifacts, summary, verify_survey
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
@@ -166,6 +166,7 @@ class Gate:
         except ValueError as exc:
             self.gaps.append(str(exc))
             return
+        self.gaps.extend(verify_survey(doc))
         self.need(rendered_markdown_matches(self.run_dir, doc),
                   "cases/cases.md 与 cases.json 不一致：运行 cases_tool.py render --out <runDir>/cases")
         xlsx = review_artifacts(doc)[2]
@@ -451,6 +452,9 @@ def main() -> int:
         print(f"[{args.phase}] {status}")
         for gap in gate.gaps:
             print(f"  - {gap}")
+        if args.phase == "design" and status == "PASSED":
+            doc = load_cases(run_dir)
+            print(summary(doc, [run_dir / ref for ref in reversed(review_artifacts(doc))]))
     return 0 if status == "PASSED" else 2
 
 
