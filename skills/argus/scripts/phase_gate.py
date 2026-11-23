@@ -23,6 +23,8 @@ from case_contract import load_cases, rendered_markdown_matches, review_artifact
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
+GIT_REVISION = re.compile(r"@([0-9a-fA-F]{7,40})$")
+NO_SOURCE_SKIP = re.compile(r"无源码|没有源码|读不到源码|无法读取源码|缺少源码|未提供源码")
 STAGES = ("targetProbe", "exploration", "generation", "caseReview", "execution", "diagnosis", "publish")
 FORMAL_ARTIFACTS = ("formal/results.json", "cases/formal/findings.json")
 RAW_OUTPUTS = {"web": "evidence/playwright-results.json", "mobile": "evidence/appium-results.json"}
@@ -167,6 +169,12 @@ class Gate:
             self.gaps.append(str(exc))
             return
         self.gaps.extend(verify_survey(doc))
+        revision = str(((self.manifest or {}).get("source") or {}).get("revision") or "")
+        skipped = str((doc.get("codeSurvey") or {}).get("skipped") or "")
+        if GIT_REVISION.search(revision) and NO_SOURCE_SKIP.search(skipped):
+            self.gaps.append(
+                f"manifest.source.revision 已记录源码基线 {revision}，codeSurvey 不能以「{skipped}」跳过"
+            )
         self.need(rendered_markdown_matches(self.run_dir, doc),
                   "cases/cases.md 与 cases.json 不一致：运行 cases_tool.py render --out <runDir>/cases")
         xlsx = review_artifacts(doc)[2]

@@ -10,9 +10,11 @@ lint 做结构检查，并用 git 核对源码摸底引用的文件确实存在�
 """
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -99,10 +101,13 @@ def lint(data):
     for rid in sorted(covered & set(excluded), key=str):
         warnings.append(f'规则 {rid} 同时有用例和 outOfScope，确认是否部分不测')
 
+    question_topics = set()
     for i, q in enumerate(data.get('questions') or []):
         for field in ('topic', 'question', 'assumption'):
             if not str(q.get(field) or '').strip():
                 errors.append(f'questions[{i}]: {field} 不能为空')
+        if str(q.get('topic') or '').strip():
+            question_topics.add(q['topic'])
         for cid in q.get('cases') or []:
             if cid not in case_ids:
                 errors.append(f'questions[{i}]: 引用了不存在的用例 {cid}')
@@ -110,38 +115,86 @@ def lint(data):
     survey = data.get('codeSurvey') or {}
     if not str(survey.get('skipped') or '').strip():
         findings = survey.get('findings')
-        if not (str(survey.get('repo') or '').strip() and str(survey.get('baseline') or '').strip()
-                and isinstance(findings, list) and findings
-                and all(isinstance(f, dict) and str(f.get('file') or '').strip() and str(f.get('text') or '').strip()
-                        for f in findings)):
-            errors.append('codeSurvey: 写明源码摸底的 repo、baseline 与 findings（每条含 file 和 text），'
+        valid_findings = (
+            isinstance(findings, list) and bool(findings)
+            and all(isinstance(f, dict)
+                    and str(f.get('file') or '').strip()
+                    and str(f.get('symbol') or '').strip()
+                    and str(f.get('text') or '').strip()
+                    and str(f.get('repo') or survey.get('repo') or '').strip()
+                    and str(f.get('baseline') or survey.get('baseline') or '').strip()
+                    for f in findings)
+        )
+        if not valid_findings:
+            errors.append('codeSurvey: 写明源码摸底的 repo、baseline 与 findings（每条含 file、symbol、text 及关联的 cases 或 question），'
                           '或用 skipped 写明不摸底的原因')
+        else:
+            for i, f in enumerate(findings):
+                fcases = f.get('cases') or []
+                fquestion = str(f.get('question') or '').strip()
+                if not isinstance(fcases, list) or (not fcases and not fquestion):
+                    errors.append(f'codeSurvey.findings[{i}]: 需关联至少一条 cases 或 question（对应 questions[].topic）')
+                    continue
+                for cid in fcases:
+                    if cid not in case_ids:
+                        errors.append(f'codeSurvey.findings[{i}]: 引用了不存在的用例 {cid}')
+                if fquestion and fquestion not in question_topics:
+                    errors.append(f'codeSurvey.findings[{i}]: 引用了不存在的待确认主题 {fquestion}')
+            distinct_files = {(str(f.get('repo') or survey.get('repo')), f['file']) for f in findings}
+            if len(distinct_files) < 2:
+                warnings.append('codeSurvey: 仅引用 1 个文件，请确认已顺调用链检查入口校验、核心流转、上下游副作用与存量兼容')
     return errors, warnings
 
 
 def verify_survey(data):
-    """用 git 核对 codeSurvey 引用的基线与文件真实存在；只在生成和设计门禁时调用。"""
+    """用 git 核对 codeSurvey 引用的基线、文件及符号真实存在；只在生成和设计门禁时调用。"""
     survey = data.get('codeSurvey') or {}
     if str(survey.get('skipped') or '').strip():
         return []
-    repo, rev = survey['repo'], str(survey['baseline']).rsplit('@', 1)[-1]
+    errors, commits, blobs = [], {}, {}
 
-    def exists(obj):
-        return subprocess.run(['git', '-C', repo, 'cat-file', '-e', obj], capture_output=True).returncode == 0
+    def has_commit(repo, rev):
+        key = (repo, rev)
+        if key not in commits:
+            commits[key] = subprocess.run(
+                ['git', '-C', repo, 'cat-file', '-e', rev + '^{commit}'], capture_output=True
+            ).returncode == 0
+        return commits[key]
 
-    if not exists(rev + '^{commit}'):
-        return [f"codeSurvey: 在 {repo} 找不到基线提交 {survey['baseline']}"]
-    return [f"codeSurvey: 基线 {survey['baseline']} 中不存在文件 {f['file']}（file 写仓库内相对路径）"
-            for f in survey['findings'] if not exists(f"{rev}:{f['file']}")]
+    def read_blob(repo, rev, rel):
+        key = (repo, rev, rel)
+        if key not in blobs:
+            res = subprocess.run(['git', '-C', repo, 'show', f'{rev}:{rel}'], capture_output=True)
+            blobs[key] = res.stdout.decode('utf-8', errors='replace') if res.returncode == 0 else None
+        return blobs[key]
+
+    for f in survey['findings']:
+        repo = str(f.get('repo') or survey.get('repo') or '').strip()
+        baseline = str(f.get('baseline') or survey.get('baseline') or '').strip()
+        rev = baseline.rsplit('@', 1)[-1]
+        if not has_commit(repo, rev):
+            msg = f'codeSurvey: 在 {repo} 找不到基线提交 {baseline}'
+            if msg not in errors:
+                errors.append(msg)
+            continue
+        content = read_blob(repo, rev, f['file'])
+        if content is None:
+            errors.append(f"codeSurvey: 基线 {baseline} 中不存在文件 {f['file']}（file 写仓库内相对路径）")
+        elif f['symbol'] not in content:
+            errors.append(f"codeSurvey: 基线 {baseline} 的 {f['file']} 中找不到符号 {f['symbol']}（填写实际读到的类、方法、函数或常量名）")
+    return errors
 
 
 def summary(data, files):
     """交付摘要全部由 cases.json 与实际文件计算，交付消息照此转述。"""
     groups = Counter(c['group'] for c in data['cases'])
     survey = data.get('codeSurvey') or {}
+    findings = survey.get('findings') or []
+    n_files = len({(str(f.get('repo') or survey.get('repo') or ''), f['file']) for f in findings})
+    baseline = survey.get('baseline') or (findings[0].get('baseline') if findings else '')
     lines = [f"用例 {len(data['cases'])} 条，覆盖规则 {len(data['rules'])} 条",
              '分组：' + '、'.join(f'{g} {n}' for g, n in groups.items()),
-             (f"源码摸底：{survey['baseline']}，发现 {len(survey['findings'])} 条" if survey.get('findings')
+             (f"源码摸底：{baseline}，查证 {n_files} 个文件，发现 {len(findings)} 条" if findings
               else f"源码摸底：未做（{survey.get('skipped')}）"),
              f"待确认 {len(data.get('questions') or [])} 条，本轮不测 {len(data.get('outOfScope') or [])} 条"]
     return '\n'.join(['交付摘要：', *[f'- {line}' for line in lines], *[f'- 文件：{f}' for f in files]])
@@ -180,8 +233,9 @@ def render_markdown(data):
         lines.append('')
     survey = data.get('codeSurvey') or {}
     if survey.get('findings'):
-        lines += [f"## 源码摸底（{survey['baseline']}）", '',
-                  *[f"- `{f['file']}`：{f['text']}" for f in survey['findings']], '']
+        baseline = survey.get('baseline') or survey['findings'][0].get('baseline', '')
+        lines += [f"## 源码摸底（{baseline}）", '',
+                  *[f"- `{f['file']}`（`{f['symbol']}`）：{f['text']}" for f in survey['findings']], '']
     elif survey.get('skipped'):
         lines += [f"未做源码摸底：{survey['skipped']}", '']
     if data.get('outOfScope'):
@@ -189,6 +243,21 @@ def render_markdown(data):
         lines += [f"- {rule_ref.get(o['rule'], o['rule'])}：{o['reason']}" for o in data['outOfScope']]
         lines.append('')
     return '\n'.join(lines)
+
+
+def _display_width(text):
+    return sum(2.2 if unicodedata.east_asian_width(ch) in 'WFA' else 1.0 for ch in str(text or ''))
+
+
+def _wrapped_lines(text, width):
+    usable = max(width - 3, 6)
+    return sum(max(1, math.ceil(_display_width(seg) / usable)) for seg in str(text or '').split('\n'))
+
+
+def _row_height(row, widths, skip_cols=()):
+    lines = max((_wrapped_lines(v, w) for idx, (v, w) in enumerate(zip(row, widths), 1) if idx not in skip_cols),
+                default=1)
+    return min(409, max(24, lines * 18 + 8))
 
 
 def render_xlsx(data, path):
@@ -202,8 +271,9 @@ def render_xlsx(data, path):
     head_fill = PatternFill('solid', fgColor='DDEBF7')
     wrap = Alignment(wrap_text=True, vertical='top')
 
-    def sheet(ws, headers, widths, rows):
+    def sheet(ws, headers, widths, rows, skip_cols=()):
         ws.append(headers)
+        ws.row_dimensions[1].height = max(26, _row_height(headers, widths, skip_cols))
         for col, width in enumerate(widths, 1):
             ws.column_dimensions[ws.cell(1, col).column_letter].width = width
             cell = ws.cell(1, col)
@@ -212,8 +282,7 @@ def render_xlsx(data, path):
         for row in rows:
             ws.append(row)
             r = ws.max_row
-            lines = max(str(v).count('\n') + 1 for v in row)
-            ws.row_dimensions[r].height = max(20, 16 * lines)
+            ws.row_dimensions[r].height = _row_height(row, widths, skip_cols)
             for col in range(1, len(headers) + 1):
                 ws.cell(r, col).alignment, ws.cell(r, col).border = wrap, border
         ws.freeze_panes = 'A2'
@@ -221,17 +290,25 @@ def render_xlsx(data, path):
     wb = Workbook()
     ws = wb.active
     ws.title = '用例主表'
+    main_widths = [14, 10, 32, 9, 34, 42, 46, 14, 10]
     rows = [[c['group'], c['id'], c['title'], c['priority'], _numbered(c['preconditions']),
              _numbered(c['steps']), _numbered(c['expected']),
              '、'.join(rule_ref.get(r, r) for r in c['rules']), '未测试'] for c in data['cases']]
     sheet(ws, ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果'],
-          [14, 10, 32, 7, 34, 42, 46, 14, 10], rows)
+          main_widths, rows, skip_cols=(1, 2, 8))
     ws.column_dimensions['B'].hidden = ws.column_dimensions['H'].hidden = True  # 编号供回表比对，评审人不看
     start = 2
     for r in range(3, ws.max_row + 2):
         if r > ws.max_row or ws.cell(r, 1).value != ws.cell(start, 1).value:
-            if r - 1 > start:
-                ws.merge_cells(start_row=start, start_column=1, end_row=r - 1, end_column=1)
+            end = r - 1
+            if end > start:
+                ws.merge_cells(start_row=start, start_column=1, end_row=end, end_column=1)
+            needed = _row_height([ws.cell(start, 1).value], [main_widths[0]])
+            actual = sum(ws.row_dimensions[i].height or 0 for i in range(start, end + 1))
+            if actual < needed:
+                extra = (needed - actual) / (end - start + 1)
+                for i in range(start, end + 1):
+                    ws.row_dimensions[i].height = min(409, (ws.row_dimensions[i].height or 0) + extra)
             start = r
     if ws.max_row > 1:
         dv = DataValidation(type='list', formula1='"' + ','.join(RESULT_OPTIONS) + '"', allow_blank=False)

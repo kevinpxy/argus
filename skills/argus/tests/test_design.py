@@ -57,17 +57,37 @@ class DesignGateTest(unittest.TestCase):
         write_cases(self.run, edited, render=False)
         self.assertTrue(any("cases.md" in g for g in self.design_gaps()))
 
-    def test_survey_citing_missing_source_file_blocks(self):
+    def test_survey_citing_missing_source_file_or_symbol_blocks(self):
         import subprocess
         repo = self.run / "repo"
+        (repo / "Refund.java").parent.mkdir(parents=True, exist_ok=True)
+        (repo / "Refund.java").write_text("class Refund { void refundOnce() {} }\n", encoding="utf-8")
         git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
         subprocess.run(["git", "init", "-q", str(repo)], check=True)
-        subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "base"], check=True)
+        subprocess.run([*git, "add", "."], check=True)
+        subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
         doc = json.loads(json.dumps(DOC))
         doc["codeSurvey"] = {"repo": str(repo), "baseline": "HEAD",
-                             "findings": [{"file": "Refund.java", "text": "已有退款状态"}]}
+                             "findings": [{"file": "Missing.java", "symbol": "Missing", "text": "已有退款状态", "cases": ["C-FV-1"]}]}
         write_cases(self.run, doc, render=False)
-        self.assertTrue(any("不存在文件 Refund.java" in g for g in self.design_gaps()))
+        self.assertTrue(any("不存在文件 Missing.java" in g for g in self.design_gaps()))
+        doc["codeSurvey"]["findings"] = [{"file": "Refund.java", "symbol": "fakeMethod", "text": "编造的方法", "cases": ["C-FV-1"]}]
+        write_cases(self.run, doc, render=False)
+        self.assertTrue(any("找不到符号 fakeMethod" in g for g in self.design_gaps()))
+
+    def test_survey_claiming_no_source_when_manifest_has_git_revision_blocks(self):
+        (self.run / "manifest.json").write_text(json.dumps({
+            "runId": "r1",
+            "source": {"prdHash": "h", "revision": "main@31afa52"},
+            "gates": {},
+        }))
+        doc = json.loads(json.dumps(DOC))
+        doc["codeSurvey"] = {"skipped": "读不到源码，跳过摸底"}
+        write_cases(self.run, doc)
+        self.assertTrue(any("已记录源码基线 main@31afa52" in g for g in self.design_gaps()))
+        doc["codeSurvey"] = {"skipped": "经检索确认为独立新模块，未改动或复用既有行为"}
+        write_cases(self.run, doc)
+        self.assertEqual(self.design_gaps(), [])
 
     def test_bypass_script_blocks(self):
         write_cases(self.run)
