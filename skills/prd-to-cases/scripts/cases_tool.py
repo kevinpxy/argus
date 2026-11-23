@@ -103,6 +103,11 @@ def lint(data):
         for cid in q.get('cases') or []:
             if cid not in case_ids:
                 errors.append(f'questions[{i}]: 引用了不存在的用例 {cid}')
+
+    survey = data.get('codeSurvey') or {}
+    if not str(survey.get('skipped') or '').strip() and not (
+            str(survey.get('baseline') or '').strip() and _strings(survey.get('findings'))):
+        errors.append('codeSurvey: 写明源码摸底的 baseline 与 findings，或用 skipped 写明不摸底的原因')
     return errors, warnings
 
 
@@ -137,6 +142,11 @@ def render_markdown(data):
             cells = [q['topic'], q['question'], q['assumption'], '、'.join(q.get('cases') or [])]
             lines.append('| ' + ' | '.join(c.replace('|', '\\|').replace('\n', ' ') for c in cells) + ' |')
         lines.append('')
+    survey = data.get('codeSurvey') or {}
+    if survey.get('findings'):
+        lines += [f"## 源码摸底（{survey['baseline']}）", '', *[f'- {f}' for f in survey['findings']], '']
+    elif survey.get('skipped'):
+        lines += [f"未做源码摸底：{survey['skipped']}", '']
     if data.get('outOfScope'):
         lines += ['## 本轮不测', '']
         lines += [f"- {rule_ref.get(o['rule'], o['rule'])}：{o['reason']}" for o in data['outOfScope']]

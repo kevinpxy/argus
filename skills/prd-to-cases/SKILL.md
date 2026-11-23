@@ -20,15 +20,15 @@ description: Turns a PRD into a human-review test case workbook (Excel + Markdow
 - 保留原文的量词和条件（「任意一人」「仅当…时」），不改写成更宽或更窄的说法。
 - PRD 明确不做的条款也列出，后面放进 `outOfScope`，让评审人看到它被有意排除。
 
-## 2. 可选：轻量代码摸底
+## 2. 源码摸底
 
-仅当需求**改动已有行为**、且能读到项目源码时做，限时约 5 分钟，读生产基线（默认 `main`）：
+PRD 写的是变化，用例还要知道变化落在哪些既有规则上。需求**改动已有行为**（驳回、审批方式、状态流转、已有开关等）且能读到项目源码时，必须做；限时约 5 分钟，只读生产基线（默认 `main`）。
 
 - 找出 PRD 没写、但会改变预期的既有规则：已有枚举、审批方式、状态、开关的默认值。
-- 结论只用于两件事：把预期写得更具体，或者提出更准的待确认问题。
+- 结论只用于两件事：把预期写到具体的既有取值（如「终止流程」「驳回到指定节点」），或者对每种既有取值提出更准的待确认问题。
 - **源码现状不能推翻 PRD**。代码与 PRD 冲突时，用例按 PRD 写，冲突写进待确认事项。
 
-纯新功能或读不到源码时跳过，不需要说明理由。
+完成条件：`cases.json` 写入 `codeSurvey` 并通过 lint。做了写 `baseline` 和 `findings`（每条注明类或文件名）；纯新功能或读不到源码时写 `skipped` 和原因。
 
 ## 3. 先定口径，再写用例
 
@@ -58,7 +58,8 @@ description: Turns a PRD into a human-review test case workbook (Excel + Markdow
   "cases":   [{"id": "TC-001", "group": "配置开关", "title": "…", "priority": "P1", "rules": ["R1"],
                "preconditions": ["…"], "steps": ["…"], "expected": ["…"], "suite": "ui"}],
   "questions": [{"topic": "…", "question": "…", "assumption": "…", "cases": ["TC-001"]}],
-  "outOfScope": [{"rule": "R9", "reason": "PRD 1.3 明确本期不做"}]
+  "outOfScope": [{"rule": "R9", "reason": "PRD 1.3 明确本期不做"}],
+  "codeSurvey": {"baseline": "main@31afa52", "findings": ["BpmUserTaskRejectHandlerTypeEnum：驳回处理现有终止流程、驳回到指定节点两种"]}
 }
 ```
 
@@ -77,7 +78,7 @@ description: Turns a PRD into a human-review test case workbook (Excel + Markdow
 > 2. 重复：两条用例验证的是同一个结论。
 > 3. 凑数：预期不验证任何需求（如「页面打开」「面板展开」），或整条用例没有业务价值。
 > 4. 不可判定：预期含糊，测试人员无法判断通过还是失败。
-> 5. 口径错误：预期与 PRD 原文矛盾，或与 questions 中声明的口径不一致。
+> 5. 口径错误：预期与 PRD 原文矛盾，或与 questions 中声明的口径不一致；`codeSurvey.findings` 列出的既有取值没有对应用例或待确认问题。
 > 不要评价格式，不要建议增加流程。没有问题就回答「无」。
 
 逐条处理评审意见：成立的直接改 `cases.json`；不成立的忽略；涉及业务口径的写进 `questions`。只修一轮，不反复评审。
@@ -90,4 +91,4 @@ python3 <本目录>/scripts/cases_tool.py render <cases.json>
 
 生成「功能名称用例(V版本).xlsx」（用例主表 + 待确认事项，测试结果为下拉，默认「未测试」；「用例编号」「需求条款」列隐藏，供回表比对与追溯）和阅读版 `cases.md`。
 
-交付时告诉用户：用例条数、按分组的分布、待确认事项条数和最需要拍板的 1~2 条、评审子 Agent 发现并修复了什么、文件路径。交付评审表即本技能结束；需要执行时，由人工评审通过后再交给执行技能。
+交付时告诉用户：用例条数、按分组的分布、源码摸底基线或跳过原因、待确认事项条数和最需要拍板的 1~2 条、评审子 Agent 发现并修复了什么、文件路径。交付评审表即本技能结束；需要执行时，由人工评审通过后再交给执行技能。

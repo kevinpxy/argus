@@ -31,6 +31,8 @@ VALID = {
          'assumption': '按任意一人通过即推进编写', 'cases': ['TC-002']},
     ],
     'outOfScope': [{'rule': 'R3', 'reason': 'PRD 1.3 明确本期不做'}],
+    'codeSurvey': {'baseline': 'main@31afa52',
+                   'findings': ['BpmUserTaskApproveMethodEnum 现有随机一人、会签、或签、依次审批四种方式']},
 }
 
 
@@ -73,6 +75,16 @@ def test_dangling_references_are_rejected():
     assert any('不存在的用例 TC-999' in e for e in errors)
 
 
+def test_code_survey_must_record_findings_or_skip_reason():
+    data = copy.deepcopy(VALID)
+    del data['codeSurvey']
+    assert any('codeSurvey' in e for e in lint(data)[0])
+    data['codeSurvey'] = {'baseline': 'main@31afa52', 'findings': []}
+    assert any('codeSurvey' in e for e in lint(data)[0])
+    data['codeSurvey'] = {'skipped': '纯新功能，不改动既有行为'}
+    assert lint(data) == ([], [])
+
+
 def test_render_writes_named_workbook_and_readable_markdown(tmp_path):
     src = tmp_path / 'cases.json'
     src.write_text(json.dumps(VALID, ensure_ascii=False), encoding='utf-8')
@@ -96,6 +108,7 @@ def test_render_writes_named_workbook_and_readable_markdown(tmp_path):
     assert '### TC-002 会签节点驳回后再次提交只需一人审批' in md
     assert '{' not in md
     assert '本轮不测' in md
+    assert '源码摸底（main@31afa52）' in md and 'BpmUserTaskApproveMethodEnum' in md
 
 
 def test_render_refuses_invalid_document(tmp_path):

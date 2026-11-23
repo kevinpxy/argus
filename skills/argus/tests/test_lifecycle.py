@@ -28,7 +28,8 @@ class LifecycleTests(unittest.TestCase):
                     "rules": [{"id": "R1", "ref": "2.1", "text": "提交后退款成功"}],
                     "cases": [{"id": f"C{i}", "group": "提交", "title": f"title {i}", "priority": "P0",
                                "rules": ["R1"], "preconditions": [], "steps": ["submit"],
-                               "expected": ["success"], "suite": "api"} for i in (1, 2)]}
+                               "expected": ["success"], "suite": "api"} for i in (1, 2)],
+                    "codeSurvey": {"skipped": "纯新功能，不改动既有行为"}}
         self.write("cases/cases.json", self.doc)
         self.cases = execution_cases(self.doc)
         self.manifest.update(state="ready", requiredMatrix=["desktop"],

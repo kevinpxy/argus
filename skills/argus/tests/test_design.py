@@ -15,6 +15,7 @@ DOC = {
     "rules": [{"id": "R1", "ref": "2.1", "text": "重试与回调并发时只退款一次"}],
     "cases": [{"id": "C-FV-1", "group": "并发", "title": "重试与回调并发", "priority": "P0", "rules": ["R1"],
                "preconditions": ["订单已支付"], "steps": ["触发重试", "同时回调"], "expected": ["仅退款一次"]}],
+    "codeSurvey": {"skipped": "纯新功能，不改动既有行为"},
 }
 
 
