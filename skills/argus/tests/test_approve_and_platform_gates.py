@@ -100,6 +100,28 @@ class ApproveTest(unittest.TestCase):
         write(self.run / "evidence/page-map.json", {"runId": "r1", "entries": [entry]})
         self.assertEqual(gaps(self.run, "cases"), [])
 
+    def test_approve_allows_deferred_matrix_until_phase_4(self):
+        manifest = self.manifest()
+        del manifest["requiredMatrix"]
+        write(self.run / "manifest.json", manifest)
+        result = self.approve()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(gaps(self.run, "review"), [])
+        manifest = self.manifest()
+        self.assertTrue(manifest["gates"]["humanCaseReview"].get("matrixDeferred"))
+        manifest["platforms"] = ["web"]
+        manifest["requiredMatrix"] = ["web"]
+        write(self.run / "manifest.json", manifest)
+        self.assertEqual(gaps(self.run, "review"), [])
+
+    def test_bound_matrix_approval_cannot_bypass_via_matrix_deferred(self):
+        self.assertEqual(self.approve().returncode, 0)
+        manifest = self.manifest()
+        manifest["gates"]["humanCaseReview"]["matrixDeferred"] = True
+        manifest["requiredMatrix"] = ["mobile"]
+        write(self.run / "manifest.json", manifest)
+        self.assertTrue(gaps(self.run, "review"))
+
 
 class PlatformGateTest(unittest.TestCase):
     def setUp(self):

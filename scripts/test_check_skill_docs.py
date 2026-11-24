@@ -1,8 +1,10 @@
+import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from check_skill_docs import check
+from check_skill_docs import check, diff_metrics
 
 GOOD_SKILL = "---\nname: demo\ndescription: Does a thing. Use when someone wants it.\n---\n\n# Demo\n\n## 1. 步骤\n"
 
@@ -46,6 +48,29 @@ class CheckSkillDocsTest(unittest.TestCase):
         errors, negations = check(root)
         self.assertEqual(errors, [])
         self.assertEqual(negations, [(1, "skills/demo/SKILL.md")])
+
+    def test_diff_metrics_reports_char_delta_and_added_negations(self):
+        root = make_repo({"skills/demo/SKILL.md": GOOD_SKILL + "按流程执行，不可绕过。\n"})
+        self.assertEqual(diff_metrics(root), [])
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e.com"}
+        for cmd in (["git", "init"], ["git", "add", "."], ["git", "commit", "-m", "init"]):
+            subprocess.run(cmd, cwd=root, check=True, capture_output=True, env=env)
+        (root / "skills/demo/SKILL.md").write_text(
+            GOOD_SKILL + "按最新流程执行，不可绕过。\n", encoding="utf-8"
+        )
+        self.assertEqual(diff_metrics(root)[0]["addedNegLines"], [])
+        (root / "skills/demo/SKILL.md").write_text(
+            GOOD_SKILL + "按最新流程执行，不可绕过。\n禁止跳过此步。\n", encoding="utf-8"
+        )
+        rows = diff_metrics(root)
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row["path"], "skills/demo/SKILL.md")
+        self.assertEqual(row["afterChars"] - row["beforeChars"], len("最新") + len("禁止跳过此步。\n"))
+        self.assertEqual((row["beforeNeg"], row["afterNeg"]), (1, 2))
+        self.assertEqual(row["addedNegLines"], [(10, "禁止跳过此步。")])
 
 
 if __name__ == "__main__":

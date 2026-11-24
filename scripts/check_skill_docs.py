@@ -4,7 +4,10 @@
 用法：python3 scripts/check_skill_docs.py [仓库根]
 退出码：0 = 通过，1 = 有错误。
 """
+import difflib
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -59,11 +62,76 @@ def check(root):
     return errors, sorted(negations, reverse=True)
 
 
+def _git(root, *args):
+    env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null"}
+    return subprocess.run(
+        ["git", "-C", str(root), "-c", "core.quotepath=false", *args],
+        capture_output=True, text=True, env=env,
+    )
+
+
+def diff_metrics(root, base="HEAD"):
+    """统计相对 base 改动过的 Markdown 文档字符数、否定句数及新增否定句行。"""
+    probe = _git(root, "rev-parse", "--verify", base)
+    if probe.returncode != 0:
+        return []
+    changed = _git(root, "diff", "--name-only", base, "--", "*.md", "skills/**/*.md")
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", "*.md", "skills/**/*.md")
+    rels = sorted({line.strip() for line in (changed.stdout + "\n" + untracked.stdout).splitlines() if line.strip()})
+    rows = []
+    for rel in rels:
+        path = root / rel
+        if not path.is_file():
+            continue
+        after = path.read_text(encoding="utf-8")
+        old = _git(root, "show", f"{base}:{rel}")
+        before = old.stdout if old.returncode == 0 else ""
+        before_neg = len(NEGATION.findall(before))
+        after_neg = len(NEGATION.findall(after))
+        added_neg = []
+        if after_neg > before_neg:
+            old_lines, new_lines = before.splitlines(), after.splitlines()
+            matcher = difflib.SequenceMatcher(None, old_lines, new_lines)
+            for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+                if tag not in ("insert", "replace"):
+                    continue
+                if tag == "replace":
+                    old_cnt = sum(len(NEGATION.findall(line)) for line in old_lines[i1:i2])
+                    new_cnt = sum(len(NEGATION.findall(line)) for line in new_lines[j1:j2])
+                    if new_cnt <= old_cnt:
+                        continue
+                for offset, line in enumerate(new_lines[j1:j2]):
+                    new_hits = len(NEGATION.findall(line))
+                    old_hits = (len(NEGATION.findall(old_lines[i1 + offset]))
+                                if tag == "replace" and i1 + offset < i2 else 0)
+                    if new_hits > old_hits:
+                        added_neg.append((j1 + offset + 1, line.strip()))
+        rows.append({
+            "path": rel,
+            "beforeChars": len(before),
+            "afterChars": len(after),
+            "beforeNeg": before_neg,
+            "afterNeg": after_neg,
+            "addedNegLines": added_neg,
+        })
+    return rows
+
+
 def main():
     root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
     errors, negations = check(root)
     for count, rel in negations[:10]:
         print(f"否定句 {count:3d}  {rel}")
+    metrics = diff_metrics(root)
+    if metrics:
+        print("变更度量（相对 HEAD）：")
+        for row in metrics:
+            delta = row["afterChars"] - row["beforeChars"]
+            sign = "+" if delta > 0 else ""
+            print(f"  {row['path']}  字符 {row['beforeChars']} -> {row['afterChars']} ({sign}{delta})"
+                  f"  否定句 {row['beforeNeg']} -> {row['afterNeg']}")
+            for lineno, text in row["addedNegLines"]:
+                print(f"    [新增否定句] L{lineno}: {text}")
     for error in errors:
         print("错误：" + error)
     print("PASSED" if not errors else f"BLOCKED：{len(errors)} 个错误")

@@ -65,12 +65,14 @@ def approved_cases(run, manifest):
         require(set(review_artifacts(doc)) <= hashes.keys(), "incomplete approval artifact hashes")
         for name, expected in hashes.items():
             require(file_hash(safe_path(run, name)) == expected, "changed approved artifact: " + name)
-        matrix = manifest.get("requiredMatrix")
-        require(isinstance(matrix, list) and matrix, "missing required review matrix")
-        unique(matrix, "review matrix")
         case_ids = sorted(unique([c["caseId"] for c in cases], "review case IDs"))
         scope = {key: manifest[key] for key in ("runId", "baselineHash", "inputHash", "runConfigHash")}
-        scope.update(artifactHashes=hashes, caseIds=case_ids, requiredMatrix=matrix)
+        scope.update(artifactHashes=hashes, caseIds=case_ids)
+        if not gate.get("matrixDeferred"):
+            matrix = manifest.get("requiredMatrix")
+            require(isinstance(matrix, list) and matrix, "missing required review matrix")
+            unique(matrix, "review matrix")
+            scope["requiredMatrix"] = matrix
         evidence = human_evidence(run, gate["approvalRef"], gate.get("approvalHash"),
                                   "approve-cases-and-validate", scope)
         require(gate["reviewer"] == evidence["actor"] and gate["reviewedAt"] == evidence["recordedAt"],
@@ -100,16 +102,23 @@ def approve(run, raw_ref, actor, recorded_at, source_ref, review_round):
         source = manifest.get("source") or {}
         require(bool(source.get("prdHash")) and bool(source.get("revision")), "missing manifest.source.prdHash/revision")
         matrix = manifest.get("requiredMatrix")
-        require(isinstance(matrix, list) and matrix, "missing required review matrix")
+        if matrix is not None:
+            require(isinstance(matrix, list) and matrix, "missing required review matrix")
+            unique(matrix, "review matrix")
         doc = load_cases(run)
         cases = convert(doc)
         manifest["baselineHash"] = digest(cases)
-        manifest["inputHash"] = digest({"source": source, "runConfigHash": manifest.get("runConfigHash"),
-                                        "requiredMatrix": matrix, "baselineHash": manifest["baselineHash"]})
+        input_payload = {"source": source, "runConfigHash": manifest.get("runConfigHash"),
+                         "baselineHash": manifest["baselineHash"]}
+        if matrix is not None:
+            input_payload["requiredMatrix"] = matrix
+        manifest["inputHash"] = digest(input_payload)
         names = list(review_artifacts(doc)) + list((manifest.get("reviewImport") or {}).get("artifactRefs") or [])
         hashes = {name: file_hash(safe_path(run, name)) for name in names}
         scope = {key: manifest[key] for key in ("runId", "baselineHash", "inputHash", "runConfigHash")}
-        scope.update(artifactHashes=hashes, caseIds=sorted(c["caseId"] for c in cases), requiredMatrix=matrix)
+        scope.update(artifactHashes=hashes, caseIds=sorted(c["caseId"] for c in cases))
+        if matrix is not None:
+            scope["requiredMatrix"] = matrix
         approval_ref = f"cases/review/{review_round}/approval.json"
         target = safe_path(run, approval_ref)
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -119,10 +128,13 @@ def approve(run, raw_ref, actor, recorded_at, source_ref, review_round):
             "rawHash": file_hash(safe_path(run, raw_ref)), "scope": scope,
         }, ensure_ascii=False, indent=2) + "\n").encode())
         manifest["state"] = "case_review_passed"
-        manifest.setdefault("gates", {})["humanCaseReview"] = {
+        gate = {
             "status": "PASSED", "runId": manifest["runId"], "baselineHash": manifest["baselineHash"],
             "inputHash": manifest["inputHash"], "artifactHashes": hashes, "reviewer": actor,
             "reviewedAt": recorded_at, "approvalRef": approval_ref, "approvalHash": file_hash(target)}
+        if matrix is None:
+            gate["matrixDeferred"] = True
+        manifest.setdefault("gates", {})["humanCaseReview"] = gate
         manifest.setdefault("timing", {}).setdefault("review", {})["approvedAt"] = recorded_at
         approved_cases(run, manifest)
         save(safe_path(run, "manifest.json"), manifest)

@@ -18,11 +18,7 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 
 按 [新 run 复用入口](../setup-argus/SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath、冻结的 runConfigPath 和 manifestPath。脚本返回问题时提出选择并暂停等回答。READY 时 manifest 已含 run 身份，projectId 按当前目录自动分配，直接沿用。
 
-在 manifest 补写：
-
-- `source`：`{"prdHash": <PRD 原始字节 SHA-256>, "revision": <有源码写 main@SHA，否则写应用版本>}`。
-- `platforms`：ensure-run 未写时按 [平台路由](../decision-router/references/platform-routing.md) 取 `["web"]`、`["mobile"]` 或两者，纯 API 用 `["web"]`。target 与 execution 门禁按它判断。
-- `requiredMatrix`：必需矩阵，评审审批和探索计划都绑定它。
+在 manifest 补写 `source`：`{"prdHash": <PRD 原始字节 SHA-256>, "revision": <有源码写 main@SHA，否则写应用版本>}`。
 
 ## 2. 写用例
 
@@ -54,10 +50,11 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 ## 4. 探索页面并生成脚本
 
-1. 首次访问被测目标前按 [目标冻结](references/gates.md#目标冻结第-4-阶段首次访问目标前) 探测目标，运行 `phase_gate.py --phase target`。
-2. 按 [新 run 执行规划](references/execution-planning.md#新-run-执行规划必需) 运行 `execution.py`，冻结执行并发与 bindings。
-3. UI 用例先按 [轻量校验](references/page-diagnostics.md#探索前轻量校验) 核实环境，再用 [页面探索](skills/page-exploration/SKILL.md) 采集地图。纯 API 跳过。
-4. 用 [脚本生成](skills/script-generation/SKILL.md) 按已就绪的 spec 分批生成、发布、discovery。探索与生成共享队列重叠进行。
+1. 确定测试平台与矩阵：`manifest` 缺少 `platforms` 或 `requiredMatrix` 时，按 [平台路由](../decision-router/references/platform-routing.md) 补写 `platforms`（`["web"]`、`["mobile"]` 或两者，纯 API 用 `["web"]`）与 `requiredMatrix`。
+2. 首次访问被测目标前按 [目标冻结](references/gates.md#目标冻结第-4-阶段首次访问目标前) 探测目标，运行 `phase_gate.py --phase target`。
+3. 按 [新 run 执行规划](references/execution-planning.md#新-run-执行规划必需) 运行 `execution.py`，冻结执行并发与 bindings。
+4. UI 用例先按 [轻量校验](references/page-diagnostics.md#探索前轻量校验) 核实环境，再用 [页面探索](skills/page-exploration/SKILL.md) 采集地图。纯 API 跳过。
+5. 用 [脚本生成](skills/script-generation/SKILL.md) 按已就绪的 spec 分批生成、发布、discovery。探索与生成共享队列重叠进行。
 
 完成标准是 target、scripts、cases 门禁都 PASSED；cases 门禁对 UI 用例重算全量地图 check。用例一改就回第 2 阶段。
 
