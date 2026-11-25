@@ -62,7 +62,7 @@ def approved_cases(run, manifest):
             require(manifest.get(key) and gate.get(key) == manifest[key], "stale review " + key)
         require(all(gate.get(k) for k in ("reviewer", "reviewedAt", "approvalRef")), "missing approval evidence")
         hashes = gate.get("artifactHashes", {})
-        require(set(review_artifacts(doc)) <= hashes.keys(), "incomplete approval artifact hashes")
+        require(set(review_artifacts(run, doc)) <= hashes.keys(), "incomplete approval artifact hashes")
         for name, expected in hashes.items():
             require(file_hash(safe_path(run, name)) == expected, "changed approved artifact: " + name)
         case_ids = sorted(unique([c["caseId"] for c in cases], "review case IDs"))
@@ -113,7 +113,7 @@ def approve(run, raw_ref, actor, recorded_at, source_ref, review_round):
         if matrix is not None:
             input_payload["requiredMatrix"] = matrix
         manifest["inputHash"] = digest(input_payload)
-        names = list(review_artifacts(doc)) + list((manifest.get("reviewImport") or {}).get("artifactRefs") or [])
+        names = list(review_artifacts(run, doc)) + list((manifest.get("reviewImport") or {}).get("artifactRefs") or [])
         hashes = {name: file_hash(safe_path(run, name)) for name in names}
         scope = {key: manifest[key] for key in ("runId", "baselineHash", "inputHash", "runConfigHash")}
         scope.update(artifactHashes=hashes, caseIds=sorted(c["caseId"] for c in cases))

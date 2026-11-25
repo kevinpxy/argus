@@ -71,7 +71,7 @@ class LifecycleTests(unittest.TestCase):
 
     def approve(self):
         self.write("argus-model.json", {"runId": "R1", "config": {"execution": {"requireHumanCaseReview": True}}})
-        names = review_artifacts(self.doc)
+        names = review_artifacts(self.run, self.doc)
         for name in names[1:]:
             (self.run / name).write_text("frozen")
         self.manifest.update(inputHash="a" * 64, baselineHash="b" * 64,

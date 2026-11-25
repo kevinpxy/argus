@@ -25,7 +25,7 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 按 [prd-to-cases](../prd-to-cases/SKILL.md) 在 `<runDir>/cases/` 写 `cases.json`，派独立子 Agent 评审一轮，然后：
 
 ```bash
-python3 <prd-to-cases>/scripts/cases_tool.py render <runDir>/cases/cases.json --out <runDir>/cases
+python3 <prd-to-cases>/scripts/cases_tool.py render <runDir>/cases/cases.json --out <runDir>/cases --format <effective.caseFormat>
 python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete
 ```
 

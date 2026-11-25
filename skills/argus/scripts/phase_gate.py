@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import digest, file_hash, safe_path
-from case_contract import load_cases, rendered_markdown_matches, review_artifacts, summary, verify_survey
+from case_contract import case_format, load_cases, rendered_markdown_matches, review_artifacts, summary, verify_survey
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
@@ -33,7 +33,7 @@ PLATFORMS = set(RAW_OUTPUTS)
 
 def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str], str]:
     try:
-        refs = review_artifacts(load_cases(run_dir)) + list(FORMAL_ARTIFACTS)
+        refs = review_artifacts(run_dir, load_cases(run_dir)) + list(FORMAL_ARTIFACTS)
     except (OSError, ValueError):
         refs = list(FORMAL_ARTIFACTS)
     hashes = {}
@@ -177,8 +177,8 @@ class Gate:
             )
         self.need(rendered_markdown_matches(self.run_dir, doc),
                   "cases/cases.md 与 cases.json 不一致：运行 cases_tool.py render --out <runDir>/cases")
-        xlsx = review_artifacts(doc)[2]
-        self.need_file(xlsx, "评审表未渲染：运行 cases_tool.py render --out <runDir>/cases")
+        self.need_file(review_artifacts(self.run_dir, doc)[2],
+                       f"评审表未渲染：运行 cases_tool.py render --out <runDir>/cases --format {case_format(self.run_dir)}")
         self._formal_verification()
 
     # --- 页面地图与用例可执行性 ---
@@ -462,7 +462,7 @@ def main() -> int:
             print(f"  - {gap}")
         if args.phase == "design" and status == "PASSED":
             doc = load_cases(run_dir)
-            print(summary(doc, [run_dir / ref for ref in reversed(review_artifacts(doc))]))
+            print(summary(doc, [run_dir / ref for ref in reversed(review_artifacts(run_dir, doc))]))
     return 0 if status == "PASSED" else 2
 
 

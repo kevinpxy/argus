@@ -19,12 +19,12 @@ DOC = {
 }
 
 
-def write_cases(run, doc=DOC, render=True):
+def write_cases(run, doc=DOC, render=True, fmt="xlsx"):
     path = run / "cases/cases.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
     if render:
-        assert cases_tool(["render", str(path), "--out", str(run / "cases")]) == 0
+        assert cases_tool(["render", str(path), "--out", str(run / "cases"), "--format", fmt]) == 0
 
 
 class DesignGateTest(unittest.TestCase):
@@ -41,6 +41,14 @@ class DesignGateTest(unittest.TestCase):
 
     def test_rendered_lint_clean_cases_pass(self):
         write_cases(self.run)
+        self.assertEqual(self.design_gaps(), [])
+
+    def test_review_file_follows_frozen_case_format(self):
+        (self.run / "argus-model.json").write_text(json.dumps({"config": {"caseFormat": "xmind"}}))
+        write_cases(self.run)
+        self.assertTrue(any("评审表未渲染" in g and "--format xmind" in g for g in self.design_gaps()))
+        write_cases(self.run, fmt="xmind")
+        (self.run / "cases/退款用例(V1.0).xlsx").unlink()
         self.assertEqual(self.design_gaps(), [])
 
     def test_missing_invalid_or_stale_cases_block(self):

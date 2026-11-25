@@ -69,9 +69,17 @@ def load_cases(run_dir):
     return doc
 
 
-def review_artifacts(doc):
+def case_format(run_dir):
+    """评审文件格式取 run 冻结配置的 caseFormat，旧 run 缺省 xlsx。"""
+    import json
+    path = Path(run_dir) / 'argus-model.json'
+    config = json.loads(path.read_text(encoding='utf-8')).get('config', {}) if path.is_file() else {}
+    return config.get('caseFormat', 'xlsx')
+
+
+def review_artifacts(run_dir, doc):
     """The three files a reviewer reads and approves."""
-    return [CASES, 'cases/cases.md', 'cases/' + deliverable_name(doc)]
+    return [CASES, 'cases/cases.md', 'cases/' + deliverable_name(doc, case_format(run_dir))]
 
 
 def rendered_markdown_matches(run_dir, doc):

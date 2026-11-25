@@ -8,7 +8,7 @@
 
 | 用户需要 | 入口 | 必需依赖与完成边界 |
 | --- | --- | --- |
-| 需求生成用例 | prd-to-cases | 新 run 复用配置（缺项才补）→ 来源/影响分析 → 用例生成 → 对照来源补齐遗漏 → Excel/Markdown/JSON；交付后结束 |
+| 需求生成用例 | prd-to-cases | 新 run 复用配置（缺项才补）→ 来源/影响分析 → 用例生成 → 对照来源补齐遗漏 → 评审文件/Markdown/JSON；交付后结束 |
 | 外部用例整理或导入 | prd-to-cases | 按[外部用例接入](../../prd-to-cases/references/existing-cases.md)规范化，保留原步骤和预期；完成边界同用例设计 |
 | 已有用例执行 Web/H5/API | web-e2e-test | 复用完整基线或接入外部用例 → design → 本轮人工评审 → UI 地图（API 跳过）→ 脚本与 discovery → 执行与 execution → 所选交付 |
 | 已有用例执行移动端 | mobile-e2e-test | 同上，使用本地真机与 Appium 的平台检查和隔离 |
