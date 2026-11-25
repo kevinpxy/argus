@@ -42,6 +42,16 @@ SETTINGS = (
           "patch": {"defaultEffort": "session", "roles": INHERIT_ROLES}},
          {"value": "custom", "label": "逐角色自定义", "description": "按角色分别选择模型和推理强度。",
           "guide": "references/models.md"}]},
+    {"id": "case_format", "stages": {"cases"}, "scope": "project",
+     "answered": lambda runtime, project: "caseFormat" in project,
+     "header": "用例格式", "question": "用例评审文件用哪种格式？",
+     "options": [
+         {"value": "xlsx", "label": "Excel（推荐）", "description": "表格评审，测试结果列带下拉选项。",
+          "patch": {"caseFormat": "xlsx"}},
+         {"value": "xmind", "label": "XMind", "description": "思维导图，按场景和用例展开。",
+          "patch": {"caseFormat": "xmind"}},
+         {"value": "csv", "label": "CSV", "description": "便于导入用例管理平台。",
+          "patch": {"caseFormat": "csv"}}]},
     {"id": "human_case_review", "stages": {"explore", "scripts", "execute"}, "scope": "project",
      "answered": execution_choice("requireHumanCaseReview"),
      "header": "用例评审", "question": "生成的用例是否需要人工评审后才能开始验证？",
@@ -134,7 +144,8 @@ def effective(config):
     execution = config["execution"]
     return {"requireHumanCaseReview": execution.get("requireHumanCaseReview", True),
             "parallelEnabled": execution.get("parallelEnabled", False),
-            "deliveryMode": config["delivery"]["mode"]}
+            "deliveryMode": config["delivery"]["mode"],
+            "caseFormat": config.get("caseFormat", "xlsx")}
 
 
 PLATFORMS = {"web": ["web"], "api": ["web"], "mobile": ["mobile"], "both": ["web", "mobile"]}

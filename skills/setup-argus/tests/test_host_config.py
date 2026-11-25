@@ -17,7 +17,7 @@ from workspace import configure, configure_session, freeze_run, workspace_paths
 
 
 SCRIPT = str(Path(__file__).resolve().parents[1] / "scripts" / "host_config.py")
-INHERIT = '{"model_mapping": "inherit"}'
+INHERIT = '{"model_mapping": "inherit", "case_format": "xlsx"}'
 
 
 def cli(root, command, *extra, host="codex", project=None, session=None, runtime_dir=None):
@@ -85,7 +85,8 @@ class RunIdTests(unittest.TestCase):
     def test_parallel_cli_calls_share_session_run(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.assertEqual(cli(root, "save", "--overrides", json.dumps({"schemaVersion": 1, "roles": {}}))[0], 0)
+            self.assertEqual(cli(root, "save", "--overrides", json.dumps({"schemaVersion": 1, "roles": {}}),
+                                 "--project-overrides", json.dumps({"schemaVersion": 1, "caseFormat": "xlsx"}))[0], 0)
             with ThreadPoolExecutor(max_workers=4) as pool:
                 results = list(pool.map(lambda _: cli(root, "ensure-run", "--stage", "cases", session="concurrent-session"), range(4)))
             self.assertTrue(all(code == 0 for code, _ in results), results)
@@ -135,7 +136,7 @@ class InlineOverridesTests(unittest.TestCase):
             expected, sources, config_path = configure(
                 root / "project", "codex", **options, save=True,
                 overrides={"schemaVersion": 1, "roles": {}, "execution": {"requireHumanCaseReview": False}},
-                project_overrides={"schemaVersion": 1, "delivery": {"mode": "local"},
+                project_overrides={"schemaVersion": 1, "delivery": {"mode": "local"}, "caseFormat": "xlsx",
                                    "bugPublisher": {"method": "local", "localFormat": "csv"}})
             old_snapshot = freeze_run(root / "project", "codex", str(uuid.uuid4()), **options)[3]
             project_dir = Path(sources["projectDir"])
@@ -185,7 +186,7 @@ class InlineOverridesTests(unittest.TestCase):
             project.mkdir()
             code, saved = cli(root, "save",
                               "--overrides", json.dumps({"schemaVersion": 1, "roles": {}, "execution": {"requireHumanCaseReview": True}}),
-                              "--project-overrides", json.dumps({"schemaVersion": 1, "delivery": {"mode": "local"},
+                              "--project-overrides", json.dumps({"schemaVersion": 1, "delivery": {"mode": "local"}, "caseFormat": "xlsx",
                                   "bugPublisher": {"method": "local", "localFormat": "csv"}}))
             self.assertEqual(code, 0, saved)
             code, report = cli(root, "ensure-run", "--stage", "cases")
@@ -277,6 +278,14 @@ class HumanCaseReviewConfigTests(unittest.TestCase):
     def test_execution_must_be_an_object(self):
         with self.assertRaisesRegex(ValueError, "^execution must be an object$"):
             project_settings({"schemaVersion": 1, "execution": True})
+
+    def test_case_format_is_one_known_format(self):
+        for value in ("xlsx", "xmind", "csv"):
+            project_settings({"schemaVersion": 1, "caseFormat": value})
+        for value in ("pdf", ["xlsx"], "", None):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "caseFormat"):
+                    project_settings({"schemaVersion": 1, "caseFormat": value})
 
     def test_switch_rejects_non_booleans(self):
         for validate in (project_settings, runtime_overrides):

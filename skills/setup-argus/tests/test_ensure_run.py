@@ -30,18 +30,21 @@ class EnsureRunTests(unittest.TestCase):
     def ids(self, report):
         return [question["id"] for question in report["questions"]]
 
-    def test_first_case_design_asks_only_model_mapping_then_creates_run(self):
+    def test_first_case_design_asks_model_mapping_and_case_format_then_creates_run(self):
         code, report = self.run_ensure("--stage", "cases")
         self.assertEqual(code, 0, report)
         self.assertEqual(report["status"], "NEEDS_INPUT")
-        self.assertEqual(self.ids(report), ["model_mapping"])
+        self.assertEqual(self.ids(report), ["model_mapping", "case_format"])
         self.assertFalse((self.project_dir / "runs").exists())
 
-        code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "全部继承当前会话（推荐）"}')
+        code, report = self.run_ensure("--stage", "cases", "--answers",
+                                       '{"model_mapping": "全部继承当前会话（推荐）", "case_format": "CSV"}')
         self.assertEqual(code, 0, report)
         self.assertEqual(report["status"], "READY")
+        self.assertEqual(report["effective"]["caseFormat"], "csv")
         saved = json.loads(self.config.read_text())
         self.assertEqual(saved["roles"]["generation"]["model"], "inherit-parent")
+        self.assertEqual(saved["projects"]["app"]["caseFormat"], "csv")
         snapshot = Path(report["runConfigPath"])
         self.assertTrue(snapshot.is_file())
         for directory in (snapshot.parent, snapshot.parent.parent):
@@ -57,7 +60,7 @@ class EnsureRunTests(unittest.TestCase):
         self.assertFalse((self.project_dir / "setup-answers.json").exists())
 
     def test_configured_project_goes_straight_to_ready_without_rewriting_config(self):
-        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}')
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
         before = self.config.read_bytes()
         code, report = self.run_ensure("--stage", "cases", session="s2")
         self.assertEqual(report["status"], "READY", report)
@@ -117,12 +120,12 @@ class EnsureRunTests(unittest.TestCase):
         self.assertFalse((self.project_dir / "runs").exists())
         self.assertFalse((self.project_dir / ".sessions").exists())
 
-        code, report = self.run_ensure("--stage", "cases", session="s2")
+        code, report = self.run_ensure("--stage", "cases", "--answers", '{"case_format": "xlsx"}', session="s2")
         self.assertEqual(report["status"], "READY", report)
         self.assertEqual([p.name for p in (self.project_dir / "runs").iterdir()], [report["runId"]])
 
     def test_existing_private_file_is_not_overwritten(self):
-        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}')
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
         web = self.project_dir / "web-private.json"
         web.write_text(json.dumps({"baseUrl": "https://test.example", "accounts": {}}))
         web.chmod(0o600)
@@ -134,7 +137,7 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(json.loads(web.read_text())["baseUrl"], "https://test.example")
 
     def test_custom_model_answer_points_to_guide_until_roles_are_saved(self):
-        code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "custom"}')
+        code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "custom", "case_format": "xlsx"}')
         self.assertEqual(report["status"], "NEEDS_INPUT")
         self.assertEqual(report["questions"], [])
         self.assertEqual(report["guides"], [{"id": "model_mapping", "guide": "references/models.md"}])
@@ -159,7 +162,7 @@ class EnsureRunTests(unittest.TestCase):
         self.assertFalse(self.config.exists())
 
     def test_run_id_reuses_existing_run_when_host_has_no_session_id(self):
-        code, first = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}', session=None)
+        code, first = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}', session=None)
         self.assertEqual(first["status"], "READY", first)
         code, again = self.run_ensure("--stage", "execute", "--platform", "api", "--run-id", first["runId"], "--answers",
                                       '{"human_case_review": "yes", "parallel_enabled": "no", "bug_destination": "local", "local_format": "csv"}',
@@ -171,7 +174,7 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual([p.name for p in (self.project_dir / "runs").iterdir()], [first["runId"]])
 
     def test_run_id_must_name_an_existing_run(self):
-        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit"}')
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
         code, report = self.run_ensure("--stage", "cases", "--run-id", "00000000-0000-4000-8000-000000000000", session=None)
         self.assertEqual((code, report["reason"]), (2, "existing run snapshot not found"))
         code, report = self.run_ensure("--stage", "cases", "--run-id", "../app", session=None)
@@ -211,7 +214,7 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(code, 0, report)
         self.assertEqual(json.loads(self.config.read_text())["roles"]["generation"],
                          {"mode": "delegate", "model": "inherit-parent"})
-        code, report = self.run_ensure("--stage", "cases")
+        code, report = self.run_ensure("--stage", "cases", "--answers", '{"case_format": "xlsx"}')
         self.assertEqual(report["status"], "READY", report)
 
 

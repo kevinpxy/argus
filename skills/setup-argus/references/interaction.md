@@ -28,6 +28,7 @@ ensure-run 只返回当前阶段缺的问题，依赖上一轮的问题放到后
 | 问题 ID | 适用阶段 | 保存位置 |
 | --- | --- | --- |
 | `model_mapping` | cases、explore、scripts、execute | `roles`、`defaultEffort` |
+| `case_format` | cases | 项目 `caseFormat` |
 | `human_case_review` | explore、scripts、execute | 项目 `execution.requireHumanCaseReview` |
 | `parallel_enabled` | execute | 项目 `execution.parallelEnabled` |
 | Bug 问卷 | execute、publish | 项目 `delivery`、`bugPublisher` |
