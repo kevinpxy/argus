@@ -179,6 +179,7 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 | [bug-reporter](skills/bug-reporter/SKILL.md) | 查重、记录缺陷并交付测试结果 |
 | [performance-test](skills/performance-test/SKILL.md) | 执行选定的 API 压测和数据库基准测试 |
 | [security-test](skills/security-test/SKILL.md) | 执行选定的安全测试 |
+| [skill-review](skills/skill-review/SKILL.md) | 仓库维护：改完 Skill 文档或门禁脚本后按 lessons.md 检查并修复到对齐原则 |
 
 ## 运行要求
 
@@ -203,6 +204,7 @@ skills/
   web-e2e-test/       Web 和 API 测试
   mobile-e2e-test/    移动端真机测试
   bug-reporter/       缺陷记录与交付
+  skill-review/       Skill 改动自检（仓库维护）
   performance-test/   性能测试
   security-test/      安全测试
 ```

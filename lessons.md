@@ -36,9 +36,4 @@
 2. **找重复。** 对照第 6 条的分工，把越界内容删回所属文件。
 3. **对照脚本。** 逐条核对文档规则是否已由脚本检查，已检查的删掉。
 4. **改写。** 目标先行、编号步骤、正向表述，逐句过第 8 条；保留所有被引用的锚点（先 `grep -rn "<文件>.md#" skills` 列出）。
-5. **验证。**
-   - 四组测试：`skills/setup-argus/tests`、`skills/argus/tests`、`skills/bug-reporter/scripts`、`scripts`，均用 `python3 -B -m unittest discover -p 'test_*.py'`。
-   - `python3 -B scripts/check_skill_docs.py`：检查链接与锚点（含 `.py` 里写的 `skills/...md#锚点`，曾漏掉 `next_step.py` 的失效锚点）、description 触发句、第一个步骤前的强制「先读」，并列出否定句最多的文件。BLOCKED 时按输出修复。
-   - `python3 -B scripts/check_kept_terms.py . <改前提交>`：列出改前出现、现在全仓库 md/py/json 都找不到的标识。逐个确认是措辞变化，或已由脚本、测试承载；真丢了的补回。这是“精简不损失质量”的护栏。
-   - 清理：`find . -name __pycache__ -not -path './.git/*' -exec rm -rf {} +`。
-6. **汇报。** 给出改前改后的字符数和否定句数，以及 check_kept_terms 的核对结论，未达标的目标如实说明原因。
+5. **验证与汇报。** 按 [skill-review](skills/skill-review/SKILL.md) 执行。标识保留核对是“精简不损失质量”的护栏；文档门禁同时检查 `.py` 里写的 `skills/...md#锚点`（曾漏掉 `next_step.py` 的失效锚点）。
