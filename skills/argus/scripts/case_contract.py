@@ -4,7 +4,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
-from cases_tool import deliverable_name, lint, review_matches, summary, verify_survey  # noqa: E402
+from cases_tool import _norm as norm_text, deliverable_name, lint, review_matches, summary, verify_survey  # noqa: E402
 
 CASES = 'cases/cases.json'
 

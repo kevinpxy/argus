@@ -14,7 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from case_contract import CASES, case_format, load_cases, review_artifact_matches, review_artifacts
-from phase_gate import Gate, read_json, verify_design_proof
+from phase_gate import CASE_REVIEW_RECEIPT, Gate, case_review_gaps, read_json, verify_design_proof
 
 CASES_TOOL = "python3 <prd-to-cases>/scripts/cases_tool.py"
 
@@ -105,6 +105,17 @@ def inspect_run(run_dir: Path) -> dict:
             [CASES],
         )
     completed.append("cases")
+
+    review_gaps = case_review_gaps(run_dir)
+    if review_gaps:
+        return step(
+            "case_review",
+            f"运行 python3 <argus>/scripts/dispatch.py {run_dir / 'argus-model.json'} case_review，"
+            f"按派发卡（forkTurns=none）派全新只读 case_review 子 Agent 独立评审，修订后写 {CASE_REVIEW_RECEIPT}",
+            "skills/argus/references/agents.md#独立评审",
+            review_gaps,
+        )
+    completed.append("case_review")
 
     review = review_artifacts(run_dir, doc)[1]
     if not review_artifact_matches(run_dir, doc):

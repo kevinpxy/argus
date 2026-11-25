@@ -12,7 +12,7 @@
 
 **派发卡。** 派发前运行 `python3 <argus>/scripts/dispatch.py <runConfigPath> <role>`，只传它打印的非 null 参数。
 
-- `agentType` 为 null 时省略 agent 类型；非 null 时原样传。宿主强制要求 agent 名时，只用本次会话实际列出的可用项。
+- `agentType` 为 null 时省略 agent 类型；非 null 时原样传。宿主强制要求 agent 名时，只用本次会话实际列出的可用项。派发卡含 `forkTurns="none"` 时按全新无历史会话启动，且在前置产物落盘并校验通过后再派发。
 - `resolvedEffort` 和 `configRevision` 只写回执。出现 `adjustmentRejection` 说明该 revision 未生效，按原因补证据或改用已生效的 revision。
 - 宿主把强度编码在模型串里（pi 为 `Provider/模型ID:档位`）时，`modelParameter` 已可直接传。会话模型未记录时角色 BLOCKED，补 `--session-model` 后用同一张卡重派。
 - 宿主工具当场报错即该次派发结束，记下错误后用同一张卡重派。能力缺失或策略不允许时 BLOCKED，该角色的工作留给具备能力的执行者。映射与强度见 [模型规范](../../setup-argus/references/models.md)。

@@ -179,6 +179,34 @@ def test_verify_survey_requires_baseline_files_and_symbols_to_exist(tmp_path):
     assert cases_tool.verify_survey({'codeSurvey': {'skipped': '纯新功能'}}) == []
 
 
+def test_verify_survey_rejects_baseline_behind_origin_main_and_allows_latest_or_ahead(tmp_path):
+    data = surveyed(tmp_path)
+    repo = Path(data['codeSurvey']['repo'])
+    git = ['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@t']
+    old_sha = subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+    (repo / 'bpm/BpmTaskServiceImpl.java').write_text(
+        'public class BpmTaskServiceImpl { void rejectTask() {} void latest() {} }\n', encoding='utf-8')
+    subprocess.run([*git, 'add', '.'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'latest'], check=True)
+    latest_sha = subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+    subprocess.run([*git, 'update-ref', 'refs/remotes/origin/main', latest_sha], check=True)
+
+    data['codeSurvey']['baseline'] = f'main@{old_sha}'
+    errors = cases_tool.verify_survey(data)
+    assert any(f'落后于 origin/main@{latest_sha[:7]}' in e for e in errors), errors
+
+    data['codeSurvey']['baseline'] = f'origin/main@{latest_sha}'
+    assert cases_tool.verify_survey(data) == []
+
+    (repo / 'bpm/BpmTaskServiceImpl.java').write_text(
+        'public class BpmTaskServiceImpl { void rejectTask() {} void feature() {} }\n', encoding='utf-8')
+    subprocess.run([*git, 'add', '.'], check=True)
+    subprocess.run([*git, 'commit', '-qm', 'feature'], check=True)
+    feature_sha = subprocess.run([*git, 'rev-parse', 'HEAD'], capture_output=True, text=True, check=True).stdout.strip()
+    data['codeSurvey']['baseline'] = f'feature@{feature_sha}'
+    assert cases_tool.verify_survey(data) == []
+
+
 def test_verify_survey_supports_multi_repo_finding_override(tmp_path):
     data = surveyed(tmp_path)
     fe = tmp_path / 'frontend'

@@ -197,19 +197,35 @@ def lint(data):
 
 
 def verify_survey(data):
-    """用 git 核对 codeSurvey 引用的基线、文件及符号真实存在；只在生成和设计门禁时调用。"""
+    """用 git 核对 codeSurvey 引用的基线、文件及符号真实存在，且不落后于 origin/main；只在生成和设计门禁时调用。"""
     survey = data.get('codeSurvey') or {}
     if str(survey.get('skipped') or '').strip():
         return []
-    errors, commits, blobs = [], {}, {}
+    errors, commits, remote_heads, blobs = [], {}, {}, {}
 
-    def has_commit(repo, rev):
+    def resolve_commit(repo, rev):
         key = (repo, rev)
         if key not in commits:
-            commits[key] = subprocess.run(
-                ['git', '-C', repo, 'cat-file', '-e', rev + '^{commit}'], capture_output=True
-            ).returncode == 0
+            res = subprocess.run(
+                ['git', '-C', repo, 'rev-parse', '--verify', '--quiet', rev + '^{commit}'],
+                capture_output=True, text=True,
+            )
+            commits[key] = res.stdout.strip() if res.returncode == 0 else None
         return commits[key]
+
+    def remote_main(repo):
+        if repo not in remote_heads:
+            found = None
+            for ref in ('origin/main', 'origin/master'):
+                res = subprocess.run(
+                    ['git', '-C', repo, 'rev-parse', '--verify', '--quiet', f'refs/remotes/{ref}'],
+                    capture_output=True, text=True,
+                )
+                if res.returncode == 0 and res.stdout.strip():
+                    found = (ref, res.stdout.strip())
+                    break
+            remote_heads[repo] = found
+        return remote_heads[repo]
 
     def read_blob(repo, rev, rel):
         key = (repo, rev, rel)
@@ -222,11 +238,22 @@ def verify_survey(data):
         repo = str(f.get('repo') or survey.get('repo') or '').strip()
         baseline = str(f.get('baseline') or survey.get('baseline') or '').strip()
         rev = baseline.rsplit('@', 1)[-1]
-        if not has_commit(repo, rev):
+        rev_sha = resolve_commit(repo, rev)
+        if not rev_sha:
             msg = f'codeSurvey: 在 {repo} 找不到基线提交 {baseline}'
             if msg not in errors:
                 errors.append(msg)
             continue
+        remote = remote_main(repo)
+        if remote and rev_sha != remote[1]:
+            stale = subprocess.run(
+                ['git', '-C', repo, 'merge-base', '--is-ancestor', rev_sha, remote[1]],
+                capture_output=True,
+            ).returncode == 0
+            if stale:
+                msg = f'codeSurvey: 基线 {baseline} 落后于 {remote[0]}@{remote[1][:7]}，请基于最新生产基线（{remote[0]}）重查源码'
+                if msg not in errors:
+                    errors.append(msg)
         content = read_blob(repo, rev, f['file'])
         if content is None:
             errors.append(f"codeSurvey: 基线 {baseline} 中不存在文件 {f['file']}（file 写仓库内相对路径）")

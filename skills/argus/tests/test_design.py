@@ -19,10 +19,38 @@ DOC = {
 }
 
 
-def write_cases(run, doc=DOC, render=True, fmt="xlsx"):
+def write_case_review(run, evidence_text="1. 无严重遗漏，已核对 PRD。\n", **overrides):
+    ev_ref = overrides.pop("evidenceRef", "cases/review/round-1/review.md")
+    ev_path = run / ev_ref
+    if evidence_text is not None:
+        ev_path.parent.mkdir(parents=True, exist_ok=True)
+        ev_path.write_text(evidence_text, encoding="utf-8")
+    cases_hash = phase_gate.file_hash(run / "cases/cases.json")
+    receipt = {
+        "schemaVersion": 1,
+        "role": "case_review",
+        "agentId": "/root/case_review",
+        "isolated": True,
+        "forkTurns": "none",
+        "casesHashBeforeReview": cases_hash,
+        "casesHashAfterReview": cases_hash,
+        "evidenceRef": ev_ref,
+        "evidenceHash": phase_gate.file_hash(ev_path) if ev_path.is_file() else "0" * 64,
+        "status": "completed",
+        "disposition": "已处理评审意见并复核通过",
+    }
+    receipt.update(overrides)
+    target = run / phase_gate.CASE_REVIEW_RECEIPT
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def write_cases(run, doc=DOC, render=True, fmt="xlsx", reviewed=True):
     path = run / "cases/cases.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+    if reviewed:
+        write_case_review(run)
     if render:
         assert cases_tool(["render", str(path), "--out", str(run / "cases"), "--format", fmt]) == 0
 
@@ -103,6 +131,68 @@ class DesignGateTest(unittest.TestCase):
         (self.run / "scripts").mkdir()
         (self.run / "scripts/build_cases.py").write_text("# bypass\n")
         self.assertTrue(any("build_cases.py" in g for g in self.design_gaps()))
+
+    def test_case_review_receipt_is_required_isolated_and_tamper_checked(self):
+        write_cases(self.run, reviewed=False)
+        self.assertTrue(any("case-review-receipt.json" in g for g in self.design_gaps()))
+
+        for name, overrides, expected in (
+            ("not_isolated", {"isolated": False}, "isolated=true"),
+            ("fork_all", {"forkTurns": "all"}, "forkTurns=none"),
+            ("self_agent", {"agentId": "self"}, "agentId"),
+            ("bad_before_hash", {"casesHashBeforeReview": "short"}, "casesHashBeforeReview"),
+            ("stale_after_hash", {"casesHashAfterReview": "0" * 64}, "casesHashAfterReview"),
+            ("tampered_evidence", {"evidenceHash": "f" * 64}, "evidenceHash"),
+            ("escaped_evidence", {"evidenceRef": "../outside.md", "evidence_text": None}, "evidenceRef 非法"),
+            ("empty_disposition", {"disposition": "  "}, "disposition"),
+        ):
+            with self.subTest(name=name):
+                write_case_review(self.run, **overrides)
+                self.assertTrue(any(expected in g for g in self.design_gaps()), self.design_gaps())
+                self.assertIsInstance(phase_gate.compute_design_proof(self.run, {"runId": "r1"})[1], str)
+
+        write_case_review(self.run, evidence_text="   \n")
+        self.assertTrue(any("评审意见文件为空" in g for g in self.design_gaps()))
+
+        write_case_review(self.run)
+        self.assertEqual(self.design_gaps(), [])
+
+    def test_sibling_run_copied_cases_block_unless_reused_from_declared(self):
+        with tempfile.TemporaryDirectory() as parent:
+            runs = Path(parent).resolve()
+            older = runs / "run-old"
+            newer = runs / "run-new"
+            older.mkdir()
+            newer.mkdir()
+            (older / "manifest.json").write_text(json.dumps({"runId": "run-old", "gates": {}}))
+            (newer / "manifest.json").write_text(json.dumps({"runId": "run-new", "gates": {}}))
+            write_cases(older)
+            write_cases(newer)
+
+            gate = phase_gate.Gate(newer)
+            gate.design()
+            self.assertTrue(any("与历史 run run-old 高度雷同" in g for g in gate.gaps), gate.gaps)
+
+            (newer / "manifest.json").write_text(json.dumps({
+                "runId": "run-new", "source": {"reusedFrom": "run-old"}, "gates": {},
+            }))
+            gate = phase_gate.Gate(newer)
+            gate.design()
+            self.assertEqual(gate.gaps, [])
+
+            distinct = {
+                "feature": "发货", "version": "V1.0", "source": "ship.md",
+                "rules": [{"id": "R1", "ref": "1.1", "text": "已支付订单允许发货"}],
+                "cases": [{"id": "TC-001", "group": "发货", "title": "正向-已支付订单发货成功",
+                           "priority": "P0", "rules": ["R1"], "preconditions": ["订单已支付"],
+                           "steps": ["点击发货"], "expected": ["状态变为已发货"]}],
+                "codeSurvey": {"skipped": "独立新功能，未改动既有行为"},
+            }
+            (newer / "manifest.json").write_text(json.dumps({"runId": "run-new", "gates": {}}))
+            write_cases(newer, doc=distinct)
+            gate = phase_gate.Gate(newer)
+            gate.design()
+            self.assertEqual(gate.gaps, [])
 
     def test_completion_preserves_fields_and_blocks_missing_evidence(self):
         manifest = self.run / "manifest.json"

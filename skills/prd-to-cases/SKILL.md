@@ -22,7 +22,7 @@ description: Turns a PRD into human-review test cases (Excel, XMind or CSV) in o
 
 ## 2. 源码摸底
 
-能读到源码时，由主 Agent 基于生产基线（默认 `main`）从 PRD 触及的前后端入口沿调用链只读追查：入口校验与权限、核心流转的既有枚举/开关/分支、读写同一字段或状态的上下游与并发控制、存量/在途数据兼容及隐性限制。摸底只为补全测试覆盖：既有状态、分支与边界写成用例；与 PRD 冲突且改变测试预期的，按 PRD 编写，并用业务话术写进 `questions`。实现方式、接口与联调留给开发阶段，只作为 `findings` 证据。
+能读到源码时，由主 Agent 基于最新生产基线（优先 `origin/main`，无远端用 `main`）从 PRD 触及的前后端入口沿调用链只读追查到具体实现类、数据访问与前端组件：入口校验与权限、核心流转的既有枚举/开关/分支、读写同一字段或状态的上下游与并发控制、存量/在途数据兼容及隐性限制。摸底只为补全测试覆盖：既有状态、分支与边界写成用例；与 PRD 冲突且改变测试预期的，按 PRD 编写，并用业务话术写进 `questions`。实现方式、接口与联调留给开发阶段，只作为 `findings` 证据。
 
 完成条件：`cases.json` 写入 `codeSurvey` 并通过 lint（多仓可在单条 finding 覆盖 `repo`、`baseline`）；仅无本地源码，或经检索确认独立新模块且未涉及既有状态/表/权限/开关时，写 `skipped` 与依据。
 
@@ -39,7 +39,7 @@ description: Turns a PRD into human-review test cases (Excel, XMind or CSV) in o
 先读 [用例写法与示例](references/examples.md)，照着示例的颗粒度和语气写。
 
 - **按业务链路分组和排序**：配置 → 入口与校验 → 主流程 → 分支与特殊角色 → 边界与异常 → 记录与展示。`group` 用 2~8 字的业务名称。
-- **一条用例只验证一个结论**。前置、主体、路径或副作用不同，就分开写；换入口但触发同一逻辑且结果相同时合并成一条。
+- **一条用例只验证一个结论**。前置、主体、筛选/排除条件、边界上限、双向状态切换、路径或副作用不同，就分开写；换入口但触发同一逻辑且结果相同时合并成一条。
 - **标题写「类型-结论」**，类型取正向、异常、边界，如「异常-名称为空时提示输入」。
 - **预期只写测试人员能观察到的业务结果**，一句一个结论，多个结论用分号串起；省略「面板展开」「页面加载成功」这类过程动作和括注理由。步骤与预期无需一一对应，一条用例可以只有一条关键预期。
 - **前置条件写具体的数据状态**，例如「节点审批方式为会签，审批人 A、B」，而不是「存在一条数据」。
@@ -72,7 +72,7 @@ description: Turns a PRD into human-review test cases (Excel, XMind or CSV) in o
 
 用例写完后跑 `python3 <本目录>/scripts/cases_tool.py lint <cases.json>`，修到通过。
 
-然后按 [独立评审提示词](../argus/references/agents.md#独立评审) 派全新的 `case_review` 子 Agent。模型和回收规则见 [派发与回收](../argus/references/agents.md#派发与回收)。
+然后按 [独立评审](../argus/references/agents.md#独立评审) 派全新的 `case_review` 子 Agent（派发与回执见 [派发与回收](../argus/references/agents.md#派发与回收)）。
 
 逐条处理评审意见：成立的直接改 `cases.json`；不成立的忽略；涉及业务口径的写进 `questions`。只修一轮，不反复评审。
 

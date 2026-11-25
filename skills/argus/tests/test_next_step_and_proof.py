@@ -58,7 +58,15 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertTrue((self.run_dir / "evidence/design-gate-receipt.json").is_file())
         self.assertEqual(phase_gate.verify_design_proof(self.run_dir, saved), [])
 
-        # Editing the reviewed workbook invalidates the proof
+        # Editing the reviewed workbook or review report invalidates the proof
+        (self.run_dir / "cases/review/round-1/review.md").write_text("tampered", encoding="utf-8")
+        gaps = phase_gate.verify_design_proof(self.run_dir, saved)
+        self.assertTrue(gaps)
+        self.assertIn("gateProof", gaps[0])
+
+        write_cases(self.run_dir)
+        phase_gate.complete_design(self.run_dir)
+        saved = json.loads((self.run_dir / "manifest.json").read_text(encoding="utf-8"))
         (self.run_dir / "cases/退款用例(V1.0).xlsx").write_bytes(b"edited")
         gaps = phase_gate.verify_design_proof(self.run_dir, saved)
         self.assertTrue(gaps)
@@ -72,6 +80,12 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertEqual(report["status"], "NEXT")
         self.assertIn("cases_tool.py lint", report["nextCommand"])
 
+        write_cases(self.run_dir, render=False, reviewed=False)
+        report = next_step.inspect_run(self.run_dir)
+        self.assertEqual(report["currentStage"], "case_review")
+        self.assertIn("dispatch.py", report["nextCommand"])
+        self.assertIn("forkTurns=none", report["nextCommand"])
+
         write_cases(self.run_dir, render=False)
         report = next_step.inspect_run(self.run_dir)
         self.assertEqual(report["currentStage"], "render")
@@ -80,7 +94,7 @@ class NextStepAndProofTest(unittest.TestCase):
         write_cases(self.run_dir)
         report = next_step.inspect_run(self.run_dir)
         self.assertEqual(report["currentStage"], "design_gate")
-        self.assertEqual(report["completed"], ["init", "cases", "render"])
+        self.assertEqual(report["completed"], ["init", "cases", "case_review", "render"])
 
         phase_gate.complete_design(self.run_dir)
         report = next_step.inspect_run(self.run_dir)

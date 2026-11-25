@@ -19,16 +19,132 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import digest, file_hash, safe_path
-from case_contract import case_format, load_cases, review_artifact_matches, review_artifacts, summary, verify_survey
+from case_contract import case_format, load_cases, norm_text, review_artifact_matches, review_artifacts, summary, verify_survey
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
 GIT_REVISION = re.compile(r"@([0-9a-fA-F]{7,40})$")
 NO_SOURCE_SKIP = re.compile(r"无源码|没有源码|读不到源码|无法读取源码|缺少源码|未提供源码")
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+CASE_REVIEW_RECEIPT = "evidence/case-review-receipt.json"
 STAGES = ("targetProbe", "exploration", "generation", "caseReview", "execution", "diagnosis", "publish")
 FORMAL_ARTIFACTS = ("formal/results.json", "cases/formal/findings.json")
 RAW_OUTPUTS = {"web": "evidence/playwright-results.json", "mobile": "evidence/appium-results.json"}
 PLATFORMS = set(RAW_OUTPUTS)
+
+
+def case_review_gaps(run_dir: Path) -> list[str]:
+    """核对设计阶段的独立用例评审回执与评审意见文件。"""
+    receipt_path = safe_path(run_dir, CASE_REVIEW_RECEIPT)
+    if not receipt_path.is_file():
+        return [
+            f"缺少 {CASE_REVIEW_RECEIPT}（派全新只读 case_review 子 Agent 独立评审并记录回执："
+            "schemaVersion、role、agentId、isolated、forkTurns、casesHashBeforeReview、"
+            "casesHashAfterReview、evidenceRef、evidenceHash、status、disposition）"
+        ]
+    try:
+        receipt = read_json(receipt_path)
+    except ValueError as exc:
+        return [f"{CASE_REVIEW_RECEIPT} 格式无效：{exc}"]
+    if not isinstance(receipt, dict):
+        return [f"{CASE_REVIEW_RECEIPT} 必须是 JSON 对象"]
+    gaps = []
+    if receipt.get("schemaVersion") != 1:
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: schemaVersion 必须为 1")
+    if receipt.get("role") != "case_review":
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: role 必须为 case_review")
+    if receipt.get("status") != "completed":
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: status 必须为 completed")
+    agent_id = str(receipt.get("agentId") or "").strip()
+    if not agent_id or agent_id.lower() in {"self", "main", "parent"}:
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: agentId 必须记录独立评审子代理标识")
+    if receipt.get("isolated") is not True or receipt.get("forkTurns") not in (None, "none"):
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: 独立评审须以 isolated=true 且 forkTurns=none 启动")
+    before = str(receipt.get("casesHashBeforeReview") or "")
+    after = str(receipt.get("casesHashAfterReview") or "")
+    if not HEX64.fullmatch(before):
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashBeforeReview 须为评审前 cases.json 的 SHA-256")
+    cases_path = safe_path(run_dir, "cases/cases.json")
+    if not HEX64.fullmatch(after):
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashAfterReview 须为修订后 cases.json 的 SHA-256")
+    elif cases_path.is_file() and after != file_hash(cases_path):
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashAfterReview 与当前 cases/cases.json 不一致（修改用例后请同步评审回执）")
+    ev_ref = receipt.get("evidenceRef")
+    if not isinstance(ev_ref, str) or not ev_ref.strip():
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: 缺少 evidenceRef（独立评审意见文件路径）")
+    else:
+        try:
+            ev_path = safe_path(run_dir, ev_ref)
+        except ValueError as exc:
+            gaps.append(f"{CASE_REVIEW_RECEIPT}: evidenceRef 非法（{exc}）")
+        else:
+            if ev_path in {cases_path.resolve(), receipt_path.resolve()} or not ev_path.is_file():
+                gaps.append(f"{CASE_REVIEW_RECEIPT}: 评审意见文件不存在或路径无效 {ev_ref}")
+            elif not ev_path.read_text(encoding="utf-8", errors="ignore").strip():
+                gaps.append(f"{CASE_REVIEW_RECEIPT}: 评审意见文件为空 {ev_ref}")
+            elif receipt.get("evidenceHash") != file_hash(ev_path):
+                gaps.append(f"{CASE_REVIEW_RECEIPT}: evidenceHash 与 {ev_ref} 当前内容不一致")
+    disp = receipt.get("disposition")
+    has_disp = (isinstance(disp, str) and bool(disp.strip())) or (isinstance(disp, (list, dict)) and bool(disp))
+    if not has_disp:
+        gaps.append(f"{CASE_REVIEW_RECEIPT}: disposition 不能为空（记录评审意见处置结论）")
+    return gaps
+
+
+def sibling_copy_gaps(run_dir: Path, manifest: dict, doc: dict) -> list[str]:
+    """拦截未声明复用的历史 run 用例拷贝，避免重新生成悄悄复用旧产物。"""
+    reused_from = str(((manifest.get("source") or {}).get("reusedFrom")) or "").strip()
+    cur_cases = doc.get("cases") or []
+    if not cur_cases or not run_dir.parent.is_dir():
+        return []
+
+    def case_sig(item):
+        return (
+            norm_text(item.get("title", "")),
+            tuple(norm_text(s) for s in (item.get("steps") or [])),
+            tuple(norm_text(e) for e in (item.get("expected") or [])),
+        )
+
+    cur_rules = {norm_text(r.get("text", "")) for r in (doc.get("rules") or [])} - {""}
+    cur_titles = {norm_text(c.get("title", "")) for c in cur_cases} - {""}
+    cur_exact = {case_sig(c) for c in cur_cases}
+    resolved_run = run_dir.resolve()
+
+    for other in sorted(run_dir.parent.iterdir()):
+        if not other.is_dir() or other.resolve() == resolved_run or other.name == reused_from:
+            continue
+        if not (other / "manifest.json").is_file() or not (other / "cases/cases.json").is_file():
+            continue
+        try:
+            other_doc = read_json(other / "cases/cases.json")
+        except (OSError, ValueError):
+            continue
+        if not isinstance(other_doc, dict):
+            continue
+        other_cases = other_doc.get("cases") or []
+        if not other_cases:
+            continue
+        min_cases = min(len(cur_cases), len(other_cases))
+        other_exact = {case_sig(c) for c in other_cases}
+        exact_ratio = len(cur_exact & other_exact) / min_cases
+        other_titles = {norm_text(c.get("title", "")) for c in other_cases} - {""}
+        min_titles = min(len(cur_titles), len(other_titles))
+        title_ratio = (len(cur_titles & other_titles) / min_titles) if min_titles else 0.0
+        other_rules = {norm_text(r.get("text", "")) for r in (other_doc.get("rules") or [])} - {""}
+        min_rules = min(len(cur_rules), len(other_rules))
+        rule_ratio = (len(cur_rules & other_rules) / min_rules) if min_rules else 0.0
+        copied = (
+            (min_cases >= 3 and exact_ratio >= 0.5)
+            or (min_cases >= 3 and min_rules >= 3 and rule_ratio >= 0.7 and title_ratio >= 0.6)
+            or (min_cases >= 1 and min_rules >= 1 and exact_ratio == 1.0 and rule_ratio == 1.0)
+        )
+        if copied:
+            return [
+                f"cases.json 与历史 run {other.name} 高度雷同（规则重合 {int(rule_ratio * 100)}%、"
+                f"标题重合 {int(title_ratio * 100)}%、原样用例 {int(exact_ratio * 100)}%）；"
+                f"重新生成须基于当前 PRD 与源码独立编写，确需沿用历史基线请在 manifest.source.reusedFrom 注明 {other.name}"
+            ]
+    return []
 
 
 def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str], str]:
@@ -36,6 +152,15 @@ def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str],
         refs = review_artifacts(run_dir, load_cases(run_dir)) + list(FORMAL_ARTIFACTS)
     except (OSError, ValueError):
         refs = list(FORMAL_ARTIFACTS)
+    refs.append(CASE_REVIEW_RECEIPT)
+    try:
+        receipt = read_json(safe_path(run_dir, CASE_REVIEW_RECEIPT))
+        ev_ref = receipt.get("evidenceRef") if isinstance(receipt, dict) else None
+        if isinstance(ev_ref, str) and ev_ref.strip():
+            safe_path(run_dir, ev_ref.strip())
+            refs.append(ev_ref.strip())
+    except (OSError, ValueError):
+        pass
     hashes = {}
     for ref in refs:
         path = safe_path(run_dir, ref)
@@ -155,7 +280,7 @@ class Gate:
             self.gaps.append("harness 指向本地自建环境（禁止，目标须来自 web-private.json）：" + "; ".join(offenders[:5]))
 
     def design(self) -> None:
-        """设计完成只看用例文档：lint 通过、评审表由当前文档渲染。"""
+        """设计完成看用例文档、源码基线、独立评审回执与评审表一致性。"""
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
         self.need(not (self.run_dir / "scripts/build_cases.py").is_file(),
@@ -175,6 +300,8 @@ class Gate:
             self.gaps.append(
                 f"manifest.source.revision 已记录源码基线 {revision}，codeSurvey 不能以「{skipped}」跳过"
             )
+        self.gaps.extend(sibling_copy_gaps(self.run_dir, self.manifest, doc))
+        self.gaps.extend(case_review_gaps(self.run_dir))
         fmt = case_format(self.run_dir)
         review = review_artifacts(self.run_dir, doc)[1]
         if self.need_file(review, f"评审表未渲染：运行 cases_tool.py render --out <runDir>/cases --format {fmt}"):

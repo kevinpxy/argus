@@ -129,10 +129,14 @@ def resolve_role(snapshot, role, config=None):
                        host_id(binding.get("provider")) or host_id(session.get("provider")))
         if base is None:
             raise ValueError("session model is unknown; record it with --session-model at run init")
-        return {"role": role, "modelParameter": f"{base}:{effort}", "effortParameter": None,
+        card = {"role": role, "modelParameter": f"{base}:{effort}", "effortParameter": None,
                 "resolvedEffort": effort, "agentType": None}
-    return {"role": role, "modelParameter": model, "effortParameter": effort,
-            "resolvedEffort": effort, "agentType": None}
+    else:
+        card = {"role": role, "modelParameter": model, "effortParameter": effort,
+                "resolvedEffort": effort, "agentType": None}
+    if role == "case_review":
+        card["forkTurns"] = "none"
+    return card
 
 
 def main():

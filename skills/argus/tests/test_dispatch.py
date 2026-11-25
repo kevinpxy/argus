@@ -114,6 +114,10 @@ class DispatchTests(unittest.TestCase):
                     self.assertEqual(card["role"], role)
                     self.assertEqual(card["modelParameter"], binding["model"])
                     self.assertEqual(card["effortParameter"], binding["effort"])
+                    if role == "case_review":
+                        self.assertEqual(card.get("forkTurns"), "none")
+                    else:
+                        self.assertNotIn("forkTurns", card)
 
     def test_old_frozen_snapshot_is_not_migrated_or_silently_inherited(self):
         frozen = snapshot()

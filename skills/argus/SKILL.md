@@ -18,11 +18,11 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 
 按 [新 run 复用入口](../setup-argus/SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath、冻结的 runConfigPath 和 manifestPath。脚本返回问题时提出选择并暂停等回答。READY 时 manifest 已含 run 身份，projectId 按当前目录自动分配，直接沿用。
 
-在 manifest 补写 `source`：`{"prdHash": <PRD 原始字节 SHA-256>, "revision": <有源码写 main@SHA，否则写应用版本>}`。
+在 manifest 补写 `source`：`{"prdHash": <PRD 原始字节 SHA-256>, "revision": <有源码写 origin/main@SHA 或 main@SHA，否则写应用版本>}`。
 
 ## 2. 写用例
 
-按 [prd-to-cases](../prd-to-cases/SKILL.md) 在 `<runDir>/cases/` 写 `cases.json`，派全新的 `case_review` 子 Agent 独立评审一轮，然后：
+按 [prd-to-cases](../prd-to-cases/SKILL.md) 在 `<runDir>/cases/` 写 `cases.json`，独立评审一轮并留存回执，然后：
 
 ```bash
 python3 <prd-to-cases>/scripts/cases_tool.py render <runDir>/cases/cases.json --out <runDir>/cases --format <effective.caseFormat>
