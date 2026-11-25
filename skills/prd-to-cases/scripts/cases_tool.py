@@ -23,6 +23,27 @@ PRIORITIES = {'P0', 'P1', 'P2', 'P3'}
 SUITES = {'ui', 'api', 'performance', 'security'}
 EVASIVE = re.compile(r'待确认|待定|TBD|确认前|以实际为准|视情况')
 CASE_FIELDS = ('id', 'group', 'title', 'priority', 'rules', 'preconditions', 'steps', 'expected')
+# 评审读者是产品与测试：类名、方法、枚举、文件、分支、权限码与联调话术属于开发阶段
+DEV_TERMS = re.compile(
+    r'\b[A-Z][a-z]+(?:[A-Z][a-z0-9]+){2,}\b'                      # BrandServiceImpl
+    r'|\b[A-Z]\w*(?:Controller|Service|Impl|Enum|Mapper|Dao|DTO|VO)\b'
+    r'|\b[a-z]{2,}(?:[A-Z][a-z0-9]*)+\b'                           # checkBrand
+    r'|\b[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]+\b'                     # LEAD_STATUSES / lead_main
+    r'|\b\w+\.(?:java|kt|ts|tsx|js|vue|py|go|xml|sql)\b'
+    r'|\borigin/|\b[a-z]+(?::[a-z-]+){2,}\b|\b[A-Za-z]+=\d'
+    r'|源码|联调|后端|枚举|请求参数')
+LIMITS = {'question': 60, 'assumption': 40, 'title': 24, 'expected': 40}
+
+
+def _dev_term(texts):
+    for text in texts:
+        hit = DEV_TERMS.search(str(text))
+        if hit:
+            return hit.group(0)
+
+
+def _too_long(text, field):
+    return len(re.sub(r'「[^」]*」', '「」', str(text))) > LIMITS[field]  # 引用的界面文案需逐字核对，不计长度
 
 
 def _norm(text):
@@ -55,6 +76,7 @@ def lint(data):
     if not cases:
         errors.append('cases: 没有用例')
     case_ids, titles, covered = set(), {}, set()
+    verbose = {}
     for i, case in enumerate(cases):
         where = f"cases[{i}]({case.get('id', '?')})"
         for field in CASE_FIELDS:
@@ -79,6 +101,14 @@ def lint(data):
         for text in case.get('expected') or []:
             if isinstance(text, str) and EVASIVE.search(text):
                 errors.append(f'{where}: 预期「{text}」含回避判定的措辞；按工作假设写明确结果，分歧写进 questions')
+        if case.get('suite', 'ui') == 'ui':
+            term = _dev_term([case.get('title', '')] + list(case.get('steps') or []) + list(case.get('expected') or []))
+            if term:
+                errors.append(f'{where}: 「{term}」属于开发阶段表述；ui 用例写测试人员可观察的结果，接口断言放 suite=api')
+        if _too_long(case.get('title') or '', 'title'):
+            verbose.setdefault(f"标题超过 {LIMITS['title']} 字", []).append(cid)
+        if any(_too_long(t, 'expected') for t in case.get('expected') or []):
+            verbose.setdefault(f"单条预期超过 {LIMITS['expected']} 字", []).append(cid)
         refs = case.get('rules') or []
         if not refs:
             errors.append(f'{where}: rules 至少关联一条规则')
@@ -108,9 +138,19 @@ def lint(data):
                 errors.append(f'questions[{i}]: {field} 不能为空')
         if str(q.get('topic') or '').strip():
             question_topics.add(q['topic'])
+        term = _dev_term([q.get(f, '') for f in ('topic', 'question', 'assumption')])
+        if term:
+            errors.append(f'questions[{i}]: 「{term}」属于开发阶段问题；待确认只问改变测试预期的业务决策，用产品话术写')
+        if re.search(r'[（(]\s*2\s*[）)]', str(q.get('question') or '')):
+            verbose.setdefault('含多个子问题，一条只问一个决策', []).append(q.get('topic') or str(i))
+        for field in ('question', 'assumption'):
+            if _too_long(q.get(field) or '', field):
+                verbose.setdefault(f"{field} 超过 {LIMITS[field]} 字", []).append(q.get('topic') or str(i))
         for cid in q.get('cases') or []:
             if cid not in case_ids:
                 errors.append(f'questions[{i}]: 引用了不存在的用例 {cid}')
+    for issue, owners in verbose.items():
+        warnings.append(f"可读性（一句话写清结论）：{issue}：{'、'.join(map(str, owners))}")
 
     survey = data.get('codeSurvey') or {}
     if not str(survey.get('skipped') or '').strip():

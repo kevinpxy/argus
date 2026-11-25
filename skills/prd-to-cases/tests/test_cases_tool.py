@@ -96,7 +96,44 @@ def test_evasive_expected_is_rejected():
     assert any('回避判定' in e for e in errors)
 
 
-def test_dangling_references_are_rejected():
+def test_code_symbols_in_questions_are_rejected():
+    for text in ['仅查 BrandServiceImpl 的结果', 'checkBrandNameDuplicate 返回浮点', 'LEAD_STATUSES 仅含待处理',
+                 'lead_main 无审批字段', 'Web 字典 data.ts 文案不同', 'origin/main 尚无接口',
+                 '权限码 crm:customer:quick-dedup:query', '输入框 maxlength=100', '请联调确认后端通路']:
+        data = copy.deepcopy(VALID)
+        data['questions'][0]['question'] = text
+        errors, _ = lint(data)
+        assert any('questions[0]' in e and '开发' in e for e in errors), text
+
+
+def test_code_symbols_in_ui_case_are_rejected_but_allowed_for_api():
+    data = copy.deepcopy(VALID)
+    data['cases'][1]['expected'] = ['CHANGE_PENDING 展示橙色「变更审批中」']
+    errors, _ = lint(data)
+    assert any('TC-002' in e and '开发' in e for e in errors)
+    data['cases'][1]['suite'] = 'api'
+    assert lint(data)[0] == []
+
+
+def test_business_wording_is_not_mistaken_for_code():
+    data = copy.deepcopy(VALID)
+    data['questions'][0]['question'] = 'APP 与 iPhone 端按 PRD 6.1 和 Figma 原型，85% 阈值是否一致？'
+    data['cases'][1]['expected'] = ['iOS 与 Android 均提示「调整后的审批路径不经过原驳回节点，已从流程起点重新审批，请留意待办」']
+    assert lint(data) == ([], [])
+
+
+def test_verbose_wording_is_warned():
+    data = copy.deepcopy(VALID)
+    data['questions'][0]['question'] = '请确认：（1）采购共同体是否计入；（2）作废线索是否计入？'
+    data['questions'][0]['assumption'] = '按' + '品牌库排除归档草稿' * 5
+    data['cases'][1]['title'] = '会签节点驳回后再次提交只需任意一名审批人审批即可推进到下一节点'
+    data['cases'][1]['expected'] = ['流程进入下一节点' + '，B 的待办消失且流转记录完整' * 3]
+    errors, warnings = lint(data)
+    assert errors == []
+    text = '\n'.join(warnings)
+    for key in ('多个子问题', 'assumption', '标题', '预期'):
+        assert key in text, key
+
     data = copy.deepcopy(VALID)
     data['cases'][0]['rules'] = ['R9']
     data['questions'][0]['cases'] = ['TC-999']
