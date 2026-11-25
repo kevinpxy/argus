@@ -339,6 +339,84 @@ def test_render_xlsx_hidden_columns_do_not_bloat_row_height(tmp_path):
     assert main.row_dimensions[2].height <= 44
 
 
+def test_lint_rejects_group_names_differing_only_by_whitespace_or_punctuation():
+    data = copy.deepcopy(VALID)
+    data['cases'][0]['group'] = '匹配范围'
+    data['cases'][1]['group'] = '匹配 范围'
+    errors, _ = lint(data)
+    assert any('场景「匹配 范围」与「匹配范围」仅差空白或标点' in e for e in errors)
+
+    data['cases'][1]['group'] = '匹配范围：'
+    errors, _ = lint(data)
+    assert any('场景「匹配范围：」与「匹配范围」仅差空白或标点' in e for e in errors)
+
+    data['cases'][1]['group'] = ' 匹配范围 '
+    assert lint(data) == ([], [])
+
+
+def test_render_groups_interleaved_scenarios_consistently_across_formats(tmp_path, capsys):
+    import csv
+    import zipfile
+
+    data = surveyed(tmp_path)
+    data['cases'] = [
+        {'id': 'TC-001', 'group': '入口状态', 'title': '正向-入口一', 'priority': 'P0',
+         'rules': ['R1'], 'preconditions': ['前置'], 'steps': ['步骤'], 'expected': ['预期一']},
+        {'id': 'TC-002', 'group': '结果汇总', 'title': '正向-汇总排序', 'priority': 'P1',
+         'rules': ['R2'], 'preconditions': ['前置'], 'steps': ['步骤'], 'expected': ['预期二']},
+        {'id': 'TC-003', 'group': '匹配范围', 'title': '正向-权限过滤', 'priority': 'P1',
+         'rules': ['R2'], 'preconditions': ['前置'], 'steps': ['步骤'], 'expected': ['预期三']},
+        {'id': 'TC-004', 'group': ' 结果汇总 ', 'title': '正向-纵向查看', 'priority': 'P1',
+         'rules': ['R2'], 'preconditions': ['前置'], 'steps': ['步骤'], 'expected': ['预期四']},
+        {'id': 'TC-005', 'group': '匹配范围', 'title': '正向-草稿不出现', 'priority': 'P0',
+         'rules': ['R2'], 'preconditions': ['前置'], 'steps': ['步骤'], 'expected': ['预期五']},
+        {'id': 'TC-006', 'group': '匹配范围', 'title': '正向-未转化线索命中', 'priority': 'P0',
+         'rules': ['R2'], 'preconditions': ['前置'], 'steps': ['步骤'], 'expected': ['预期六']},
+        {'id': 'TC-007', 'group': '入口状态', 'title': '正向-入口二', 'priority': 'P1',
+         'rules': ['R1'], 'preconditions': ['前置'], 'steps': ['步骤'], 'expected': ['预期七']},
+    ]
+    data['questions'][0]['cases'] = ['TC-002']
+    data['codeSurvey']['findings'][1]['cases'] = ['TC-002']
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+
+    expected_order = [
+        ('入口状态', 'TC-001'), ('入口状态', 'TC-007'),
+        ('结果汇总', 'TC-002'), ('结果汇总', 'TC-004'),
+        ('匹配范围', 'TC-003'), ('匹配范围', 'TC-005'), ('匹配范围', 'TC-006'),
+    ]
+
+    assert cases_tool.main(['render', str(src), '--format', 'xlsx']) == 0
+    assert '分组：入口状态 2、结果汇总 2、匹配范围 3' in capsys.readouterr().out
+    xlsx = tmp_path / '审批驳回后重新发起用例(V0.3).xlsx'
+    wb = load_workbook(xlsx)
+    main = wb['用例主表']
+    assert [main.cell(r, 2).value for r in range(2, 9)] == [cid for _, cid in expected_order]
+    assert {str(rng) for rng in main.merged_cells.ranges} == {'A2:A3', 'A4:A5', 'A6:A8'}
+    assert [main['A2'].value, main['A4'].value, main['A6'].value] == ['入口状态', '结果汇总', '匹配范围']
+    assert cases_tool.review_matches(xlsx, data, 'xlsx')
+
+    assert cases_tool.main(['render', str(src), '--format', 'csv']) == 0
+    capsys.readouterr()
+    csv_path = tmp_path / '审批驳回后重新发起用例(V0.3).csv'
+    with open(csv_path, encoding='utf-8-sig', newline='') as f:
+        rows = list(csv.reader(f))
+    assert [(row[0], row[1]) for row in rows[1:]] == expected_order
+    assert cases_tool.review_matches(csv_path, data, 'csv')
+
+    assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
+    capsys.readouterr()
+    xmind = tmp_path / '审批驳回后重新发起用例(V0.3).xmind'
+    with zipfile.ZipFile(xmind) as z:
+        root = json.loads(z.read('content.json'))[0]['rootTopic']
+    case_branches = [t for t in root['children']['attached'] if t['title'] not in {'待确认事项', '本轮不测'}]
+    assert [b['title'] for b in case_branches] == ['入口状态', '结果汇总', '匹配范围']
+    assert [[c['labels'][0] for c in b['children']['attached']] for b in case_branches] == [
+        ['TC-001', 'TC-007'], ['TC-002', 'TC-004'], ['TC-003', 'TC-005', 'TC-006'],
+    ]
+    assert cases_tool.review_matches(xmind, data, 'xmind')
+
+
 def test_render_refuses_invalid_document(tmp_path):
     data = copy.deepcopy(VALID)
     data['cases'][0]['steps'] = []

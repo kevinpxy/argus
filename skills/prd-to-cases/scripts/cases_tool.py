@@ -20,7 +20,6 @@ import unicodedata
 import uuid
 import xml.etree.ElementTree as ET
 import zipfile
-from collections import Counter
 from pathlib import Path
 
 RESULT_OPTIONS = ['未测试', '通过', '失败', '错误', '阻塞', '跳过', '不稳定', '取消']
@@ -80,7 +79,7 @@ def lint(data):
     cases = data.get('cases') or []
     if not cases:
         errors.append('cases: 没有用例')
-    case_ids, titles, covered = set(), {}, set()
+    case_ids, titles, group_names, covered = set(), {}, {}, set()
     verbose = {}
     for i, case in enumerate(cases):
         where = f"cases[{i}]({case.get('id', '?')})"
@@ -98,6 +97,12 @@ def lint(data):
         for field in ('group', 'title'):
             if not str(case.get(field) or '').strip():
                 errors.append(f'{where}: {field} 不能为空')
+        group = str(case.get('group') or '').strip()
+        gkey = _norm(group)
+        if gkey:
+            if gkey in group_names and group_names[gkey] != group:
+                errors.append(f'{where}: 场景「{group}」与「{group_names[gkey]}」仅差空白或标点，请统一名称')
+            group_names.setdefault(gkey, group)
         for field in ('steps', 'expected'):
             if not _strings(case.get(field)):
                 errors.append(f'{where}: {field} 必须是非空字符串列表')
@@ -230,15 +235,23 @@ def verify_survey(data):
     return errors
 
 
+def _grouped_cases(data):
+    """按场景首次出现顺序归类，同场景内保持原顺序，确保表格、CSV、导图与摘要口径一致。"""
+    groups = {}
+    for case in data['cases']:
+        groups.setdefault(str(case['group']).strip(), []).append(case)
+    return list(groups.items())
+
+
 def summary(data, files):
     """交付摘要全部由 cases.json 与实际文件计算，交付消息照此转述。"""
-    groups = Counter(c['group'] for c in data['cases'])
+    groups = [(g, len(items)) for g, items in _grouped_cases(data)]
     survey = data.get('codeSurvey') or {}
     findings = survey.get('findings') or []
     n_files = len({(str(f.get('repo') or survey.get('repo') or ''), f['file']) for f in findings})
     baseline = survey.get('baseline') or (findings[0].get('baseline') if findings else '')
     lines = [f"用例 {len(data['cases'])} 条，覆盖规则 {len(data['rules'])} 条",
-             '分组：' + '、'.join(f'{g} {n}' for g, n in groups.items()),
+             '分组：' + '、'.join(f'{g} {n}' for g, n in groups),
              (f"源码摸底：{baseline}，查证 {n_files} 个文件，发现 {len(findings)} 条" if findings
               else f"源码摸底：未做（{survey.get('skipped')}）"),
              f"待确认 {len(data.get('questions') or [])} 条，本轮不测 {len(data.get('outOfScope') or [])} 条"]
@@ -280,9 +293,10 @@ MAIN_HEADERS = ['场景', '用例编号', '用例标题', '优先级', '前置�
 
 def _main_rows(data):
     rule_ref = {r['id']: r['ref'] for r in data['rules']}
-    return [[c['group'], c['id'], c['title'], c['priority'], _numbered(c['preconditions']),
+    return [[group, c['id'], c['title'], c['priority'], _numbered(c['preconditions']),
              _numbered(c['steps']), _numbered(c['expected']),
-             '、'.join(rule_ref.get(r, r) for r in c['rules']), '未测试'] for c in data['cases']]
+             '、'.join(rule_ref.get(r, r) for r in c['rules']), '未测试']
+            for group, items in _grouped_cases(data) for c in items]
 
 
 def render_csv(data, path):
@@ -369,14 +383,16 @@ def render_xmind(data, path):
     def section(name, items):
         return topic(name, [topic(f'{n}. {text}') for n, text in enumerate(items, 1)])
 
-    groups = {}
-    for c in data['cases']:
-        parts = [section('前置条件', c['preconditions'])] if c['preconditions'] else []
-        parts += [section('操作步骤', c['steps']), section('预期结果', c['expected'])]
-        groups.setdefault(c['group'], []).append(topic(
-            c['title'], parts, markers=[{'markerId': f"priority-{int(c['priority'][1]) + 1}"}],
-            labels=[c['id'], '、'.join(rule_ref.get(r, r) for r in c['rules'])]))
-    branches = [topic(g, cases) for g, cases in groups.items()]
+    branches = []
+    for group, items in _grouped_cases(data):
+        children = []
+        for c in items:
+            parts = [section('前置条件', c['preconditions'])] if c['preconditions'] else []
+            parts += [section('操作步骤', c['steps']), section('预期结果', c['expected'])]
+            children.append(topic(
+                c['title'], parts, markers=[{'markerId': f"priority-{int(c['priority'][1]) + 1}"}],
+                labels=[c['id'], '、'.join(rule_ref.get(r, r) for r in c['rules'])]))
+        branches.append(topic(group, children))
     if data.get('questions'):
         branches.append(topic('待确认事项', [topic(q['question'], [topic(f"当前按此编写：{q['assumption']}")])
                                          for q in data['questions']]))
