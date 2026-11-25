@@ -4,6 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from openpyxl import load_workbook
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
@@ -230,6 +231,48 @@ def test_render_writes_named_workbook_and_readable_markdown(tmp_path, capsys):
     assert '{' not in md
     assert '本轮不测' in md
     assert '`bpm/BpmUserTaskApproveMethodEnum.java`（`BpmUserTaskApproveMethodEnum`）：现有随机一人' in md
+
+
+def test_render_xmind_writes_mind_map_only(tmp_path, capsys):
+    import zipfile
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(surveyed(tmp_path), ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
+    xmind = tmp_path / '审批驳回后重新发起用例(V0.3).xmind'
+    assert str(xmind) in capsys.readouterr().out
+    assert not list(tmp_path.glob('*.xlsx')) and (tmp_path / 'cases.md').is_file()
+
+    with zipfile.ZipFile(xmind) as z:
+        assert {'content.json', 'metadata.json', 'manifest.json'} <= set(z.namelist())
+        root = json.loads(z.read('content.json'))[0]['rootTopic']
+    assert root['title'] == '审批驳回后重新发起用例(V0.3)'
+    branches = {t['title']: t for t in root['children']['attached']}
+    assert list(branches) == ['配置开关', '再次提交', '待确认事项']
+    case = branches['再次提交']['children']['attached'][0]
+    assert case['title'] == '会签节点驳回后再次提交只需一人审批'
+    assert case['labels'] == ['TC-002', '4.3-6']
+    parts = {t['title']: [c['title'] for c in t['children']['attached']] for t in case['children']['attached']}
+    assert parts['预期结果'] == ['1. 流程进入下一节点，B 的待办消失']
+
+
+def test_render_csv_writes_main_table_only(tmp_path):
+    import csv
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(surveyed(tmp_path), ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src), '--format', 'csv']) == 0
+    assert not list(tmp_path.glob('*.xlsx')) and not list(tmp_path.glob('*.xmind'))
+    with open(tmp_path / '审批驳回后重新发起用例(V0.3).csv', encoding='utf-8-sig', newline='') as f:
+        rows = list(csv.reader(f))
+    assert rows[0] == ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果']
+    assert rows[2][1] == 'TC-002' and rows[2][6] == '1. 流程进入下一节点，B 的待办消失'
+
+
+def test_render_accepts_exactly_one_known_format(tmp_path):
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(surveyed(tmp_path), ensure_ascii=False), encoding='utf-8')
+    for value in ('pdf', 'xlsx,csv'):
+        with pytest.raises(SystemExit):
+            cases_tool.main(['render', str(src), '--format', value])
 
 
 def test_render_xlsx_auto_expands_row_height_for_wrapped_text(tmp_path):

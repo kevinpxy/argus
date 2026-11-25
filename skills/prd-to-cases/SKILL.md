@@ -1,6 +1,6 @@
 ---
 name: prd-to-cases
-description: Turns a PRD into a human-review test case workbook (Excel + Markdown) in one short pass: list the rules, settle ambiguities, write cases, run an independent review, render. Use when someone wants test cases from requirements, or when argus reaches its design stage.
+description: Turns a PRD into human-review test cases (Excel, XMind or CSV, plus Markdown) in one short pass: list the rules, settle ambiguities, write cases, run an independent review, render. Use when someone wants test cases from requirements, or when argus reaches its design stage.
 ---
 
 # PRD 到用例
@@ -87,10 +87,18 @@ description: Turns a PRD into a human-review test case workbook (Excel + Markdow
 
 ## 6. 出表并交付
 
-```bash
-python3 <本目录>/scripts/cases_tool.py render <cases.json>
-```
+由 argus 调用时取 ensure-run 报告的 `effective.caseFormat`（项目级保存，见 [问答顺序](../setup-argus/references/interaction.md#问答顺序)），直接出表。单独使用时，出表前按 [工具选择](../setup-argus/references/interaction.md#工具选择) 用宿主的选择工具问一次，三选一：
 
-通过后生成「功能名称用例(V版本).xlsx」（用例主表与待确认事项，隐藏编号与条款列供回表追溯）和阅读版 `cases.md`。
+| 选项 | `--format` | 产出「功能名称用例(V版本).<扩展名>」 |
+| --- | --- | --- |
+| Excel（推荐） | `xlsx` | 用例主表与待确认事项，隐藏编号与条款列供回表追溯 |
+| XMind | `xmind` | 场景 → 用例 → 前置/步骤/预期，优先级为标记，编号与条款为标签 |
+| CSV | `csv` | 与 Excel 用例主表同列，便于导入用例管理平台 |
+
+用户不在或要求直接生成时用 `xlsx`。
+
+```bash
+python3 <本目录>/scripts/cases_tool.py render <cases.json> --format <xlsx|xmind|csv>
+```
 
 render 输出的交付摘要是条数、分组、摸底和文件路径的唯一来源，交付消息照它转述，再补充最需要拍板的 1~2 条待确认事项和评审子 Agent 发现并修复了什么。没有交付摘要就如实报告卡在哪一步。交付评审表即本技能结束；需要执行时，由人工评审通过后再交给执行技能。

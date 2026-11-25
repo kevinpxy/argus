@@ -3,18 +3,21 @@
 
 用法：
   python3 cases_tool.py lint   <cases.json>
-  python3 cases_tool.py render <cases.json> [--out <目录>]
+  python3 cases_tool.py render <cases.json> [--out <目录>] [--format xlsx|xmind|csv]
 
 lint 做结构检查，并用 git 核对源码摸底引用的文件确实存在于基线；不判断业务对错，
 业务质量由评审子 Agent 与人工评审负责。render 通过后打印交付摘要，交付消息以它为准。
 """
 import argparse
+import csv
 import json
 import math
 import re
 import subprocess
 import sys
 import unicodedata
+import uuid
+import zipfile
 from collections import Counter
 from pathlib import Path
 
@@ -244,9 +247,9 @@ def _numbered(items):
     return '\n'.join(f'{n}. {text}' for n, text in enumerate(items, 1))
 
 
-def deliverable_name(data):
+def deliverable_name(data, ext='xlsx'):
     version = str(data.get('version') or '').strip()
-    return f"{data['feature']}用例({version}).xlsx" if version else f"{data['feature']}用例.xlsx"
+    return f"{data['feature']}用例({version}).{ext}" if version else f"{data['feature']}用例.{ext}"
 
 
 def render_markdown(data):
@@ -300,12 +303,27 @@ def _row_height(row, widths, skip_cols=()):
     return min(409, max(24, lines * 18 + 8))
 
 
+MAIN_HEADERS = ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果']
+
+
+def _main_rows(data):
+    rule_ref = {r['id']: r['ref'] for r in data['rules']}
+    return [[c['group'], c['id'], c['title'], c['priority'], _numbered(c['preconditions']),
+             _numbered(c['steps']), _numbered(c['expected']),
+             '、'.join(rule_ref.get(r, r) for r in c['rules']), '未测试'] for c in data['cases']]
+
+
+def render_csv(data, path):
+    """与 Excel 用例主表同列；utf-8-sig 让 Excel 直接打开中文不乱码。"""
+    with open(path, 'w', encoding='utf-8-sig', newline='') as f:
+        csv.writer(f).writerows([MAIN_HEADERS, *_main_rows(data)])
+
+
 def render_xlsx(data, path):
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.worksheet.datavalidation import DataValidation
 
-    rule_ref = {r['id']: r['ref'] for r in data['rules']}
     thin = Side(style='thin', color='BFBFBF')
     border = Border(left=thin, right=thin, top=thin, bottom=thin)
     head_fill = PatternFill('solid', fgColor='DDEBF7')
@@ -331,11 +349,7 @@ def render_xlsx(data, path):
     ws = wb.active
     ws.title = '用例主表'
     main_widths = [14, 10, 32, 9, 34, 42, 46, 14, 10]
-    rows = [[c['group'], c['id'], c['title'], c['priority'], _numbered(c['preconditions']),
-             _numbered(c['steps']), _numbered(c['expected']),
-             '、'.join(rule_ref.get(r, r) for r in c['rules']), '未测试'] for c in data['cases']]
-    sheet(ws, ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果'],
-          main_widths, rows, skip_cols=(1, 2, 8))
+    sheet(ws, MAIN_HEADERS, main_widths, _main_rows(data), skip_cols=(1, 2, 8))
     ws.column_dimensions['B'].hidden = ws.column_dimensions['H'].hidden = True  # 编号供回表比对，评审人不看
     start = 2
     for r in range(3, ws.max_row + 2):
@@ -364,11 +378,47 @@ def render_xlsx(data, path):
     wb.save(path)
 
 
+def render_xmind(data, path):
+    """XMind 思维导图：功能 → 场景 → 用例（优先级标记，编号与条款作标签）→ 前置/步骤/预期。"""
+    rule_ref = {r['id']: r['ref'] for r in data['rules']}
+
+    def topic(title, children=(), **extra):
+        node = {'id': uuid.uuid4().hex, 'title': title, **extra}
+        if children:
+            node['children'] = {'attached': list(children)}
+        return node
+
+    def section(name, items):
+        return topic(name, [topic(f'{n}. {text}') for n, text in enumerate(items, 1)])
+
+    groups = {}
+    for c in data['cases']:
+        parts = [section('前置条件', c['preconditions'])] if c['preconditions'] else []
+        parts += [section('操作步骤', c['steps']), section('预期结果', c['expected'])]
+        groups.setdefault(c['group'], []).append(topic(
+            c['title'], parts, markers=[{'markerId': f"priority-{int(c['priority'][1]) + 1}"}],
+            labels=[c['id'], '、'.join(rule_ref.get(r, r) for r in c['rules'])]))
+    branches = [topic(g, cases) for g, cases in groups.items()]
+    if data.get('questions'):
+        branches.append(topic('待确认事项', [topic(q['question'], [topic(f"当前按此编写：{q['assumption']}")])
+                                         for q in data['questions']]))
+    root = topic(Path(path).stem, branches, structureClass='org.xmind.ui.logic.right')
+    content = [{'id': uuid.uuid4().hex, 'class': 'sheet', 'title': '用例', 'rootTopic': root}]
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('content.json', json.dumps(content, ensure_ascii=False))
+        z.writestr('metadata.json', json.dumps({'creator': {'name': 'argus'}}))
+        z.writestr('manifest.json', json.dumps({'file-entries': {'content.json': {}, 'metadata.json': {}}}))
+
+
+RENDERERS = {'xlsx': render_xlsx, 'xmind': render_xmind, 'csv': render_csv}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=['lint', 'render'])
     parser.add_argument('cases')
     parser.add_argument('--out', help='render 输出目录，默认与 cases.json 同目录')
+    parser.add_argument('--format', choices=list(RENDERERS), default='xlsx', help='评审文件格式，默认 xlsx')
     args = parser.parse_args(argv)
 
     data = json.loads(Path(args.cases).read_text(encoding='utf-8'))
@@ -389,9 +439,9 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     md = out / 'cases.md'
     md.write_text(render_markdown(data), encoding='utf-8')
-    xlsx = out / deliverable_name(data)
-    render_xlsx(data, xlsx)
-    print(summary(data, [xlsx, md, Path(args.cases)]))
+    review = out / deliverable_name(data, args.format)
+    RENDERERS[args.format](data, review)
+    print(summary(data, [review, md, Path(args.cases)]))
     return 0
 
 
