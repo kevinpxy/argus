@@ -14,7 +14,7 @@
 
 可用性以本轮实际暴露的工具 Schema 和当前模式限制为准，策略不允许用于本问题的工具按不可用处理。
 
-1. **同步选择工具优先。** Codex 用 `request_user_input`（`header`、`id`、`question`、对象形式的 `options`），Claude Code 用 `AskUserQuestion`。ensure-run 返回的 `header`、`question`、`options` 直接映射，推荐项已排第一。每轮最多三个问题，宿主限制更低时从其限制；没有多选时分步问。
+1. **同步选择工具优先。** 即能展示选项并在本轮返回所选项的工具，按本轮工具 Schema 识别：Codex 是 `request_user_input`（`header`、`id`、`question`、对象形式的 `options`），Claude Code 是 `AskUserQuestion`；其他宿主暴露同类工具时同样优先用。ensure-run 返回的 `header`、`question`、`options` 按该工具的 Schema 映射，推荐项已排第一。每轮最多三个问题，宿主限制更低时从其限制；没有多选时分步问。
 2. **异步工具兜底。** 同步工具不可用时才用 `request_user_input_async` 或宿主等价工具：问题放 `title`，选项用字符串数组。`accepted: true` 只表示已提交，回答需另行读取；宿主支持等待时留在当前轮（每次最多 60 秒），否则交回控制并说明「问题已提交，等待你的回复」。
 3. **参数校验失败。** 保留已有回答，按报错和实际 Schema 修正参数后重试；工具仍视为可用。
 4. **文本兜底。** 所有结构化工具都不可用时，才在最终答复列出编号选项，写明真实的不可用原因和「setup 已暂停，等待你的选择」，然后结束本轮。
