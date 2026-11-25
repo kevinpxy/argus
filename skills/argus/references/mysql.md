@@ -8,7 +8,7 @@
 
 ## 2. 派发 SQL agent
 
-人工评审及执行前置门禁通过后，按 [DB 断言任务](scheduling.md#db-断言任务) 派独立宿主子 Agent，复用冻结的 reasoning 模型与强度。直接调用 Web/Mobile 技能、恢复、重试和串行模式都保留独立 SQL agent。宿主无法创建子 Agent 或子 Agent 无法使用数据库工具/驱动时，相关用例 BLOCKED，由具备能力的执行者完成。
+人工评审及执行前置门禁通过后，按 [DB 断言任务](scheduling.md#db-断言任务) 与 [数据库核验提示词](agents.md#数据库核验) 派独立的 `db_assertion` 子 Agent，使用该角色冻结的模型与强度。直接调用 Web/Mobile 技能、恢复、重试和串行模式都保留独立 SQL agent。宿主无法创建子 Agent 或子 Agent 无法使用数据库工具/驱动时，相关用例 BLOCKED，由具备能力的执行者完成。
 
 - **委派内容。** runId、caseId、matrixId、attempt、taskId/token、projectId、目标指纹、AC、业务证据、唯一业务 ID 引用、查询与预期、截止时间、私有配置路径和独占回执路径。凭据由 SQL agent 在本机读取，不进入委派消息。
 - **时序。** 业务执行者交付本次操作的唯一 ID 和证据后才放行后置核验。需要前后差值时，SQL agent 在业务操作前采集基线，两次读取都属于正式测试。登记过 SQL 核验的业务资源由主 Agent 在核验结束后清理，runner 的 fixture teardown 保留它们；失败时先保存证据再清理。

@@ -384,7 +384,7 @@ class LifecycleTests(unittest.TestCase):
     def test_approval_hashes_pass_then_detect_changed_frozen_material(self):
         self.approve()
         lifecycle.publish(self.run, "T1")
-        (self.run / "cases/cases.md").write_text("changed")
+        (self.run / review_artifacts(self.run, self.doc)[1]).write_text("changed")
         with self.assertRaisesRegex(ValueError, "changed approved artifact"):
             lifecycle.publish(self.run, "T2")
         self.assertFalse((self.run / "harness/tests/2.spec.ts").exists())

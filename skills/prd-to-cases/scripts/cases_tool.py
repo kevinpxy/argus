@@ -10,6 +10,7 @@ lint 做结构检查，并用 git 核对源码摸底引用的文件确实存在�
 """
 import argparse
 import csv
+import hashlib
 import json
 import math
 import re
@@ -17,6 +18,7 @@ import subprocess
 import sys
 import unicodedata
 import uuid
+import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -252,40 +254,10 @@ def deliverable_name(data, ext='xlsx'):
     return f"{data['feature']}用例({version}).{ext}" if version else f"{data['feature']}用例.{ext}"
 
 
-def render_markdown(data):
-    rule_ref = {r['id']: r['ref'] for r in data['rules']}
-    lines = [f"# {data['feature']}用例", '']
-    if data.get('source'):
-        lines += [f"来源：{data['source']}" + (f"（{data['version']}）" if data.get('version') else ''), '']
-    lines += [f"用例 {len(data['cases'])} 条，规则 {len(data['rules'])} 条，待确认 {len(data.get('questions') or [])} 条。", '']
-    group = None
-    for case in data['cases']:
-        if case['group'] != group:
-            group = case['group']
-            lines += [f'## {group}', '']
-        refs = '、'.join(rule_ref.get(r, r) for r in case['rules'])
-        lines += [f"### {case['id']} {case['title']}", '', f"{case['priority']} · 需求条款：{refs}", '']
-        if case['preconditions']:
-            lines += ['**前置条件**', '', _numbered(case['preconditions']), '']
-        lines += ['**操作步骤**', '', _numbered(case['steps']), '', '**预期结果**', '', _numbered(case['expected']), '']
-    if data.get('questions'):
-        lines += ['## 待确认事项', '', '| 主题 | 问题 | 当前按此编写 | 影响用例 |', '| --- | --- | --- | --- |']
-        for q in data['questions']:
-            cells = [q['topic'], q['question'], q['assumption'], '、'.join(q.get('cases') or [])]
-            lines.append('| ' + ' | '.join(c.replace('|', '\\|').replace('\n', ' ') for c in cells) + ' |')
-        lines.append('')
-    survey = data.get('codeSurvey') or {}
-    if survey.get('findings'):
-        baseline = survey.get('baseline') or survey['findings'][0].get('baseline', '')
-        lines += [f"## 源码摸底（{baseline}）", '',
-                  *[f"- `{f['file']}`（`{f['symbol']}`）：{f['text']}" for f in survey['findings']], '']
-    elif survey.get('skipped'):
-        lines += [f"未做源码摸底：{survey['skipped']}", '']
-    if data.get('outOfScope'):
-        lines += ['## 本轮不测', '']
-        lines += [f"- {rule_ref.get(o['rule'], o['rule'])}：{o['reason']}" for o in data['outOfScope']]
-        lines.append('')
-    return '\n'.join(lines)
+def source_digest(data):
+    """当前 cases.json 语义内容的稳定摘要，写入评审文件元数据以检验是否过期。"""
+    payload = json.dumps(data, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(payload).hexdigest()
 
 
 def _display_width(text):
@@ -375,6 +347,12 @@ def render_xlsx(data, path):
         sheet(qs, ['主题', '问题', '当前按此编写', '影响用例'], [16, 50, 46, 32],
               [[q['topic'], q['question'], q['assumption'], '\n'.join(title.get(i, i) for i in q.get('cases') or [])]
                for q in data['questions']])
+    if data.get('outOfScope'):
+        rule_ref = {r['id']: r['ref'] for r in data['rules']}
+        oos = wb.create_sheet('本轮不测')
+        sheet(oos, ['需求条款', '不测原因'], [16, 60],
+              [[rule_ref.get(o['rule'], o['rule']), o['reason']] for o in data['outOfScope']])
+    wb.properties.keywords = f'argus-cases-sha256:{source_digest(data)}'
     wb.save(path)
 
 
@@ -402,12 +380,38 @@ def render_xmind(data, path):
     if data.get('questions'):
         branches.append(topic('待确认事项', [topic(q['question'], [topic(f"当前按此编写：{q['assumption']}")])
                                          for q in data['questions']]))
+    if data.get('outOfScope'):
+        branches.append(topic('本轮不测', [topic(f"{rule_ref.get(o['rule'], o['rule'])}：{o['reason']}")
+                                       for o in data['outOfScope']]))
     root = topic(Path(path).stem, branches, structureClass='org.xmind.ui.logic.right')
     content = [{'id': uuid.uuid4().hex, 'class': 'sheet', 'title': '用例', 'rootTopic': root}]
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
         z.writestr('content.json', json.dumps(content, ensure_ascii=False))
-        z.writestr('metadata.json', json.dumps({'creator': {'name': 'argus'}}))
+        z.writestr('metadata.json', json.dumps({'creator': {'name': 'argus'}, 'sourceHash': source_digest(data)}))
         z.writestr('manifest.json', json.dumps({'file-entries': {'content.json': {}, 'metadata.json': {}}}))
+
+
+def review_matches(path, data, fmt):
+    """核对已渲染的评审文件存在且与当前 cases.json 一致，仅用标准库。"""
+    target = Path(path)
+    if not target.is_file():
+        return False
+    expected = source_digest(data)
+    try:
+        if fmt == 'csv':
+            with open(target, encoding='utf-8-sig', newline='') as f:
+                return list(csv.reader(f)) == [MAIN_HEADERS, *_main_rows(data)]
+        if fmt == 'xmind':
+            with zipfile.ZipFile(target) as z:
+                return json.loads(z.read('metadata.json')).get('sourceHash') == expected
+        if fmt == 'xlsx':
+            with zipfile.ZipFile(target) as z:
+                root = ET.fromstring(z.read('docProps/core.xml'))
+            return any(el.tag.endswith('keywords') and (el.text or '').strip() == f'argus-cases-sha256:{expected}'
+                       for el in root)
+    except (OSError, zipfile.BadZipFile, KeyError, json.JSONDecodeError, ET.ParseError, UnicodeDecodeError):
+        return False
+    return False
 
 
 RENDERERS = {'xlsx': render_xlsx, 'xmind': render_xmind, 'csv': render_csv}
@@ -421,7 +425,15 @@ def main(argv=None):
     parser.add_argument('--format', choices=list(RENDERERS), default='xlsx', help='评审文件格式，默认 xlsx')
     args = parser.parse_args(argv)
 
-    data = json.loads(Path(args.cases).read_text(encoding='utf-8'))
+    cases_path = Path(args.cases)
+    if not cases_path.is_file():
+        print(f'ERROR 文件不存在：{cases_path}')
+        return 1
+    try:
+        data = json.loads(cases_path.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f'ERROR 无法读取 {cases_path}：{exc}')
+        return 1
     errors, warnings = lint(data)
     errors = errors or verify_survey(data)
     for w in warnings:
@@ -437,11 +449,9 @@ def main(argv=None):
 
     out = Path(args.out) if args.out else Path(args.cases).parent
     out.mkdir(parents=True, exist_ok=True)
-    md = out / 'cases.md'
-    md.write_text(render_markdown(data), encoding='utf-8')
     review = out / deliverable_name(data, args.format)
     RENDERERS[args.format](data, review)
-    print(summary(data, [review, md, Path(args.cases)]))
+    print(summary(data, [review, Path(args.cases)]))
     return 0
 
 

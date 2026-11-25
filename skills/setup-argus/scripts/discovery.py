@@ -6,7 +6,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from config_schema import model_catalog_entries, public
+from config_schema import ROLE_PURPOSES, model_catalog_entries, public
 
 
 def codex_session(runtime_dir):
@@ -114,10 +114,8 @@ def publication_status(config):
 
 def model_mapping(config, session, catalog=None, explicit_roles=()):
     entries = model_catalog_entries(catalog) if catalog is not None else {}
-    descriptions = {"reasoning": "PRD 理解与复杂推理", "generation": "测试场景与代码生成",
-                    "exploration": "代码与配置路径探索", "bug_analysis": "失败复现与根因分析", "vision": "截图与视觉检查"}
     rows = []
-    for role, description in descriptions.items():
+    for role, description in ROLE_PURPOSES.items():
         binding = config["roles"][role]
         mode = binding["mode"]
         configured = binding.get("model", "inherit-parent")

@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import digest, file_hash, safe_path
-from case_contract import case_format, load_cases, rendered_markdown_matches, review_artifacts, summary, verify_survey
+from case_contract import case_format, load_cases, review_artifact_matches, review_artifacts, summary, verify_survey
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
@@ -155,7 +155,7 @@ class Gate:
             self.gaps.append("harness 指向本地自建环境（禁止，目标须来自 web-private.json）：" + "; ".join(offenders[:5]))
 
     def design(self) -> None:
-        """设计完成只看用例文档：lint 通过、阅读版与评审表由当前文档渲染。"""
+        """设计完成只看用例文档：lint 通过、评审表由当前文档渲染。"""
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
         self.need(not (self.run_dir / "scripts/build_cases.py").is_file(),
@@ -175,10 +175,11 @@ class Gate:
             self.gaps.append(
                 f"manifest.source.revision 已记录源码基线 {revision}，codeSurvey 不能以「{skipped}」跳过"
             )
-        self.need(rendered_markdown_matches(self.run_dir, doc),
-                  "cases/cases.md 与 cases.json 不一致：运行 cases_tool.py render --out <runDir>/cases")
-        self.need_file(review_artifacts(self.run_dir, doc)[2],
-                       f"评审表未渲染：运行 cases_tool.py render --out <runDir>/cases --format {case_format(self.run_dir)}")
+        fmt = case_format(self.run_dir)
+        review = review_artifacts(self.run_dir, doc)[1]
+        if self.need_file(review, f"评审表未渲染：运行 cases_tool.py render --out <runDir>/cases --format {fmt}"):
+            self.need(review_artifact_matches(self.run_dir, doc),
+                      f"评审表与 cases.json 不一致：运行 cases_tool.py render --out <runDir>/cases --format {fmt}")
         self._formal_verification()
 
     # --- 页面地图与用例可执行性 ---

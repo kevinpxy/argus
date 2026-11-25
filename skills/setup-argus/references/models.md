@@ -1,14 +1,6 @@
 # 模型映射与推理强度设置
 
-本文只决定角色到模型的映射；子 Agent 由 argus 在任务已授权、宿主具备能力时启动。
-
-| 角色 | 职责 |
-| --- | --- |
-| reasoning | PRD 理解与复杂推理 |
-| generation | 测试场景/代码生成 |
-| exploration | 代码与配置路径探索 |
-| bug_analysis | 复现与根因分析 |
-| vision | 截图与视觉检查，需验证图片输入 |
+本文只设置角色到模型的映射与推理强度，角色、任务与提示词见 [Argus 子代理绑定](../../argus/references/agents.md)；子 Agent 由 argus 按任务触发，在已授权且宿主具备能力时启动。
 
 ## 发现当前能力
 
@@ -25,13 +17,13 @@
 
 当前映射用 `host_config.py doctor --format markdown` 生成，表中无法观察的值写 unknown，已不受支持的旧选择标「需重选」。会话的实际模型与强度只来自本轮元信息：Codex 由脚本读取会话记录的最后值并标明，显式传入的 `--session-model`/`--session-effort` 优先。
 
-## 自定义映射的三轮问题
+## 自定义映射
 
 用户在 `model_mapping` 问题中选「逐角色自定义」后，按 [阻塞问答](interaction.md) 逐轮提问：
 
-1. 映射方案：保留当前映射或采用建议映射、全部继承当前会话、逐角色自定义。建议来自已发现的能力，用户另填的模型验证可用后才接受。
-2. 默认推理强度：列出本次映射共同支持的档位，以及 session（读取当前轮真实强度）和 model-default（不传强度）。
-3. 是否逐角色覆盖强度：统一默认，或指定角色后在下一轮问具体模型与强度。
+1. 选择需要覆盖的任务角色及模型，其余继承当前会话。选项来自已发现的能力，用户另填的模型验证可用后才接受。
+2. 选择默认推理强度：本次映射共同支持的档位、session（读取当前轮真实强度）或 model-default（不传强度）。
+3. 只有用户需要不同强度时，再询问对应角色的覆盖值。
 
 ## 保存与执行
 
@@ -42,8 +34,8 @@
   "schemaVersion": 1,
   "defaultEffort": "high",
   "roles": {
-    "reasoning": {"mode": "delegate", "model": "inherit-parent"},
-    "generation": {"mode": "delegate", "model": "detected-model-id", "effort": "xhigh"}
+    "case_review": {"mode": "delegate", "model": "inherit-parent"},
+    "script_generation": {"mode": "delegate", "model": "detected-model-id", "effort": "xhigh"}
   }
 }
 ```

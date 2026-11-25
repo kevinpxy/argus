@@ -2,7 +2,7 @@
 
 ## 状态与路径
 
-用例只有一份 `cases/cases.json`，`cases_tool.py lint` 查结构、`render` 生成 Markdown 与评审表；lint 报错即 BLOCKED，按报错修 cases.json。设计阶段不填 automationRef。
+用例只有一份 `cases/cases.json`，`cases_tool.py lint` 查结构、`render` 生成评审表；lint 报错即 BLOCKED，按报错修 cases.json。设计阶段不填 automationRef。
 
 脚本生命周期是 Draft（Worker 独占目录中的源文件 `cases/scripts/<taskId>/<specFile>`）→ Validated（publish 门禁通过）→ Published（原子写入且 published.json 绑定哈希）。Validated 是当次对真实文件的检查结果，发布在同一把 run 锁内重新检查；Published 恢复时核验内容，异内容拒绝覆盖。脚本计划字段与共享模块见 [模块维护契约](script-modules.md)。
 

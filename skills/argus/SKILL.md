@@ -12,7 +12,7 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 - **选入口。** 按 [工作流组合](references/workflows.md) 确定入口和终点。只要用例、只执行已有用例、只探索或只写脚本，就停在对应终点。验证 Bug 修复走 [缺陷修复回归](references/regression.md)。恢复或继续旧任务先走 [引导式恢复](references/resume.md)，用户无需记住 runId。
 - **单步推进。** 创建或恢复 `runDir` 后，每完成一步运行 `python3 <本目录>/scripts/next_step.py <runDir>`，照它的 `nextCommand` 和 `readDoc` 做下一步。命令以它的输出为准，用例统一经 prd-to-cases 生成。
 - **门禁不放行就停。** 每阶段结束运行 `phase_gate.py <runDir> --phase <阶段>`，BLOCKED 时按 gaps 返工产物后重跑。同一阶段连续 3 轮仍 BLOCKED 才向用户报告缺口。返工只改产物，门禁脚本和判定规则保持原样。规则见 [阶段门禁](references/gates.md)。
-- **共享约束。** 各阶段共用的规则在 [共享契约](references/contracts.md)，用到哪条读哪节。子 Agent 按 [派发规则](references/scheduling.md#所有子-agent-的派发规则) 和 `dispatch.py` 派发卡调用。每阶段结束或等待用户前按 [恢复材料落盘](references/resume.md#恢复材料落盘) 存检查点。
+- **共享约束。** 各阶段共用的规则在 [共享契约](references/contracts.md)，用到哪条读哪节。子 Agent 的任务、模型角色和提示词统一见 [角色绑定](references/agents.md)，按 [派发规则](references/scheduling.md#所有子-agent-的派发规则) 和 `dispatch.py` 派发卡调用。每阶段结束或等待用户前按 [恢复材料落盘](references/resume.md#恢复材料落盘) 存检查点。
 
 ## 1. 登记 run
 
@@ -22,7 +22,7 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 
 ## 2. 写用例
 
-按 [prd-to-cases](../prd-to-cases/SKILL.md) 在 `<runDir>/cases/` 写 `cases.json`，派独立子 Agent 评审一轮，然后：
+按 [prd-to-cases](../prd-to-cases/SKILL.md) 在 `<runDir>/cases/` 写 `cases.json`，派全新的 `case_review` 子 Agent 独立评审一轮，然后：
 
 ```bash
 python3 <prd-to-cases>/scripts/cases_tool.py render <runDir>/cases/cases.json --out <runDir>/cases --format <effective.caseFormat>
@@ -38,7 +38,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase design --complete
 
 ## 3. 人工评审
 
-把评审表、`cases.md` 和 `questions` 里待拍板的事项交给用户，然后暂停。用户在线改表或交回附件时按 [评审交回](references/case-review.md) 同步；要求改业务内容就回第 2 阶段。人员明确通过后，把原始回复存进 run，再记录审批：
+把评审表和 `questions` 里待拍板的事项交给用户，然后暂停。用户在线改表或交回附件时按 [评审交回](references/case-review.md) 同步；要求改业务内容就回第 2 阶段。人员明确通过后，把原始回复存进 run，再记录审批：
 
 ```bash
 python3 <本目录>/scripts/lifecycle.py <runDir> approve --raw cases/review/<轮次>/raw.json \

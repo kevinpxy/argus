@@ -8,7 +8,8 @@ import re
 import sys
 from pathlib import Path
 
-ROLES = ("reasoning", "generation", "exploration", "bug_analysis", "vision")
+from agent_roles import ROLE_PURPOSES
+
 INHERIT = {"inherit-parent", "auto", "host.default"}
 SUFFIX_HOSTS = {"pi"}  # hosts that take the thinking level only as a model suffix
 BINDING_KEYS = {"mode", "model", "provider", "effort"}
@@ -89,6 +90,8 @@ def adjustment_problem(entry, applied, digest, config):
     if not isinstance(roles, dict):
         return "overrides.roles is not an object"
     for role, binding in roles.items():
+        if role not in ROLE_PURPOSES:
+            return f"{role} is not a supported role"
         if role not in config["roles"]:
             return f"{role} is not a frozen role"
         if not isinstance(binding, dict) or set(binding) - BINDING_KEYS:
@@ -100,9 +103,11 @@ def adjustment_problem(entry, applied, digest, config):
 
 
 def resolve_role(snapshot, role, config=None):
-    if role not in ROLES:
+    if role not in ROLE_PURPOSES:
         raise ValueError("unknown role")
     config = config if config is not None else snapshot["config"]
+    if role not in config.get("roles", {}):
+        raise ValueError(f"frozen run has no {role} binding; reconfigure setup-argus and start a new run with --new-task")
     binding = config["roles"][role]
     configured = binding.get("model", "inherit-parent")
     if configured in INHERIT:
@@ -133,7 +138,7 @@ def resolve_role(snapshot, role, config=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path, help="Frozen run argus-model.json")
-    parser.add_argument("role", choices=ROLES)
+    parser.add_argument("role", choices=ROLE_PURPOSES)
     args = parser.parse_args()
     try:
         raw = args.config.read_bytes()

@@ -58,12 +58,13 @@ class DesignGateTest(unittest.TestCase):
         write_cases(self.run, broken, render=False)
         self.assertTrue(any("lint" in g for g in self.design_gaps()))
         write_cases(self.run, DOC, render=False)
-        self.assertEqual(len(self.design_gaps()), 2, "cases.md 与评审表都未渲染")
+        self.assertEqual(len(self.design_gaps()), 1, "评审表未渲染")
+        self.assertTrue(any("评审表未渲染" in g for g in self.design_gaps()))
         write_cases(self.run)
         edited = json.loads(json.dumps(DOC))
         edited["cases"][0]["title"] = "改过标题但没重新渲染"
         write_cases(self.run, edited, render=False)
-        self.assertTrue(any("cases.md" in g for g in self.design_gaps()))
+        self.assertTrue(any("评审表与 cases.json 不一致" in g for g in self.design_gaps()))
 
     def test_survey_citing_missing_source_file_or_symbol_blocks(self):
         import subprocess

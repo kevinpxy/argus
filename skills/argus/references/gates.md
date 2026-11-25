@@ -30,7 +30,7 @@
 
 | 现象 | 说明 | 处理 |
 |---|---|---|
-| 手改评审表或 cases.md | 与 cases.json 脱节 | 改 cases.json 后重新 render |
+| 手改评审表 | 与 cases.json 脱节 | 改 cases.json 后重新 render |
 | 失败后整文件重跑 | 重试替代诊断 | 出诊断包，定向重跑 |
 | 定位器未验证就写断言 | 跳过页面地图 | 先探针再脚本 |
 | 断言浮层 `toHaveCount(0)` | AntD、vxe 等组件关闭后节点常驻 | 改可见性断言 |

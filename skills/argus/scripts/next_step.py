@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from case_contract import CASES, case_format, load_cases, rendered_markdown_matches, review_artifacts
+from case_contract import CASES, case_format, load_cases, review_artifact_matches, review_artifacts
 from phase_gate import Gate, read_json, verify_design_proof
 
 CASES_TOOL = "python3 <prd-to-cases>/scripts/cases_tool.py"
@@ -106,13 +106,13 @@ def inspect_run(run_dir: Path) -> dict:
         )
     completed.append("cases")
 
-    review = review_artifacts(run_dir, doc)[2]
-    if not rendered_markdown_matches(run_dir, doc) or not (run_dir / review).is_file():
+    review = review_artifacts(run_dir, doc)[1]
+    if not review_artifact_matches(run_dir, doc):
         return step(
             "render",
             f"{CASES_TOOL} render {cases_path} --out {run_dir / 'cases'} --format {case_format(run_dir)}",
             "skills/prd-to-cases/SKILL.md",
-            ["cases/cases.md", review],
+            [review],
         )
     completed.append("render")
 

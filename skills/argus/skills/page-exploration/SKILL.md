@@ -9,7 +9,7 @@ description: 按批准用例探索 Web、Android 或 iOS 页面并交付经探�
 
 地图格式、预算与诊断见 [地图、预算与诊断契约](../../references/page-diagnostics.md)，通用规则在 [共享契约](../../references/contracts.md)，用到哪条读哪节。输入是批准用例、必需矩阵、授权目标、冻结预算和 spec 分配。独立调用时按 [工作流组合](../../references/workflows.md) 补齐前置；只探索就交付全量 check、地图和证据后结束。
 
-协调者独占写计划、地图、事件和快照，worker 只返回回执。平台探针按 [Web](../../../web-e2e-test/SKILL.md#页面探针) 或 [Mobile](../../../mobile-e2e-test/SKILL.md#页面探针) 的隔离与授权规则操作，不递归启动整套执行技能。
+协调者独占写计划、地图、事件和快照，worker 使用 `page_exploration` 角色，按 [页面探索提示词](../../references/agents.md#页面探索) 只返回回执。平台探针按 [Web](../../../web-e2e-test/SKILL.md#页面探针) 或 [Mobile](../../../mobile-e2e-test/SKILL.md#页面探针) 的隔离与授权规则操作，不递归启动整套执行技能。
 
 ## 步骤
 

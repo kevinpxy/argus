@@ -204,15 +204,24 @@ def test_lint_command_rejects_unverifiable_survey(tmp_path, capsys):
     assert '找不到基线提交' in capsys.readouterr().out
 
 
-def test_render_writes_named_workbook_and_readable_markdown(tmp_path, capsys):
+def test_lint_reports_missing_file_without_traceback(tmp_path, capsys):
+    missing = tmp_path / 'cases' / 'cases.json'
+    assert cases_tool.main(['lint', str(missing)]) == 1
+    assert f'ERROR 文件不存在：{missing}' in capsys.readouterr().out
+
+
+def test_render_writes_named_workbook_without_markdown(tmp_path, capsys):
     src = tmp_path / 'cases.json'
-    src.write_text(json.dumps(surveyed(tmp_path), ensure_ascii=False), encoding='utf-8')
+    data = surveyed(tmp_path)
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
     assert cases_tool.main(['render', str(src)]) == 0
     out = capsys.readouterr().out
     assert '用例 2 条，覆盖规则 3 条' in out and '分组：配置开关 1、再次提交 1' in out
     assert '查证 2 个文件，发现 2 条' in out and '待确认 1 条，本轮不测 1 条' in out
+    assert not (tmp_path / 'cases.md').exists()
 
-    wb = load_workbook(tmp_path / '审批驳回后重新发起用例(V0.3).xlsx')
+    xlsx = tmp_path / '审批驳回后重新发起用例(V0.3).xlsx'
+    wb = load_workbook(xlsx)
     main = wb['用例主表']
     assert [c.value for c in main[1]] == ['场景', '用例编号', '用例标题', '优先级', '前置条件',
                                           '操作步骤', '预期结果', '需求条款', '测试结果']
@@ -225,46 +234,59 @@ def test_render_writes_named_workbook_and_readable_markdown(tmp_path, capsys):
     notes = wb['待确认事项']
     assert [c.value for c in notes[2]] == ['多人节点', '会签降级为或签是否适用全部审批方式？',
                                            '按任意一人通过即推进编写', '会签节点驳回后再次提交只需一人审批']
-
-    md = (tmp_path / 'cases.md').read_text(encoding='utf-8')
-    assert '### TC-002 会签节点驳回后再次提交只需一人审批' in md
-    assert '{' not in md
-    assert '本轮不测' in md
-    assert '`bpm/BpmUserTaskApproveMethodEnum.java`（`BpmUserTaskApproveMethodEnum`）：现有随机一人' in md
+    oos = wb['本轮不测']
+    assert [c.value for c in oos[1]] == ['需求条款', '不测原因']
+    assert [c.value for c in oos[2]] == ['1.3', 'PRD 1.3 明确本期不做']
+    assert cases_tool.review_matches(xlsx, data, 'xlsx')
+    stale = copy.deepcopy(data)
+    stale['cases'][0]['title'] = '改了标题未重渲染'
+    assert not cases_tool.review_matches(xlsx, stale, 'xlsx')
 
 
 def test_render_xmind_writes_mind_map_only(tmp_path, capsys):
     import zipfile
     src = tmp_path / 'cases.json'
-    src.write_text(json.dumps(surveyed(tmp_path), ensure_ascii=False), encoding='utf-8')
+    data = surveyed(tmp_path)
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
     assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
     xmind = tmp_path / '审批驳回后重新发起用例(V0.3).xmind'
     assert str(xmind) in capsys.readouterr().out
-    assert not list(tmp_path.glob('*.xlsx')) and (tmp_path / 'cases.md').is_file()
+    assert not list(tmp_path.glob('*.xlsx')) and not (tmp_path / 'cases.md').exists()
 
     with zipfile.ZipFile(xmind) as z:
         assert {'content.json', 'metadata.json', 'manifest.json'} <= set(z.namelist())
         root = json.loads(z.read('content.json'))[0]['rootTopic']
     assert root['title'] == '审批驳回后重新发起用例(V0.3)'
     branches = {t['title']: t for t in root['children']['attached']}
-    assert list(branches) == ['配置开关', '再次提交', '待确认事项']
+    assert list(branches) == ['配置开关', '再次提交', '待确认事项', '本轮不测']
+    assert [c['title'] for c in branches['本轮不测']['children']['attached']] == ['1.3：PRD 1.3 明确本期不做']
     case = branches['再次提交']['children']['attached'][0]
     assert case['title'] == '会签节点驳回后再次提交只需一人审批'
     assert case['labels'] == ['TC-002', '4.3-6']
     parts = {t['title']: [c['title'] for c in t['children']['attached']] for t in case['children']['attached']}
     assert parts['预期结果'] == ['1. 流程进入下一节点，B 的待办消失']
+    assert cases_tool.review_matches(xmind, data, 'xmind')
+    stale = copy.deepcopy(data)
+    stale['cases'][0]['title'] = '改了标题未重渲染'
+    assert not cases_tool.review_matches(xmind, stale, 'xmind')
 
 
 def test_render_csv_writes_main_table_only(tmp_path):
     import csv
     src = tmp_path / 'cases.json'
-    src.write_text(json.dumps(surveyed(tmp_path), ensure_ascii=False), encoding='utf-8')
+    data = surveyed(tmp_path)
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
     assert cases_tool.main(['render', str(src), '--format', 'csv']) == 0
-    assert not list(tmp_path.glob('*.xlsx')) and not list(tmp_path.glob('*.xmind'))
-    with open(tmp_path / '审批驳回后重新发起用例(V0.3).csv', encoding='utf-8-sig', newline='') as f:
+    assert not list(tmp_path.glob('*.xlsx')) and not list(tmp_path.glob('*.xmind')) and not (tmp_path / 'cases.md').exists()
+    csv_path = tmp_path / '审批驳回后重新发起用例(V0.3).csv'
+    with open(csv_path, encoding='utf-8-sig', newline='') as f:
         rows = list(csv.reader(f))
     assert rows[0] == ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果']
     assert rows[2][1] == 'TC-002' and rows[2][6] == '1. 流程进入下一节点，B 的待办消失'
+    assert cases_tool.review_matches(csv_path, data, 'csv')
+    stale = copy.deepcopy(data)
+    stale['cases'][0]['title'] = '改了标题未重渲染'
+    assert not cases_tool.review_matches(csv_path, stale, 'csv')
 
 
 def test_render_accepts_exactly_one_known_format(tmp_path):

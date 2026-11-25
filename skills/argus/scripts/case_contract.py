@@ -4,7 +4,7 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
-from cases_tool import deliverable_name, lint, render_markdown, summary, verify_survey  # noqa: E402
+from cases_tool import deliverable_name, lint, review_matches, summary, verify_survey  # noqa: E402
 
 CASES = 'cases/cases.json'
 
@@ -78,13 +78,14 @@ def case_format(run_dir):
 
 
 def review_artifacts(run_dir, doc):
-    """The three files a reviewer reads and approves."""
-    return [CASES, 'cases/cases.md', 'cases/' + deliverable_name(doc, case_format(run_dir))]
+    """The two files frozen for review and approval: cases.json and the rendered review deliverable."""
+    return [CASES, 'cases/' + deliverable_name(doc, case_format(run_dir))]
 
 
-def rendered_markdown_matches(run_dir, doc):
-    path = Path(run_dir) / 'cases/cases.md'
-    return path.is_file() and path.read_text(encoding='utf-8') == render_markdown(doc)
+def review_artifact_matches(run_dir, doc):
+    fmt = case_format(run_dir)
+    path = Path(run_dir) / 'cases' / deliverable_name(doc, fmt)
+    return review_matches(path, doc, fmt)
 
 
 def execution_cases(doc):

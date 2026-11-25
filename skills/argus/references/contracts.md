@@ -25,7 +25,7 @@
 
 开关是本 run 冻结配置的 `execution.requireHumanCaseReview`，缺省 `true`，保存规则见 [配置规范](../../setup-argus/references/config.md)。只有布尔值 `false` 且有用户针对该开关的明确授权才关闭；未回答、「全自动」「继续测试」等泛化授权都保持开启。关闭时的记录见 [本地证据契约](case-review.md#本地证据契约)，来源核对、scripts 真实入口核对、权限和安全门禁照常执行。
 
-开关开启时，design 门禁通过后交付评审表、`cases/cases.md` 和 questions 里待拍板的事项：
+开关开启时，design 门禁通过后交付评审表和 questions 里待拍板的事项：
 
 - 终点含探索、脚本或执行时，请人员评审本轮用例，`manifest.state` 设为 `awaiting_case_review`、`gates.humanCaseReview.status` 设为 `BLOCKED`，暂停验证流程。
 - 只交付用例时记录 design_completed，humanCaseReview 保持 BLOCKED 并注明尚未请求后续验证，交付不等批准。

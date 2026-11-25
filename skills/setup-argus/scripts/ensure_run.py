@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from bug_questions import DEFINITIONS as BUG_QUESTIONS, next_questions as next_bug_questions
-from config_schema import ConfigError, agent_settings, load_json, merge, write_json
+from config_schema import ConfigError, ROLE_PURPOSES, agent_settings, load_json, merge, write_json
 from discovery import host_agent_slots
 from workspace import auto_prune, configure, configure_session, workspace_paths
 
@@ -14,7 +14,6 @@ from workspace import auto_prune, configure, configure_session, workspace_paths
 STAGES = ("cases", "explore", "scripts", "execute", "publish")
 TARGET_STAGES = {"explore", "execute"}
 BUG_STAGES = {"execute", "publish"}
-ROLE_NAMES = ("reasoning", "generation", "exploration", "bug_analysis", "vision")
 
 
 def execution_choice(key):
@@ -27,7 +26,7 @@ def boolean_options(key, yes, no, recommended):
     return options if recommended == "yes" else options[::-1]
 
 
-INHERIT_ROLES = {r: {"mode": "delegate", "model": "inherit-parent"} for r in ROLE_NAMES}
+INHERIT_ROLES = {r: {"mode": "delegate", "model": "inherit-parent"} for r in ROLE_PURPOSES}
 INHERIT_ROLES["vision"] = {**INHERIT_ROLES["vision"], "requires": ["image-input"]}
 
 
@@ -38,7 +37,7 @@ SETTINGS = (
      "header": "模型映射", "question": "Argus 各测试角色使用哪套模型？",
      "options": [
          {"value": "inherit", "label": "全部继承当前会话（推荐）",
-          "description": "五个角色都用当前会话的模型和推理强度，随会话切换。",
+          "description": "、".join(ROLE_PURPOSES.values()) + "都用当前会话的模型和推理强度，随会话切换。",
           "patch": {"defaultEffort": "session", "roles": INHERIT_ROLES}},
          {"value": "custom", "label": "逐角色自定义", "description": "按角色分别选择模型和推理强度。",
           "guide": "references/models.md"}]},
@@ -226,6 +225,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id)
     run_config_hash = hashlib.sha256(snapshot.read_bytes()).hexdigest()
     manifest = write_manifest(snapshot.parent, run_id, project_id, run_config_hash, platform)
+    (snapshot.parent / "cases").mkdir(exist_ok=True, mode=0o700)
     report = {**base, "status": "READY", "runId": run_id, "runConfigPath": str(snapshot),
               "runConfigHash": run_config_hash, "manifestPath": str(manifest),
               "workspacePath": str(snapshot.parent), "sessionRunReused": reused,

@@ -62,7 +62,7 @@ class ApproveTest(unittest.TestCase):
 
     def test_approved_artifact_edit_blocks_review_gate(self):
         self.assertEqual(self.approve().returncode, 0)
-        (self.run / "cases/cases.md").write_text("edited", encoding="utf-8")
+        (self.run / "cases/退款用例(V1.0).xlsx").write_bytes(b"edited")
         self.assertTrue(gaps(self.run, "review"))
 
     def test_approve_blocks_without_source_or_timezone(self):

@@ -7,14 +7,14 @@ description: 按批准用例和已验证地图生成、发布测试脚本并绑�
 
 目标是让**真实 runner 发现的测试标题与批准用例逐字一致**，每条用例绑定一个已发布的执行入口。生成或 discovery 成功不代表测试通过。
 
-任务切分见 [脚本模块维护契约](../../references/script-modules.md)，派发见 [调度](../../references/scheduling.md)，发布与路径见 [产物生命周期](../../references/lifecycle.md)，通用规则在 [共享契约](../../references/contracts.md)，用到哪条读哪节。协调者负责队列、派发、回执校验、发布、discovery 和绑定。generation worker 只实现分配的文件，不访问业务目标、不自行探索、不改用例期望值。独立调用时按 [工作流组合](../../references/workflows.md) 补齐前置；只要脚本时完成门禁即结束，不进入业务执行。
+任务切分见 [脚本模块维护契约](../../references/script-modules.md)，派发见 [调度](../../references/scheduling.md)，发布与路径见 [产物生命周期](../../references/lifecycle.md)，通用规则在 [共享契约](../../references/contracts.md)，用到哪条读哪节。协调者负责队列、派发、回执校验、发布、discovery 和绑定。`script_generation` worker 只实现分配的文件，不访问业务目标、不自行探索、不改用例期望值。独立调用时按 [工作流组合](../../references/workflows.md) 补齐前置；只要脚本时完成门禁即结束，不进入业务执行。
 
 ## 步骤
 
 1. **确认已评审。** `phase_gate.py <runDir> --phase review` 必须 PASSED。未批准就写脚本，等于对着会被改的用例写。
 2. **写计划。** `cases/scripts/plan.json` 为 `{schemaVersion, runId, approvedCasesHash, tasks:[{taskId, caseIds, specFile, notesFile}]}`。一个任务一个独占文件；共享模块任务 `caseIds=[]`，先发布，消费者用 dependsOn 和 `dependencyHashes` 依赖它。用例再变，`approvedCasesHash` 失配，计划作废。
 3. **等地图。** UI spec 要等 [页面探索](../page-exploration/SKILL.md) 交付该 spec 全部 caseIds 的 PASSED 回执和固定快照。依赖就绪即派发，其他页面继续探索。纯 API 没有页面依赖。
-4. **派发。** 按调度契约领取任务。worker 输入只含本任务的批准用例、必要契约、依赖和地图证据。未配置预算时每任务默认 10 分钟、复杂组 15 分钟、shell 最多 6 次。缺定位信息找探索协调者；用例本身有误回 prd-to-cases 重新评审。
+4. **派发。** 按调度契约领取任务，用 [脚本生成提示词](../../references/agents.md#脚本生成) 派 `script_generation`。worker 输入只含本任务的批准用例、必要契约、依赖和地图证据。未配置预算时每任务默认 10 分钟、复杂组 15 分钟、shell 最多 6 次。缺定位信息找探索协调者；用例本身有误回 prd-to-cases 重新评审。
 5. **收回执并发布。** 每任务写 `cases/scripts/<taskId>/result.json`，含 `runId`、`planHash`、`taskId`、`specFileHash`、`caseIds`、`discoveredTitles`。完成一个就按生命周期 publish 一个，源 spec 和回执保留。
 6. **绑定并核对。** 全部发布后用 `lifecycle.py bind` 生成 `cases/execution-cases.json`，再用 runner `--list` 写 discovery，然后运行：
    ```bash

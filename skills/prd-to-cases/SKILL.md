@@ -1,6 +1,6 @@
 ---
 name: prd-to-cases
-description: Turns a PRD into human-review test cases (Excel, XMind or CSV, plus Markdown) in one short pass: list the rules, settle ambiguities, write cases, run an independent review, render. Use when someone wants test cases from requirements, or when argus reaches its design stage.
+description: Turns a PRD into human-review test cases (Excel, XMind or CSV) in one short pass: list the rules, settle ambiguities, write cases, run an independent review, render. Use when someone wants test cases from requirements, or when argus reaches its design stage.
 ---
 
 # PRD 到用例
@@ -22,7 +22,7 @@ description: Turns a PRD into human-review test cases (Excel, XMind or CSV, plus
 
 ## 2. 源码摸底
 
-能读到源码时，基于生产基线（默认 `main`）从 PRD 触及的前后端入口沿调用链只读追查：入口校验与权限、核心流转的既有枚举/开关/分支、读写同一字段或状态的上下游与并发控制、存量/在途数据兼容及隐性限制。摸底只为补全测试覆盖：既有状态、分支与边界写成用例；与 PRD 冲突且改变测试预期的，按 PRD 编写，并用业务话术写进 `questions`。实现方式、接口与联调留给开发阶段，只作为 `findings` 证据。
+能读到源码时，由主 Agent 基于生产基线（默认 `main`）从 PRD 触及的前后端入口沿调用链只读追查：入口校验与权限、核心流转的既有枚举/开关/分支、读写同一字段或状态的上下游与并发控制、存量/在途数据兼容及隐性限制。摸底只为补全测试覆盖：既有状态、分支与边界写成用例；与 PRD 冲突且改变测试预期的，按 PRD 编写，并用业务话术写进 `questions`。实现方式、接口与联调留给开发阶段，只作为 `findings` 证据。
 
 完成条件：`cases.json` 写入 `codeSurvey` 并通过 lint（多仓可在单条 finding 覆盖 `repo`、`baseline`）；仅无本地源码，或经检索确认独立新模块且未涉及既有状态/表/权限/开关时，写 `skipped` 与依据。
 
@@ -66,22 +66,13 @@ description: Turns a PRD into human-review test cases (Excel, XMind or CSV, plus
 
 `version` 取 PRD 版本历史里的最新版本，读不到就省略。`suite` 可选，取 `ui`（默认）、`api`、`performance`、`security`，只在后续要自动化执行时有用。
 
-规则或用例超过约 60 条时，可以按 `group` 分给子 Agent 并行写，每个子 Agent 拿到完整规则清单、questions 和示例文档，只写自己负责的分组；主 Agent 合并后统一编号。
+主 Agent 统一编写用例、去重并编号，保持跨组业务链路与预期口径一致。
 
 ## 5. 独立评审，修一轮
 
 用例写完后跑 `python3 <本目录>/scripts/cases_tool.py lint <cases.json>`，修到通过。
 
-然后派一个**全新的子 Agent** 做评审（宿主不支持子 Agent 时自己按同样清单逐条过一遍）。只给它 PRD 原文、`cases.json` 和下面这段提示：
-
-> 你是测试评审人。对照 PRD 原文检查这份用例，只报告以下问题，每条给出用例编号或 PRD 条款号和修改建议：
-> 1. 遗漏：PRD 中会影响验收的规则、分支或异常，没有用例覆盖。
-> 2. 重复：两条用例验证的是同一个结论。
-> 3. 凑数：预期不验证任何需求（如「页面打开」「面板展开」），或整条用例没有业务价值。
-> 4. 不可判定：预期含糊，测试人员无法判断通过还是失败。
-> 5. 口径错误：预期与 PRD 原文矛盾，或与 questions 中声明的口径不一致；需求改动既有行为却跳过 `codeSurvey`，或摸底发现的既有分支、副作用与约束未体现在用例中。
-> 6. 冗长或越界：一句话能说清却写成段落，或用例、待确认里出现开发阶段的实现细节。
-> 只按以上 6 项输出；没有问题就回答「无」。
+然后按 [独立评审提示词](../argus/references/agents.md#独立评审) 派全新的 `case_review` 子 Agent。模型和回收规则见 [派发与回收](../argus/references/agents.md#派发与回收)。
 
 逐条处理评审意见：成立的直接改 `cases.json`；不成立的忽略；涉及业务口径的写进 `questions`。只修一轮，不反复评审。
 
@@ -91,8 +82,8 @@ description: Turns a PRD into human-review test cases (Excel, XMind or CSV, plus
 
 | 选项 | `--format` | 产出「功能名称用例(V版本).<扩展名>」 |
 | --- | --- | --- |
-| Excel（推荐） | `xlsx` | 用例主表与待确认事项，隐藏编号与条款列供回表追溯 |
-| XMind | `xmind` | 场景 → 用例 → 前置/步骤/预期，优先级为标记，编号与条款为标签 |
+| Excel（推荐） | `xlsx` | 用例主表、待确认事项与本轮不测，隐藏编号与条款列供回表追溯 |
+| XMind | `xmind` | 场景 → 用例 → 前置/步骤/预期（附待确认与本轮不测），优先级为标记，编号与条款为标签 |
 | CSV | `csv` | 与 Excel 用例主表同列，便于导入用例管理平台 |
 
 用户不在或要求直接生成时用 `xlsx`。

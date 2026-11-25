@@ -43,11 +43,12 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(report["status"], "READY")
         self.assertEqual(report["effective"]["caseFormat"], "csv")
         saved = json.loads(self.config.read_text())
-        self.assertEqual(saved["roles"]["generation"]["model"], "inherit-parent")
+        self.assertEqual(saved["roles"]["script_generation"]["model"], "inherit-parent")
         self.assertEqual(saved["projects"]["app"]["caseFormat"], "csv")
         snapshot = Path(report["runConfigPath"])
         self.assertTrue(snapshot.is_file())
-        for directory in (snapshot.parent, snapshot.parent.parent):
+        self.assertTrue((snapshot.parent / "cases").is_dir())
+        for directory in (snapshot.parent, snapshot.parent.parent, snapshot.parent / "cases"):
             self.assertEqual(directory.stat().st_mode & 0o777, 0o700, directory)
         self.assertEqual(report["workspacePath"], str(snapshot.parent))
         manifest = json.loads(Path(report["manifestPath"]).read_text())
@@ -144,7 +145,7 @@ class EnsureRunTests(unittest.TestCase):
         saved = subprocess.run([sys.executable, SCRIPT, "save", "--host", "claude", "--project", str(self.project),
                                 "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
                                 "--overrides",
-                                '{"schemaVersion": 1, "roles": {"generation": {"mode": "delegate", "model": "m1"}}}'],
+                                '{"schemaVersion": 1, "roles": {"script_generation": {"mode": "delegate", "model": "m1"}}}'],
                                capture_output=True, text=True)
         self.assertEqual(saved.returncode, 0, saved.stdout)
         code, report = self.run_ensure("--stage", "cases")
@@ -201,18 +202,18 @@ class EnsureRunTests(unittest.TestCase):
         return result.returncode, json.loads(result.stdout)
 
     def test_api_mode_is_retired_and_saved_api_role_can_be_replaced(self):
-        retired = "roles.generation uses retired api mode; save a delegate binding for it"
-        code, report = self.save('{"schemaVersion": 1, "roles": {"generation": {"mode": "api", "model": "m1"}}}')
+        retired = "roles.script_generation uses retired api mode; save a delegate binding for it"
+        code, report = self.save('{"schemaVersion": 1, "roles": {"script_generation": {"mode": "api", "model": "m1"}}}')
         self.assertEqual((code, report["reason"]), (2, retired))
         self.config.parent.mkdir(parents=True)
         self.config.write_text(json.dumps({"schemaVersion": 1, "roles": {
-            "reasoning": {"mode": "delegate", "model": "inherit-parent"},
-            "generation": {"mode": "api", "model": "m1", "protocol": "openai-chat", "apiKeyEnv": "KEY"}}}))
+            "case_review": {"mode": "delegate", "model": "inherit-parent"},
+            "script_generation": {"mode": "api", "model": "m1", "protocol": "openai-chat", "apiKeyEnv": "KEY"}}}))
         code, report = self.run_ensure("--stage", "cases")
         self.assertEqual((code, report["reason"]), (2, retired))
-        code, report = self.save('{"schemaVersion": 1, "roles": {"generation": {"mode": "delegate", "model": "inherit-parent"}}}')
+        code, report = self.save('{"schemaVersion": 1, "roles": {"script_generation": {"mode": "delegate", "model": "inherit-parent"}}}')
         self.assertEqual(code, 0, report)
-        self.assertEqual(json.loads(self.config.read_text())["roles"]["generation"],
+        self.assertEqual(json.loads(self.config.read_text())["roles"]["script_generation"],
                          {"mode": "delegate", "model": "inherit-parent"})
         code, report = self.run_ensure("--stage", "cases", "--answers", '{"case_format": "xlsx"}')
         self.assertEqual(report["status"], "READY", report)

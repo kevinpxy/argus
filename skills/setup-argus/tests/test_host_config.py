@@ -157,7 +157,8 @@ class InlineOverridesTests(unittest.TestCase):
                 self.assertEqual(data["config"], expected)
                 self.assertEqual(data["runId"], report["runId"])
                 self.assertEqual(snapshot.parent.parent, project_dir / "runs")
-                self.assertEqual(sorted(snapshot.parent.iterdir()), [snapshot, snapshot.parent / "manifest.json"])
+                self.assertEqual(sorted(snapshot.parent.iterdir()),
+                                 [snapshot, snapshot.parent / "cases", snapshot.parent / "manifest.json"])
                 self.assertNotIn("private-test-secret", snapshot.read_text() + json.dumps(report))
                 snapshots.append(snapshot)
             self.assertNotEqual(*snapshots)
@@ -505,8 +506,8 @@ class ModelCatalogTests(unittest.TestCase):
             root = Path(directory)
             (root / "project").mkdir()
             for overrides, reason in [
-                    ({"roles": {"generation": {"mode": "delegate", "model": "m9"}}}, "selected model was not discovered"),
-                    ({"roles": {"generation": {"mode": "delegate", "model": "m2", "effort": "high"}}},
+                    ({"roles": {"script_generation": {"mode": "delegate", "model": "m9"}}}, "selected model was not discovered"),
+                    ({"roles": {"script_generation": {"mode": "delegate", "model": "m2", "effort": "high"}}},
                      "selected effort is unsupported for this model"),
                     ({"defaultEffort": "xhigh"}, "default effort was not discovered"),
                     ({"defaultEffort": "high"}, "default effort is not verified for every assigned model")]:

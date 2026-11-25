@@ -3,8 +3,12 @@ import fcntl
 import json
 import os
 import re
+import sys
 import tempfile
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus" / "scripts"))
+from agent_roles import ROLE_PURPOSES
 
 
 class ConfigError(ValueError):
@@ -17,6 +21,10 @@ CASE_FORMATS = ("xlsx", "xmind", "csv")
 # 已停用：旧配置读取时丢弃，下次保存即清除。测试目标与白名单只来自 web-private.json。
 RETIRED_KEYS = {"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts"}
 RETIRED_EXECUTION_KEYS = {"webAssistant"}
+LEGACY_ROLES = {"generation": ("script_generation",),
+                "reasoning": ("case_review", "db_assertion"),
+                "exploration": ("page_exploration",),
+                "bug_analysis": (), "case_generation": (), "code_exploration": ()}
 
 
 def without_retired(settings):
@@ -75,7 +83,15 @@ def update_sheet(path, overrides, validate):
 def agent_settings(data):
     if data.get("schemaVersion") != 1:
         raise ConfigError("unsupported Argus config version")
-    runtime = runtime_overrides(without_retired({k: v for k, v in data.items() if k != "projects"}))
+    runtime = without_retired({k: v for k, v in data.items() if k != "projects"})
+    if isinstance(runtime.get("roles"), dict):
+        saved_roles = runtime["roles"]
+        runtime["roles"] = {role: binding for role, binding in saved_roles.items() if role not in LEGACY_ROLES}
+        for legacy, replacements in LEGACY_ROLES.items():
+            if legacy in saved_roles:
+                for role in replacements:
+                    runtime["roles"].setdefault(role, saved_roles[legacy])
+    runtime = runtime_overrides(runtime)
     projects = data.get("projects", {})
     if not isinstance(projects, dict):
         raise ConfigError("invalid project settings map")
@@ -109,7 +125,7 @@ def runtime_overrides(data):
     if "roles" in data:
         result["roles"] = dict(data["roles"])
     for role, binding in data.get("roles", {}).items():
-        if role not in {"reasoning", "generation", "exploration", "bug_analysis", "vision"} or not isinstance(binding, dict):
+        if role not in ROLE_PURPOSES or not isinstance(binding, dict):
             raise ConfigError("invalid role binding")
         binding = dict(binding)
         if binding.get("mode") == "host":
@@ -177,7 +193,7 @@ def public(value):
 def initial_config():
     config = {"schemaVersion": 1, "host": {"detect": "auto"},
               "defaultEffort": "session",
-              "roles": {r: {"mode": "delegate", "model": "inherit-parent"} for r in ["reasoning", "generation", "exploration", "bug_analysis", "vision"]},
+              "roles": {r: {"mode": "delegate", "model": "inherit-parent"} for r in ROLE_PURPOSES},
               "execution": {"retries": 1, "requireHumanCaseReview": True},
               "delivery": {"mode": "online", "requiresReadback": True},
               "bugPublisher": {"provider": "none", "enabled": False}}
