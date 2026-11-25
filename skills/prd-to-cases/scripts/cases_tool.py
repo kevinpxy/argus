@@ -286,6 +286,8 @@ def summary(data, files):
 
 
 def _numbered(items):
+    if len(items) == 1:
+        return str(items[0])
     return '\n'.join(f'{n}. {text}' for n, text in enumerate(items, 1))
 
 
@@ -408,7 +410,7 @@ def render_xmind(data, path):
         return node
 
     def section(name, items):
-        return topic(name, [topic(f'{n}. {text}') for n, text in enumerate(items, 1)])
+        return topic(name, [topic(_numbered(items))] if items else ())
 
     branches = []
     for group, items in _grouped_cases(data):

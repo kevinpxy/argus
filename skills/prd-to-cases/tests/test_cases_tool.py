@@ -253,7 +253,10 @@ def test_render_writes_named_workbook_without_markdown(tmp_path, capsys):
     main = wb['用例主表']
     assert [c.value for c in main[1]] == ['场景', '用例编号', '用例标题', '优先级', '前置条件',
                                           '操作步骤', '预期结果', '需求条款', '测试结果']
-    assert main['G3'].value == '1. 流程进入下一节点，B 的待办消失'
+    assert main['F2'].value == '新建流程模型并打开更多设置'
+    assert main['E3'].value == '节点为会签，审批人为 A、B'
+    assert main['F3'].value == '1. A 驳回\n2. 发起人再次提交\n3. A 审批通过'
+    assert main['G3'].value == '流程进入下一节点，B 的待办消失'
     assert main['B3'].value == 'TC-002'
     assert main['H3'].value == '4.3-6'
     assert main.column_dimensions['B'].hidden and main.column_dimensions['H'].hidden
@@ -292,7 +295,9 @@ def test_render_xmind_writes_mind_map_only(tmp_path, capsys):
     assert case['title'] == '会签节点驳回后再次提交只需一人审批'
     assert case['labels'] == ['TC-002', '4.3-6']
     parts = {t['title']: [c['title'] for c in t['children']['attached']] for t in case['children']['attached']}
-    assert parts['预期结果'] == ['1. 流程进入下一节点，B 的待办消失']
+    assert parts['前置条件'] == ['节点为会签，审批人为 A、B']
+    assert parts['操作步骤'] == ['1. A 驳回\n2. 发起人再次提交\n3. A 审批通过']
+    assert parts['预期结果'] == ['流程进入下一节点，B 的待办消失']
     assert cases_tool.review_matches(xmind, data, 'xmind')
     stale = copy.deepcopy(data)
     stale['cases'][0]['title'] = '改了标题未重渲染'
@@ -310,7 +315,10 @@ def test_render_csv_writes_main_table_only(tmp_path):
     with open(csv_path, encoding='utf-8-sig', newline='') as f:
         rows = list(csv.reader(f))
     assert rows[0] == ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果']
-    assert rows[2][1] == 'TC-002' and rows[2][6] == '1. 流程进入下一节点，B 的待办消失'
+    assert rows[1][5] == '新建流程模型并打开更多设置'
+    assert rows[2][1] == 'TC-002'
+    assert rows[2][5] == '1. A 驳回\n2. 发起人再次提交\n3. A 审批通过'
+    assert rows[2][6] == '流程进入下一节点，B 的待办消失'
     assert cases_tool.review_matches(csv_path, data, 'csv')
     stale = copy.deepcopy(data)
     stale['cases'][0]['title'] = '改了标题未重渲染'
@@ -443,6 +451,49 @@ def test_render_groups_interleaved_scenarios_consistently_across_formats(tmp_pat
         ['TC-001', 'TC-007'], ['TC-002', 'TC-004'], ['TC-003', 'TC-005', 'TC-006'],
     ]
     assert cases_tool.review_matches(xmind, data, 'xmind')
+
+
+def test_render_numbers_only_multi_item_lists_and_groups_xmind_items_in_one_node(tmp_path):
+    import csv
+    import zipfile
+
+    data = surveyed(tmp_path)
+    data['cases'][0]['preconditions'] = []
+    data['cases'][0]['expected'] = ['开关默认关闭', '不展示历史数据迁移提示']
+    data['cases'][1]['preconditions'] = ['节点为会签，审批人为 A、B', '已开启驳回后继续审批开关']
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+
+    assert cases_tool.main(['render', str(src), '--format', 'xlsx']) == 0
+    wb = load_workbook(tmp_path / '审批驳回后重新发起用例(V0.3).xlsx')
+    main = wb['用例主表']
+    assert main['E2'].value in (None, '')
+    assert main['F2'].value == '新建流程模型并打开更多设置'
+    assert main['G2'].value == '1. 开关默认关闭\n2. 不展示历史数据迁移提示'
+    assert main['E3'].value == '1. 节点为会签，审批人为 A、B\n2. 已开启驳回后继续审批开关'
+
+    assert cases_tool.main(['render', str(src), '--format', 'csv']) == 0
+    with open(tmp_path / '审批驳回后重新发起用例(V0.3).csv', encoding='utf-8-sig', newline='') as f:
+        rows = list(csv.reader(f))
+    assert rows[1][4] == ''
+    assert rows[1][5] == '新建流程模型并打开更多设置'
+    assert rows[1][6] == '1. 开关默认关闭\n2. 不展示历史数据迁移提示'
+    assert rows[2][4] == '1. 节点为会签，审批人为 A、B\n2. 已开启驳回后继续审批开关'
+
+    assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
+    with zipfile.ZipFile(tmp_path / '审批驳回后重新发起用例(V0.3).xmind') as z:
+        root = json.loads(z.read('content.json'))[0]['rootTopic']
+    branches = {t['title']: t for t in root['children']['attached']}
+    tc1 = branches['配置开关']['children']['attached'][0]
+    tc1_parts = {t['title']: [c['title'] for c in t['children']['attached']] for t in tc1['children']['attached']}
+    assert '前置条件' not in tc1_parts
+    assert tc1_parts['操作步骤'] == ['新建流程模型并打开更多设置']
+    assert tc1_parts['预期结果'] == ['1. 开关默认关闭\n2. 不展示历史数据迁移提示']
+    tc2 = branches['再次提交']['children']['attached'][0]
+    tc2_parts = {t['title']: [c['title'] for c in t['children']['attached']] for t in tc2['children']['attached']}
+    assert tc2_parts['前置条件'] == ['1. 节点为会签，审批人为 A、B\n2. 已开启驳回后继续审批开关']
+    assert tc2_parts['操作步骤'] == ['1. A 驳回\n2. 发起人再次提交\n3. A 审批通过']
+    assert tc2_parts['预期结果'] == ['流程进入下一节点，B 的待办消失']
 
 
 def test_render_refuses_invalid_document(tmp_path):
