@@ -218,6 +218,43 @@ class EnsureRunTests(unittest.TestCase):
         code, report = self.run_ensure("--stage", "cases", "--answers", '{"case_format": "xlsx"}')
         self.assertEqual(report["status"], "READY", report)
 
+    def test_case_format_flag_overrides_single_new_run_without_mutating_project_default(self):
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        before = self.config.read_bytes()
+
+        code, report = self.run_ensure("--stage", "cases", "--new-task", "--case-format", "xmind")
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["status"], "READY")
+        self.assertEqual(report["effective"]["caseFormat"], "xmind")
+        frozen = json.loads(Path(report["runConfigPath"]).read_text())
+        self.assertEqual(frozen["config"]["caseFormat"], "xmind")
+        self.assertEqual(self.config.read_bytes(), before, "saved project default stays xlsx")
+
+        code, conflict = self.run_ensure("--stage", "cases", "--case-format", "csv")
+        self.assertEqual(code, 2)
+        self.assertIn("different caseFormat", conflict["reason"])
+
+        code, bad_only = self.run_ensure("--stage", "cases", "--config-only", "--case-format", "xmind")
+        self.assertEqual(code, 2)
+        self.assertIn("--config-only", bad_only["reason"])
+
+        saved_err = subprocess.run(
+            [sys.executable, SCRIPT, "doctor", "--host", "claude", "--project", str(self.project),
+             "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
+             "--case-format", "xmind"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(saved_err.returncode, 2)
+        self.assertIn("only valid for ensure-run", json.loads(saved_err.stdout)["reason"])
+
+    def test_case_format_flag_skips_case_format_question_for_unconfigured_project(self):
+        code, report = self.run_ensure("--stage", "cases", "--case-format", "xmind",
+                                       "--answers", '{"model_mapping": "inherit"}')
+        self.assertEqual(code, 0, report)
+        self.assertEqual(report["status"], "READY")
+        self.assertEqual(report["effective"]["caseFormat"], "xmind")
+        self.assertNotIn("caseFormat", json.loads(self.config.read_text())["projects"]["app"])
+
 
 if __name__ == "__main__":
     unittest.main()

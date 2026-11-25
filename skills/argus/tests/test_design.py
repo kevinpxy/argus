@@ -19,19 +19,33 @@ DOC = {
 }
 
 
-def write_case_review(run, evidence_text="1. 无严重遗漏，已核对 PRD。\n", **overrides):
+def write_case_review(run, evidence_text="1. 无严重遗漏，已核对 PRD。\n", write_baseline=True, **overrides):
     ev_ref = overrides.pop("evidenceRef", "cases/review/round-1/review.md")
     ev_path = run / ev_ref
     if evidence_text is not None:
         ev_path.parent.mkdir(parents=True, exist_ok=True)
         ev_path.write_text(evidence_text, encoding="utf-8")
     cases_hash = phase_gate.file_hash(run / "cases/cases.json")
+    baseline_target = run / phase_gate.CASE_REVIEW_BASELINE
+    if write_baseline:
+        baseline_target.parent.mkdir(parents=True, exist_ok=True)
+        baseline_target.write_text(json.dumps({
+            "schemaVersion": 1,
+            "runId": (phase_gate.read_json(run / "manifest.json") or {}).get("runId"),
+            "role": "case_review",
+            "casesRef": "cases/cases.json",
+            "casesHashBeforeReview": cases_hash,
+            "recordedAt": "2026-11-25T00:00:00+00:00",
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    elif baseline_target.exists():
+        baseline_target.unlink()
     receipt = {
         "schemaVersion": 1,
         "role": "case_review",
         "agentId": "/root/case_review",
         "isolated": True,
         "forkTurns": "none",
+        "baselineRef": phase_gate.CASE_REVIEW_BASELINE,
         "casesHashBeforeReview": cases_hash,
         "casesHashAfterReview": cases_hash,
         "evidenceRef": ev_ref,
@@ -137,10 +151,12 @@ class DesignGateTest(unittest.TestCase):
         self.assertTrue(any("case-review-receipt.json" in g for g in self.design_gaps()))
 
         for name, overrides, expected in (
+            ("missing_baseline", {"write_baseline": False}, "case-review-baseline.json"),
             ("not_isolated", {"isolated": False}, "isolated=true"),
             ("fork_all", {"forkTurns": "all"}, "forkTurns=none"),
             ("self_agent", {"agentId": "self"}, "agentId"),
             ("bad_before_hash", {"casesHashBeforeReview": "short"}, "casesHashBeforeReview"),
+            ("mismatched_before_hash", {"casesHashBeforeReview": "a" * 64}, "case-review-baseline.json 不一致"),
             ("stale_after_hash", {"casesHashAfterReview": "0" * 64}, "casesHashAfterReview"),
             ("tampered_evidence", {"evidenceHash": "f" * 64}, "evidenceHash"),
             ("escaped_evidence", {"evidenceRef": "../outside.md", "evidence_text": None}, "evidenceRef 非法"),
@@ -156,6 +172,52 @@ class DesignGateTest(unittest.TestCase):
 
         write_case_review(self.run)
         self.assertEqual(self.design_gaps(), [])
+
+    def test_dispatch_and_lifecycle_case_review_end_to_end(self):
+        import subprocess
+        (self.run / "argus-model.json").write_text(json.dumps({
+            "schemaVersion": 1, "runId": "r1",
+            "config": {"defaultEffort": "session", "caseFormat": "xmind",
+                       "roles": {"case_review": {"mode": "delegate", "model": "inherit-parent"}}},
+        }), encoding="utf-8")
+        write_cases(self.run, render=False, reviewed=False)
+        before_hash = phase_gate.file_hash(self.run / "cases/cases.json")
+
+        disp = subprocess.run(
+            [sys.executable, str(SCRIPTS / "dispatch.py"), str(self.run / "argus-model.json"), "case_review"],
+            capture_output=True, text=True, check=True,
+        )
+        card = json.loads(disp.stdout)
+        self.assertEqual(card["casesHashBeforeReview"], before_hash)
+
+        ev = self.run / "evidence/case-review-round-1.json"
+        ev.parent.mkdir(parents=True, exist_ok=True)
+        ev.write_text(json.dumps({"issues": [{"caseId": "C-FV-1", "suggestion": "细化标题"}]}, ensure_ascii=False))
+        revised = json.loads(json.dumps(DOC))
+        revised["cases"][0]["title"] = "正向-重试与回调并发仅退一次"
+        (self.run / "cases/cases.json").write_text(json.dumps(revised, ensure_ascii=False), encoding="utf-8")
+        after_hash = phase_gate.file_hash(self.run / "cases/cases.json")
+        self.assertNotEqual(before_hash, after_hash)
+
+        rec = subprocess.run(
+            [sys.executable, str(SCRIPTS / "lifecycle.py"), str(self.run), "case-review",
+             "--agent-id", "/root/case_review", "--evidence", str(ev),
+             "--disposition", "C-FV-1：已采纳并细化标题"],
+            capture_output=True, text=True, check=True,
+        )
+        summary = json.loads(rec.stdout)
+        self.assertEqual(summary["status"], "PASSED")
+        self.assertEqual(summary["casesHashBeforeReview"], before_hash)
+        self.assertEqual(summary["casesHashAfterReview"], after_hash)
+        self.assertEqual(summary["evidenceRef"], "evidence/case-review-round-1.json")
+
+        assert cases_tool(["render", str(self.run / "cases/cases.json"), "--out", str(self.run / "cases"), "--format", "xmind"]) == 0
+        gate = phase_gate.complete_design(self.run)
+        self.assertEqual(gate.gaps, [])
+        saved = phase_gate.read_json(self.run / "manifest.json")
+        self.assertEqual(phase_gate.verify_design_proof(self.run, saved), [])
+        (self.run / phase_gate.CASE_REVIEW_BASELINE).write_text("tampered", encoding="utf-8")
+        self.assertTrue(any("gateProof" in g for g in phase_gate.verify_design_proof(self.run, saved)))
 
     def test_sibling_run_copied_cases_block_unless_reused_from_declared(self):
         with tempfile.TemporaryDirectory() as parent:

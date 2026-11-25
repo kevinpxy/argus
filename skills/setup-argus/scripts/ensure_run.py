@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from bug_questions import DEFINITIONS as BUG_QUESTIONS, next_questions as next_bug_questions
-from config_schema import ConfigError, ROLE_PURPOSES, agent_settings, load_json, merge, write_json
+from config_schema import CASE_FORMATS, ConfigError, ROLE_PURPOSES, agent_settings, load_json, merge, write_json
 from discovery import host_agent_slots
 from workspace import auto_prune, configure, configure_session, workspace_paths
 
@@ -165,13 +165,18 @@ def write_manifest(run_dir, run_id, project_id, run_config_hash, platform):
 
 
 def ensure_run(project, host, stage, platform, answers, session, records, runtime_dir=None, state_dir=None,
-               project_id=None, session_id=None, new_task=False, run_id=None, config_only=False):
+               project_id=None, session_id=None, new_task=False, run_id=None, config_only=False, case_format=None):
     """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。
     config_only 用于单独 setup：只保存设置并报告私有文件，不创建 run。"""
     if stage in TARGET_STAGES and platform is None:
         raise ConfigError("platform is required for this stage")
     if run_id is not None and new_task:
         raise ConfigError("--run-id cannot be combined with --new-task")
+    if case_format is not None:
+        if case_format not in CASE_FORMATS:
+            raise ConfigError("caseFormat must be one of xlsx, xmind, csv")
+        if config_only:
+            raise ConfigError("--case-format cannot be combined with --config-only")
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)
     if paths["configPath"] is None:
         raise ConfigError("select a runtime before initializing")
@@ -186,7 +191,8 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
     for definition in SETTINGS:
         key = definition["id"]
         if (stage not in definition["stages"]
-                or definition["answered"](runtime, project_entry)):
+                or definition["answered"](runtime, project_entry)
+                or (key == "case_format" and case_format is not None)):
             consumed.add(key)
         elif key not in pending:
             questions.append(asked(definition))
@@ -222,7 +228,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         return {**base, "status": "CONFIGURED", "effective": effective(config),
                 "privateFiles": private_files(paths["projectDir"], stage, platform)}
     config, sources, _, snapshot, run_id, reused = configure_session(
-        project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id)
+        project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id, case_format)
     run_config_hash = hashlib.sha256(snapshot.read_bytes()).hexdigest()
     manifest = write_manifest(snapshot.parent, run_id, project_id, run_config_hash, platform)
     (snapshot.parent / "cases").mkdir(exist_ok=True, mode=0o700)

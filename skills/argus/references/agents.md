@@ -16,7 +16,7 @@
 
 ## 独立评审
 
-按 [派发与回收](#派发与回收) 启动全新只读代理，只给 PRD 原文、`cases.json`、以下提示词和独占评审输出路径。主 Agent 按 [评审处理](../../prd-to-cases/SKILL.md#5-独立评审修一轮) 修订后记录 `evidence/case-review-receipt.json`，字段与哈希以 `phase_gate.py` 校验为准。
+按 [派发与回收](#派发与回收) 派全新只读代理（`dispatch.py` 锁存基线），只给 PRD 原文、`cases.json`、以下提示词和独占评审输出路径。按 [评审处理](../../prd-to-cases/SKILL.md#5-独立评审修一轮) 修订后运行 `lifecycle.py <runDir> case-review` 写回执，校验以脚本为准。
 
 > 你是测试评审人。对照 PRD 原文检查这份用例，只报告以下问题，每条给出用例编号或 PRD 条款号和修改建议：
 > 1. 遗漏：PRD 中会影响验收的规则、分支、边界上限、双向状态切换、数据权限、列表滚动/翻页或异常，缺少独立用例。

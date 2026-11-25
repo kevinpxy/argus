@@ -86,6 +86,16 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertIn("dispatch.py", report["nextCommand"])
         self.assertIn("forkTurns=none", report["nextCommand"])
 
+        write(self.run_dir / phase_gate.CASE_REVIEW_BASELINE, {
+            "schemaVersion": 1, "runId": "r1", "role": "case_review",
+            "casesRef": "cases/cases.json",
+            "casesHashBeforeReview": phase_gate.file_hash(self.run_dir / "cases/cases.json"),
+        })
+        report = next_step.inspect_run(self.run_dir)
+        self.assertEqual(report["currentStage"], "case_review")
+        self.assertIn("lifecycle.py", report["nextCommand"])
+        self.assertIn("case-review", report["nextCommand"])
+
         write_cases(self.run_dir, render=False)
         report = next_step.inspect_run(self.run_dir)
         self.assertEqual(report["currentStage"], "render")

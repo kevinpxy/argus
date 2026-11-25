@@ -138,10 +138,12 @@ def check_catalog(model_catalog, overrides, current, session):
                 raise ConfigError("default effort is not verified for every assigned model")
 
 
-def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=None, project_id=None):
+def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=None, project_id=None, case_format=None):
     """按已保存配置写出不可变的 run 快照，返回 (生效配置, 来源, argus-model.json 路径, 快照路径)。"""
     project_id = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)["projectId"]
     effective, sources, runtime_path = configure(project, host, runtime_dir, state_dir=state_dir, project_id=project_id)
+    if case_format is not None:
+        effective["caseFormat"] = case_format
     snapshot = Path(sources["projectDir"]) / "runs" / run_id / "argus-model.json"
     for directory in (snapshot.parent.parent, snapshot.parent):
         directory.mkdir(exist_ok=True, mode=0o700)
@@ -150,7 +152,13 @@ def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=
     return effective, sources, runtime_path, snapshot
 
 
-def configure_session(project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id=None):
+def check_reused_case_format(data, case_format):
+    if case_format is not None and data.get("config", {}).get("caseFormat", "xlsx") != case_format:
+        raise ConfigError("reused run already froze a different caseFormat; pass --new-task to start a run with --case-format")
+
+
+def configure_session(project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id=None,
+                      case_format=None):
     if run_id is not None:
         if not re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", run_id):
             raise ConfigError("invalid run ID")
@@ -159,10 +167,11 @@ def configure_session(project, host, runtime_dir, session, state_dir, project_id
         if not snapshot.is_file():
             raise ConfigError("existing run snapshot not found")
         data = load_json(snapshot)
+        check_reused_case_format(data, case_format)
         return data["config"], data["sources"], paths["configPath"], snapshot, run_id, True
     if not session_id:
         run_id = str(uuid.uuid4())
-        return (*freeze_run(project, host, run_id, session, runtime_dir, state_dir, project_id), run_id, False)
+        return (*freeze_run(project, host, run_id, session, runtime_dir, state_dir, project_id, case_format), run_id, False)
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, True)
     sessions = paths["projectDir"] / ".sessions"
     sessions.mkdir(mode=0o700, exist_ok=True)
@@ -177,6 +186,7 @@ def configure_session(project, host, runtime_dir, session, state_dir, project_id
             snapshot = paths["projectDir"] / "runs" / bound_id / "argus-model.json"
             if snapshot.is_file():
                 data = load_json(snapshot)
+                check_reused_case_format(data, case_format)
                 return data["config"], data["sources"], paths["configPath"], snapshot, bound_id, True
             if snapshot.parent.exists():
                 raise ConfigError("existing session run snapshot is missing")
@@ -185,7 +195,7 @@ def configure_session(project, host, runtime_dir, session, state_dir, project_id
             run_id = str(uuid.uuid4())
             write_json(marker, {"schemaVersion": 1, "runId": run_id})
         try:
-            return (*freeze_run(project, host, run_id, session, runtime_dir, state_dir, paths["projectId"]),
+            return (*freeze_run(project, host, run_id, session, runtime_dir, state_dir, paths["projectId"], case_format),
                     run_id, False)
         except Exception:
             if previous:

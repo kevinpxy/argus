@@ -19,36 +19,66 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import digest, file_hash, safe_path
-from case_contract import case_format, load_cases, norm_text, review_artifact_matches, review_artifacts, summary, verify_survey
+from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, case_format, load_cases,
+                           norm_text, review_artifact_matches, review_artifacts, summary, verify_survey)
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
 GIT_REVISION = re.compile(r"@([0-9a-fA-F]{7,40})$")
 NO_SOURCE_SKIP = re.compile(r"无源码|没有源码|读不到源码|无法读取源码|缺少源码|未提供源码")
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
-CASE_REVIEW_RECEIPT = "evidence/case-review-receipt.json"
 STAGES = ("targetProbe", "exploration", "generation", "caseReview", "execution", "diagnosis", "publish")
 FORMAL_ARTIFACTS = ("formal/results.json", "cases/formal/findings.json")
 RAW_OUTPUTS = {"web": "evidence/playwright-results.json", "mobile": "evidence/appium-results.json"}
 PLATFORMS = set(RAW_OUTPUTS)
 
 
-def case_review_gaps(run_dir: Path) -> list[str]:
-    """核对设计阶段的独立用例评审回执与评审意见文件。"""
+def case_review_baseline_gaps(run_dir: Path, manifest: dict | None = None) -> tuple[dict | None, list[str]]:
+    """核对 dispatch.py 派发 case_review 时锁存的评审前用例基线。"""
+    baseline_path = safe_path(run_dir, CASE_REVIEW_BASELINE)
+    if not baseline_path.is_file():
+        return None, [
+            f"缺少 {CASE_REVIEW_BASELINE}（派发 case_review 前先运行 "
+            "dispatch.py <runDir>/argus-model.json case_review 锁存评审前用例哈希）"
+        ]
+    try:
+        baseline = read_json(baseline_path)
+    except ValueError as exc:
+        return None, [f"{CASE_REVIEW_BASELINE} 格式无效：{exc}"]
+    if not isinstance(baseline, dict):
+        return None, [f"{CASE_REVIEW_BASELINE} 必须是 JSON 对象"]
+    gaps = []
+    if baseline.get("schemaVersion") != 1:
+        gaps.append(f"{CASE_REVIEW_BASELINE}: schemaVersion 必须为 1")
+    if baseline.get("role") != "case_review":
+        gaps.append(f"{CASE_REVIEW_BASELINE}: role 必须为 case_review")
+    before = str(baseline.get("casesHashBeforeReview") or "")
+    if not HEX64.fullmatch(before):
+        gaps.append(f"{CASE_REVIEW_BASELINE}: casesHashBeforeReview 须为评审前 cases.json 的 SHA-256")
+    run_id = (manifest or {}).get("runId")
+    if run_id and baseline.get("runId") and baseline.get("runId") != run_id:
+        gaps.append(f"{CASE_REVIEW_BASELINE}: runId 与 manifest 不一致")
+    return (baseline if not gaps else None), gaps
+
+
+def case_review_gaps(run_dir: Path, manifest: dict | None = None) -> list[str]:
+    """核对设计阶段的独立用例评审基线、回执与评审意见文件。"""
+    baseline, gaps = case_review_baseline_gaps(run_dir, manifest)
     receipt_path = safe_path(run_dir, CASE_REVIEW_RECEIPT)
     if not receipt_path.is_file():
-        return [
-            f"缺少 {CASE_REVIEW_RECEIPT}（派全新只读 case_review 子 Agent 独立评审并记录回执："
-            "schemaVersion、role、agentId、isolated、forkTurns、casesHashBeforeReview、"
-            "casesHashAfterReview、evidenceRef、evidenceHash、status、disposition）"
-        ]
+        gaps.append(
+            f"缺少 {CASE_REVIEW_RECEIPT}（修订后运行 lifecycle.py <runDir> case-review "
+            "--agent-id <子代理ID> --evidence <评审意见路径> --disposition <处置结论> 生成回执）"
+        )
+        return gaps
     try:
         receipt = read_json(receipt_path)
     except ValueError as exc:
-        return [f"{CASE_REVIEW_RECEIPT} 格式无效：{exc}"]
+        gaps.append(f"{CASE_REVIEW_RECEIPT} 格式无效：{exc}")
+        return gaps
     if not isinstance(receipt, dict):
-        return [f"{CASE_REVIEW_RECEIPT} 必须是 JSON 对象"]
-    gaps = []
+        gaps.append(f"{CASE_REVIEW_RECEIPT} 必须是 JSON 对象")
+        return gaps
     if receipt.get("schemaVersion") != 1:
         gaps.append(f"{CASE_REVIEW_RECEIPT}: schemaVersion 必须为 1")
     if receipt.get("role") != "case_review":
@@ -64,6 +94,11 @@ def case_review_gaps(run_dir: Path) -> list[str]:
     after = str(receipt.get("casesHashAfterReview") or "")
     if not HEX64.fullmatch(before):
         gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashBeforeReview 须为评审前 cases.json 的 SHA-256")
+    elif baseline is not None and before != baseline["casesHashBeforeReview"]:
+        gaps.append(
+            f"{CASE_REVIEW_RECEIPT}: casesHashBeforeReview 与 {CASE_REVIEW_BASELINE} 不一致"
+            "（请用 lifecycle.py case-review 重新生成回执）"
+        )
     cases_path = safe_path(run_dir, "cases/cases.json")
     if not HEX64.fullmatch(after):
         gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashAfterReview 须为修订后 cases.json 的 SHA-256")
@@ -78,7 +113,8 @@ def case_review_gaps(run_dir: Path) -> list[str]:
         except ValueError as exc:
             gaps.append(f"{CASE_REVIEW_RECEIPT}: evidenceRef 非法（{exc}）")
         else:
-            if ev_path in {cases_path.resolve(), receipt_path.resolve()} or not ev_path.is_file():
+            baseline_resolved = safe_path(run_dir, CASE_REVIEW_BASELINE).resolve()
+            if ev_path in {cases_path.resolve(), receipt_path.resolve(), baseline_resolved} or not ev_path.is_file():
                 gaps.append(f"{CASE_REVIEW_RECEIPT}: 评审意见文件不存在或路径无效 {ev_ref}")
             elif not ev_path.read_text(encoding="utf-8", errors="ignore").strip():
                 gaps.append(f"{CASE_REVIEW_RECEIPT}: 评审意见文件为空 {ev_ref}")
@@ -152,7 +188,7 @@ def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str],
         refs = review_artifacts(run_dir, load_cases(run_dir)) + list(FORMAL_ARTIFACTS)
     except (OSError, ValueError):
         refs = list(FORMAL_ARTIFACTS)
-    refs.append(CASE_REVIEW_RECEIPT)
+    refs.extend([CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT])
     try:
         receipt = read_json(safe_path(run_dir, CASE_REVIEW_RECEIPT))
         ev_ref = receipt.get("evidenceRef") if isinstance(receipt, dict) else None
@@ -301,7 +337,7 @@ class Gate:
                 f"manifest.source.revision 已记录源码基线 {revision}，codeSurvey 不能以「{skipped}」跳过"
             )
         self.gaps.extend(sibling_copy_gaps(self.run_dir, self.manifest, doc))
-        self.gaps.extend(case_review_gaps(self.run_dir))
+        self.gaps.extend(case_review_gaps(self.run_dir, self.manifest))
         fmt = case_format(self.run_dir)
         review = review_artifacts(self.run_dir, doc)[1]
         if self.need_file(review, f"评审表未渲染：运行 cases_tool.py render --out <runDir>/cases --format {fmt}"):

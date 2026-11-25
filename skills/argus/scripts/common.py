@@ -59,3 +59,21 @@ def publish_bytes(target, content):
         except FileExistsError:
             require(not target.is_symlink() and target.read_bytes() == content,
                     "publication conflicts with existing artifact: " + str(target))
+
+
+def write_json_atomic(target, payload):
+    """Atomically write or replace a JSON artifact."""
+    require(not target.is_symlink(), "symlink write target")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as output:
+            output.write(content)
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(tmp_name, target)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise

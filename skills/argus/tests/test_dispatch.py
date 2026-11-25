@@ -134,6 +134,68 @@ class DispatchTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("invalid choice", result.stderr)
 
+    def test_case_review_dispatch_requires_lint_clean_cases_and_locks_baseline(self):
+        frozen = snapshot()
+        frozen["config"]["roles"]["case_review"] = {"mode": "delegate", "model": "vendor/reviewer", "effort": "high"}
+        doc = {
+            "feature": "退款", "version": "V1.0", "source": "prd.md",
+            "rules": [{"id": "R1", "ref": "2.1", "text": "重试与回调并发时只退款一次"}],
+            "cases": [{"id": "C-FV-1", "group": "并发", "title": "正向-重试与回调并发", "priority": "P0",
+                       "rules": ["R1"], "preconditions": ["订单已支付"],
+                       "steps": ["触发重试", "同时回调"], "expected": ["仅退款一次"]}],
+            "codeSurvey": {"skipped": "独立新功能，不改动既有行为"},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            cfg = run_dir / "argus-model.json"
+            cfg.write_text(json.dumps(frozen), encoding="utf-8")
+            (run_dir / "manifest.json").write_text(json.dumps({"runId": "run-1"}), encoding="utf-8")
+
+            missing = subprocess.run([sys.executable, str(SCRIPT), str(cfg), "case_review"],
+                                     capture_output=True, text=True)
+            self.assertEqual(missing.returncode, 2)
+            self.assertIn("cases/cases.json", json.loads(missing.stdout)["reason"])
+
+            cases_path = run_dir / "cases/cases.json"
+            cases_path.parent.mkdir(parents=True)
+            cases_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+            h1 = hashlib.sha256(cases_path.read_bytes()).hexdigest()
+
+            first = subprocess.run([sys.executable, str(SCRIPT), str(cfg), "case_review"],
+                                   capture_output=True, text=True)
+            self.assertEqual(first.returncode, 0, first.stdout)
+            card = json.loads(first.stdout)
+            self.assertEqual(card["baselineRef"], "evidence/case-review-baseline.json")
+            self.assertEqual(card["casesHashBeforeReview"], h1)
+            baseline = json.loads((run_dir / "evidence/case-review-baseline.json").read_text(encoding="utf-8"))
+            self.assertEqual(baseline["casesHashBeforeReview"], h1)
+
+            # Mid-review edit must not clobber the locked pre-review hash on accidental re-dispatch
+            doc["cases"][0]["title"] = "正向-修订后的标题"
+            cases_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+            h2 = hashlib.sha256(cases_path.read_bytes()).hexdigest()
+            second = subprocess.run([sys.executable, str(SCRIPT), str(cfg), "case_review"],
+                                    capture_output=True, text=True)
+            self.assertEqual(second.returncode, 0, second.stdout)
+            self.assertEqual(json.loads(second.stdout)["casesHashBeforeReview"], h1)
+
+            # Explicit --refresh-baseline updates the baseline hash
+            refreshed = subprocess.run([sys.executable, str(SCRIPT), str(cfg), "case_review", "--refresh-baseline"],
+                                       capture_output=True, text=True)
+            self.assertEqual(refreshed.returncode, 0, refreshed.stdout)
+            self.assertEqual(json.loads(refreshed.stdout)["casesHashBeforeReview"], h2)
+
+            # After a completed round's receipt exists, editing cases again automatically starts a fresh baseline
+            (run_dir / "evidence/case-review-receipt.json").write_text(
+                json.dumps({"casesHashAfterReview": h2}), encoding="utf-8")
+            doc["cases"][0]["title"] = "正向-第二轮修改标题"
+            cases_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+            h3 = hashlib.sha256(cases_path.read_bytes()).hexdigest()
+            round2 = subprocess.run([sys.executable, str(SCRIPT), str(cfg), "case_review"],
+                                    capture_output=True, text=True)
+            self.assertEqual(round2.returncode, 0, round2.stdout)
+            self.assertEqual(json.loads(round2.stdout)["casesHashBeforeReview"], h3)
+
 
 class AdjustmentTests(unittest.TestCase):
     def setUp(self):

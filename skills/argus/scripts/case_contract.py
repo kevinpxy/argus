@@ -7,6 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scrip
 from cases_tool import _norm as norm_text, deliverable_name, lint, review_matches, summary, verify_survey  # noqa: E402
 
 CASES = 'cases/cases.json'
+CASE_REVIEW_BASELINE = 'evidence/case-review-baseline.json'
+CASE_REVIEW_RECEIPT = 'evidence/case-review-receipt.json'
 
 
 DEFENSIVE_EXPECTATION_RE = re.compile(

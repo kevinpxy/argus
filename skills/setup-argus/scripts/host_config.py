@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from config_schema import ConfigError, agent_settings, load_json, load_override, merge, model_catalog_entries, public
+from config_schema import CASE_FORMATS, ConfigError, agent_settings, load_json, load_override, merge, model_catalog_entries, public
 from discovery import (codex_session, host_agent_slots, inspect_config, mapping_markdown, model_mapping,
                        publication_status, resolve_declared)
 from ensure_run import STAGES, ensure_run, parse_answers
@@ -42,6 +42,8 @@ def main():
     p.add_argument("--new-task", action="store_true", help="ensure-run: start an independent task in this session")
     p.add_argument("--run-id", help="ensure-run: reuse this existing run when the host exposes no session identity")
     p.add_argument("--config-only", action="store_true", help="ensure-run: save this stage's settings without creating a run")
+    p.add_argument("--case-format", choices=list(CASE_FORMATS),
+                   help="ensure-run: one-shot case format override for this new run")
     args = p.parse_args()
     stage = "host-config-discovery"
     try:
@@ -71,8 +73,11 @@ def main():
             session_id = args.session_id or ((os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")) if args.host == "codex" else None)
             print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform, parse_answers(args.answers),
                                         session, records, args.runtime_dir, args.state_dir, args.project_id,
-                                        session_id, args.new_task, args.run_id, args.config_only), ensure_ascii=False, indent=2))
+                                        session_id, args.new_task, args.run_id, args.config_only,
+                                        args.case_format), ensure_ascii=False, indent=2))
             return 0
+        if args.case_format is not None:
+            raise ConfigError("--case-format is only valid for ensure-run")
         save = args.command == "save"
         if not save and (overrides or project_overrides):
             raise ConfigError("doctor is read-only; use save for overrides")

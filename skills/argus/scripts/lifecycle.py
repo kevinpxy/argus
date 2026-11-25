@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Publish validated specs and remove only task-owned scratch resources."""
 import argparse
-from datetime import datetime
+from datetime import datetime, timezone
 from contextlib import contextmanager
 import fcntl
 import json
 from pathlib import Path
+import re
 import shutil
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import digest, file_hash, path_names, publish_bytes, require, safe_path, unique
-from case_contract import execution_cases as convert, load_cases, review_artifacts
+from common import (digest, file_hash, path_names, publish_bytes, require, safe_path, unique,
+                    write_json_atomic)
+from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASES,
+                           execution_cases as convert, load_cases, review_artifacts)
 
 
 @contextmanager
@@ -286,10 +289,85 @@ def execution_cases(run):
             for c in cases]
 
 
+def normalize_run_rel(run, ref, label):
+    require(isinstance(ref, str) and bool(ref.strip()), f"missing {label}")
+    raw = ref.strip()
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        resolved_run = run.resolve()
+        resolved = candidate.resolve()
+        require(resolved.is_relative_to(resolved_run), f"{label} escapes run directory")
+        raw = resolved.relative_to(resolved_run).as_posix()
+    safe_path(run, raw)
+    return raw
+
+
+def record_case_review(run, agent_id, evidence_ref, dispositions, review_model=None):
+    """Record evidence/case-review-receipt.json from the locked pre-review baseline and current files."""
+    with locked(run):
+        manifest = read(run, "manifest.json")
+        cases_path = safe_path(run, CASES)
+        require(cases_path.is_file(), f"missing {CASES}")
+        load_cases(run)
+        baseline_path = safe_path(run, CASE_REVIEW_BASELINE)
+        require(baseline_path.is_file(),
+                f"missing {CASE_REVIEW_BASELINE} (run dispatch.py <runConfigPath> case_review before spawning review)")
+        baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
+        require(isinstance(baseline, dict) and baseline.get("schemaVersion") == 1
+                and baseline.get("role") == "case_review", f"invalid {CASE_REVIEW_BASELINE}")
+        before_hash = str(baseline.get("casesHashBeforeReview") or "")
+        require(bool(re.fullmatch(r"[0-9a-f]{64}", before_hash)), f"invalid casesHashBeforeReview in {CASE_REVIEW_BASELINE}")
+        if manifest.get("runId") and baseline.get("runId"):
+            require(baseline["runId"] == manifest["runId"], f"{CASE_REVIEW_BASELINE} runId mismatch")
+        clean_agent = str(agent_id or "").strip()
+        require(bool(clean_agent) and clean_agent.lower() not in {"self", "main", "parent"},
+                "agent_id must name an isolated case_review subagent")
+        ev_rel = normalize_run_rel(run, evidence_ref, "evidence")
+        ev_path = safe_path(run, ev_rel)
+        receipt_path = safe_path(run, CASE_REVIEW_RECEIPT)
+        forbidden = {cases_path.resolve(), receipt_path.resolve(), baseline_path.resolve()}
+        require(ev_path.is_file() and ev_path.resolve() not in forbidden,
+                f"invalid or missing review evidence file: {ev_rel}")
+        require(bool(ev_path.read_text(encoding="utf-8", errors="ignore").strip()),
+                f"review evidence file is empty: {ev_rel}")
+        items = [str(item).strip() for item in (dispositions or []) if str(item).strip()]
+        require(bool(items), "disposition is required")
+        disposition = items[0] if len(items) == 1 else items
+        after_hash = file_hash(cases_path)
+        ev_hash = file_hash(ev_path)
+        receipt = {
+            "schemaVersion": 1,
+            "role": "case_review",
+            "agentId": clean_agent,
+            "isolated": True,
+            "forkTurns": "none",
+            "baselineRef": CASE_REVIEW_BASELINE,
+            "casesHashBeforeReview": before_hash,
+            "casesHashAfterReview": after_hash,
+            "evidenceRef": ev_rel,
+            "evidenceHash": ev_hash,
+            "status": "completed",
+            "disposition": disposition,
+            "recordedAt": datetime.now(timezone.utc).isoformat(),
+        }
+        if review_model and str(review_model).strip():
+            receipt["reviewModel"] = str(review_model).strip()
+        write_json_atomic(receipt_path, receipt)
+        return {
+            "status": "PASSED",
+            "receiptRef": CASE_REVIEW_RECEIPT,
+            "baselineRef": CASE_REVIEW_BASELINE,
+            "casesHashBeforeReview": before_hash,
+            "casesHashAfterReview": after_hash,
+            "evidenceRef": ev_rel,
+            "evidenceHash": ev_hash,
+        }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
-    parser.add_argument("operation", choices=("publish", "cleanup", "bind", "approve"))
+    parser.add_argument("operation", choices=("publish", "cleanup", "bind", "approve", "case-review"))
     parser.add_argument("task", nargs="?")
     parser.add_argument("--attempt", type=int)
     parser.add_argument("--raw", help="approve: run 内保存的人员原始回复或平台审批回执")
@@ -297,12 +375,20 @@ def main():
     parser.add_argument("--recorded-at", help="approve: 原始记录时间，ISO 8601 带时区")
     parser.add_argument("--source-ref", help="approve: 可重新读取的真实消息或审批记录引用")
     parser.add_argument("--round", type=int, default=1, help="approve: 评审轮次")
+    parser.add_argument("--agent-id", help="case-review: 独立评审子代理标识")
+    parser.add_argument("--evidence", help="case-review: run 内保存的评审意见文件路径")
+    parser.add_argument("--disposition", action="append", help="case-review: 评审意见处置结论（可重复传入）")
+    parser.add_argument("--review-model", help="case-review: 独立评审实际使用的模型标识（可选）")
     args = parser.parse_args()
     try:
         if args.operation == "approve":
             require(all((args.raw, args.actor, args.recorded_at, args.source_ref)),
                     "approve requires --raw --actor --recorded-at --source-ref")
             result = approve(args.run, args.raw, args.actor, args.recorded_at, args.source_ref, args.round)
+        elif args.operation == "case-review":
+            require(bool(args.agent_id) and bool(args.evidence) and bool(args.disposition),
+                    "case-review requires --agent-id --evidence --disposition")
+            result = record_case_review(args.run, args.agent_id, args.evidence, args.disposition, args.review_model)
         elif args.operation == "bind":
             with locked(args.run):
                 cases = execution_cases(args.run)

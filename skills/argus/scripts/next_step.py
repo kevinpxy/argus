@@ -13,8 +13,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from case_contract import CASES, case_format, load_cases, review_artifact_matches, review_artifacts
-from phase_gate import CASE_REVIEW_RECEIPT, Gate, case_review_gaps, read_json, verify_design_proof
+from case_contract import CASE_REVIEW_RECEIPT, CASES, case_format, load_cases, review_artifact_matches, review_artifacts
+from phase_gate import Gate, case_review_baseline_gaps, case_review_gaps, read_json, verify_design_proof
 
 CASES_TOOL = "python3 <prd-to-cases>/scripts/cases_tool.py"
 
@@ -106,12 +106,22 @@ def inspect_run(run_dir: Path) -> dict:
         )
     completed.append("cases")
 
-    review_gaps = case_review_gaps(run_dir)
+    review_gaps = case_review_gaps(run_dir, manifest)
     if review_gaps:
+        _, baseline_gaps = case_review_baseline_gaps(run_dir, manifest)
+        if baseline_gaps:
+            cmd = (
+                f"运行 python3 <argus>/scripts/dispatch.py {run_dir / 'argus-model.json'} case_review"
+                "（自动锁存评审前用例哈希并输出派发卡），再按派发卡（forkTurns=none）派全新只读 case_review 子 Agent 独立评审"
+            )
+        else:
+            cmd = (
+                f"完成独立评审并修订 cases.json 后，运行 python3 <argus>/scripts/lifecycle.py {run_dir} case-review "
+                f"--agent-id <子代理ID> --evidence <评审意见路径> --disposition <处置结论> 生成 {CASE_REVIEW_RECEIPT}"
+            )
         return step(
             "case_review",
-            f"运行 python3 <argus>/scripts/dispatch.py {run_dir / 'argus-model.json'} case_review，"
-            f"按派发卡（forkTurns=none）派全新只读 case_review 子 Agent 独立评审，修订后写 {CASE_REVIEW_RECEIPT}",
+            cmd,
             "skills/argus/references/agents.md#独立评审",
             review_gaps,
         )

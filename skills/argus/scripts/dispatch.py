@@ -2,13 +2,17 @@
 """Print host spawn parameters for one frozen role. Null means omit that argument."""
 import argparse
 import copy
+from datetime import datetime, timezone
 import hashlib
 import json
 import re
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_roles import ROLE_PURPOSES
+from case_contract import CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASES, load_cases
+from common import file_hash, safe_path, write_json_atomic
 
 INHERIT = {"inherit-parent", "auto", "host.default"}
 SUFFIX_HOSTS = {"pi"}  # hosts that take the thinking level only as a model suffix
@@ -139,16 +143,69 @@ def resolve_role(snapshot, role, config=None):
     return card
 
 
+def lock_case_review_baseline(run_dir, run_id, refresh=False):
+    """Lock the pre-review cases.json SHA-256 before spawning an isolated case_review agent."""
+    cases_path = safe_path(run_dir, CASES)
+    if not cases_path.is_file():
+        if (run_dir / "manifest.json").is_file():
+            raise ValueError(f"{CASES} 不存在，请先写用例并通过 lint 再派发 case_review")
+        return None
+    load_cases(run_dir)
+    current_hash = file_hash(cases_path)
+    baseline_path = safe_path(run_dir, CASE_REVIEW_BASELINE)
+    receipt_path = safe_path(run_dir, CASE_REVIEW_RECEIPT)
+    existing = None
+    if baseline_path.is_file():
+        try:
+            existing = json.loads(baseline_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            existing = None
+    valid_existing = (
+        isinstance(existing, dict)
+        and existing.get("schemaVersion") == 1
+        and existing.get("role") == "case_review"
+        and bool(re.fullmatch(r"[0-9a-f]{64}", str(existing.get("casesHashBeforeReview") or "")))
+    )
+    should_write = refresh or not valid_existing
+    if not should_write and receipt_path.is_file():
+        try:
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            receipt = None
+        if isinstance(receipt, dict) and receipt.get("casesHashAfterReview") != current_hash:
+            should_write = True
+    if not should_write:
+        return existing
+    baseline = {
+        "schemaVersion": 1,
+        "runId": run_id,
+        "role": "case_review",
+        "casesRef": CASES,
+        "casesHashBeforeReview": current_hash,
+        "recordedAt": datetime.now(timezone.utc).isoformat(),
+    }
+    write_json_atomic(baseline_path, baseline)
+    return baseline
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path, help="Frozen run argus-model.json")
     parser.add_argument("role", choices=ROLE_PURPOSES)
+    parser.add_argument("--refresh-baseline", action="store_true",
+                        help="case_review: refresh the pre-review cases.json baseline hash")
     args = parser.parse_args()
     try:
         raw = args.config.read_bytes()
         snapshot = json.loads(raw)
         config, revision, rejection = adjusted_config(snapshot, raw, args.config)
         card = resolve_role(snapshot, args.role, config)
+        if args.role == "case_review":
+            baseline = lock_case_review_baseline(
+                args.config.resolve().parent, snapshot.get("runId"), args.refresh_baseline)
+            if baseline is not None:
+                card["baselineRef"] = CASE_REVIEW_BASELINE
+                card["casesHashBeforeReview"] = baseline["casesHashBeforeReview"]
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         print(json.dumps({"status": "BLOCKED", "reason": str(exc)}, ensure_ascii=False))
         return 2
