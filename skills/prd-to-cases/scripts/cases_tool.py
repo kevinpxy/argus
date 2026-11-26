@@ -420,7 +420,7 @@ def render_xmind(data, path):
             parts += [section('操作步骤', c['steps']), section('预期结果', c['expected'])]
             children.append(topic(
                 c['title'], parts,
-                labels=[c['id'], '、'.join(rules[r]['ref'] for r in c['rules'])]))
+                labels=[label for label in (c['id'], '、'.join(rules[r]['ref'] for r in c['rules'])) if label]))
         branches.append(topic(group, children))
     if data.get('questions'):
         branches.append(topic('待确认事项', [topic(q['question'], [topic(f"当前按此编写：{q['assumption']}")])
