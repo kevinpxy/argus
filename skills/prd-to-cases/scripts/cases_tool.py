@@ -317,12 +317,12 @@ def _row_height(row, widths, skip_cols=()):
     return min(409, max(24, lines * 18 + 8))
 
 
-MAIN_HEADERS = ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果']
+MAIN_HEADERS = ['场景', '用例编号', '用例标题', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果']
 
 
 def _main_rows(data):
     rule_ref = {r['id']: r['ref'] for r in data['rules']}
-    return [[group, c['id'], c['title'], c['priority'], _numbered(c['preconditions']),
+    return [[group, c['id'], c['title'], _numbered(c['preconditions']),
              _numbered(c['steps']), _numbered(c['expected']),
              '、'.join(rule_ref.get(r, r) for r in c['rules']), '未测试']
             for group, items in _grouped_cases(data) for c in items]
@@ -363,9 +363,9 @@ def render_xlsx(data, path):
     wb = Workbook()
     ws = wb.active
     ws.title = '用例主表'
-    main_widths = [14, 10, 32, 9, 34, 42, 46, 14, 10]
-    sheet(ws, MAIN_HEADERS, main_widths, _main_rows(data), skip_cols=(1, 2, 8))
-    ws.column_dimensions['B'].hidden = ws.column_dimensions['H'].hidden = True  # 编号供回表比对，评审人不看
+    main_widths = [14, 10, 32, 34, 42, 46, 14, 10]
+    sheet(ws, MAIN_HEADERS, main_widths, _main_rows(data), skip_cols=(1, 2, 7))
+    ws.column_dimensions['B'].hidden = ws.column_dimensions['G'].hidden = True  # 编号供回表比对，评审人不看
     start = 2
     for r in range(3, ws.max_row + 2):
         if r > ws.max_row or ws.cell(r, 1).value != ws.cell(start, 1).value:
@@ -382,7 +382,7 @@ def render_xlsx(data, path):
     if ws.max_row > 1:
         dv = DataValidation(type='list', formula1='"' + ','.join(RESULT_OPTIONS) + '"', allow_blank=False)
         ws.add_data_validation(dv)
-        dv.add(f'I2:I{ws.max_row}')
+        dv.add(f'H2:H{ws.max_row}')
 
     if data.get('questions'):
         title = {c['id']: c['title'] for c in data['cases']}
@@ -391,17 +391,17 @@ def render_xlsx(data, path):
               [[q['topic'], q['question'], q['assumption'], '\n'.join(title.get(i, i) for i in q.get('cases') or [])]
                for q in data['questions']])
     if data.get('outOfScope'):
-        rule_ref = {r['id']: r['ref'] for r in data['rules']}
+        rules = {r['id']: r for r in data['rules']}
         oos = wb.create_sheet('本轮不测')
-        sheet(oos, ['需求条款', '不测原因'], [16, 60],
-              [[rule_ref.get(o['rule'], o['rule']), o['reason']] for o in data['outOfScope']])
+        sheet(oos, ['需求条款', '不测内容', '不测原因'], [16, 50, 50],
+              [[rules[o['rule']]['ref'], rules[o['rule']]['text'], o['reason']] for o in data['outOfScope']])
     wb.properties.keywords = f'argus-cases-sha256:{source_digest(data)}'
     wb.save(path)
 
 
 def render_xmind(data, path):
-    """XMind 思维导图：功能 → 场景 → 用例（优先级标记，编号与条款作标签）→ 前置/步骤/预期。"""
-    rule_ref = {r['id']: r['ref'] for r in data['rules']}
+    """XMind 思维导图：功能 → 场景 → 用例（编号与条款作标签）→ 前置/步骤/预期。"""
+    rules = {r['id']: r for r in data['rules']}
 
     def topic(title, children=(), **extra):
         node = {'id': uuid.uuid4().hex, 'title': title, **extra}
@@ -419,15 +419,16 @@ def render_xmind(data, path):
             parts = [section('前置条件', c['preconditions'])] if c['preconditions'] else []
             parts += [section('操作步骤', c['steps']), section('预期结果', c['expected'])]
             children.append(topic(
-                c['title'], parts, markers=[{'markerId': f"priority-{int(c['priority'][1]) + 1}"}],
-                labels=[c['id'], '、'.join(rule_ref.get(r, r) for r in c['rules'])]))
+                c['title'], parts,
+                labels=[c['id'], '、'.join(rules[r]['ref'] for r in c['rules'])]))
         branches.append(topic(group, children))
     if data.get('questions'):
         branches.append(topic('待确认事项', [topic(q['question'], [topic(f"当前按此编写：{q['assumption']}")])
                                          for q in data['questions']]))
     if data.get('outOfScope'):
-        branches.append(topic('本轮不测', [topic(f"{rule_ref.get(o['rule'], o['rule'])}：{o['reason']}")
-                                       for o in data['outOfScope']]))
+        branches.append(topic('本轮不测', [
+            topic(f"{rules[o['rule']]['ref']} {rules[o['rule']]['text']}", [topic(f"不测原因：{o['reason']}")])
+            for o in data['outOfScope']]))
     root = topic(Path(path).stem, branches, structureClass='org.xmind.ui.logic.right')
     content = [{'id': uuid.uuid4().hex, 'class': 'sheet', 'title': '用例', 'rootTopic': root}]
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:

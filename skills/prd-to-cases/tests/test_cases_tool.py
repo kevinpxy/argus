@@ -251,23 +251,23 @@ def test_render_writes_named_workbook_without_markdown(tmp_path, capsys):
     xlsx = tmp_path / '审批驳回后重新发起用例(V0.3).xlsx'
     wb = load_workbook(xlsx)
     main = wb['用例主表']
-    assert [c.value for c in main[1]] == ['场景', '用例编号', '用例标题', '优先级', '前置条件',
+    assert [c.value for c in main[1]] == ['场景', '用例编号', '用例标题', '前置条件',
                                           '操作步骤', '预期结果', '需求条款', '测试结果']
-    assert main['F2'].value == '新建流程模型并打开更多设置'
-    assert main['E3'].value == '节点为会签，审批人为 A、B'
-    assert main['F3'].value == '1. A 驳回\n2. 发起人再次提交\n3. A 审批通过'
-    assert main['G3'].value == '流程进入下一节点，B 的待办消失'
+    assert main['E2'].value == '新建流程模型并打开更多设置'
+    assert main['D3'].value == '节点为会签，审批人为 A、B'
+    assert main['E3'].value == '1. A 驳回\n2. 发起人再次提交\n3. A 审批通过'
+    assert main['F3'].value == '流程进入下一节点，B 的待办消失'
     assert main['B3'].value == 'TC-002'
-    assert main['H3'].value == '4.3-6'
-    assert main.column_dimensions['B'].hidden and main.column_dimensions['H'].hidden
-    assert main['I2'].value == '未测试'
+    assert main['G3'].value == '4.3-6'
+    assert main.column_dimensions['B'].hidden and main.column_dimensions['G'].hidden
+    assert main['H2'].value == '未测试'
     assert main.data_validations.dataValidation[0].formula1.startswith('"未测试,通过')
     notes = wb['待确认事项']
     assert [c.value for c in notes[2]] == ['多人节点', '会签降级为或签是否适用全部审批方式？',
                                            '按任意一人通过即推进编写', '会签节点驳回后再次提交只需一人审批']
     oos = wb['本轮不测']
-    assert [c.value for c in oos[1]] == ['需求条款', '不测原因']
-    assert [c.value for c in oos[2]] == ['1.3', 'PRD 1.3 明确本期不做']
+    assert [c.value for c in oos[1]] == ['需求条款', '不测内容', '不测原因']
+    assert [c.value for c in oos[2]] == ['1.3', '不改造抄送节点', 'PRD 1.3 明确本期不做']
     assert cases_tool.review_matches(xlsx, data, 'xlsx')
     stale = copy.deepcopy(data)
     stale['cases'][0]['title'] = '改了标题未重渲染'
@@ -290,9 +290,12 @@ def test_render_xmind_writes_mind_map_only(tmp_path, capsys):
     assert root['title'] == '审批驳回后重新发起用例(V0.3)'
     branches = {t['title']: t for t in root['children']['attached']}
     assert list(branches) == ['配置开关', '再次提交', '待确认事项', '本轮不测']
-    assert [c['title'] for c in branches['本轮不测']['children']['attached']] == ['1.3：PRD 1.3 明确本期不做']
+    [oos] = branches['本轮不测']['children']['attached']
+    assert oos['title'] == '1.3 不改造抄送节点'
+    assert [c['title'] for c in oos['children']['attached']] == ['不测原因：PRD 1.3 明确本期不做']
     case = branches['再次提交']['children']['attached'][0]
     assert case['title'] == '会签节点驳回后再次提交只需一人审批'
+    assert 'markers' not in case
     assert case['labels'] == ['TC-002', '4.3-6']
     parts = {t['title']: [c['title'] for c in t['children']['attached']] for t in case['children']['attached']}
     assert parts['前置条件'] == ['节点为会签，审批人为 A、B']
@@ -314,11 +317,11 @@ def test_render_csv_writes_main_table_only(tmp_path):
     csv_path = tmp_path / '审批驳回后重新发起用例(V0.3).csv'
     with open(csv_path, encoding='utf-8-sig', newline='') as f:
         rows = list(csv.reader(f))
-    assert rows[0] == ['场景', '用例编号', '用例标题', '优先级', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果']
-    assert rows[1][5] == '新建流程模型并打开更多设置'
+    assert rows[0] == ['场景', '用例编号', '用例标题', '前置条件', '操作步骤', '预期结果', '需求条款', '测试结果']
+    assert rows[1][4] == '新建流程模型并打开更多设置'
     assert rows[2][1] == 'TC-002'
-    assert rows[2][5] == '1. A 驳回\n2. 发起人再次提交\n3. A 审批通过'
-    assert rows[2][6] == '流程进入下一节点，B 的待办消失'
+    assert rows[2][4] == '1. A 驳回\n2. 发起人再次提交\n3. A 审批通过'
+    assert rows[2][5] == '流程进入下一节点，B 的待办消失'
     assert cases_tool.review_matches(csv_path, data, 'csv')
     stale = copy.deepcopy(data)
     stale['cases'][0]['title'] = '改了标题未重渲染'
@@ -371,7 +374,7 @@ def test_render_xlsx_hidden_columns_do_not_bloat_row_height(tmp_path):
 
     wb = load_workbook(out)
     main = wb['用例主表']
-    # 隐藏列 H 塞入大量条款编号不应撑大可见行高
+    # 隐藏列 G 塞入大量条款编号不应撑大可见行高
     assert main.row_dimensions[2].height <= 44
 
 
@@ -467,18 +470,18 @@ def test_render_numbers_only_multi_item_lists_and_groups_xmind_items_in_one_node
     assert cases_tool.main(['render', str(src), '--format', 'xlsx']) == 0
     wb = load_workbook(tmp_path / '审批驳回后重新发起用例(V0.3).xlsx')
     main = wb['用例主表']
-    assert main['E2'].value in (None, '')
-    assert main['F2'].value == '新建流程模型并打开更多设置'
-    assert main['G2'].value == '1. 开关默认关闭\n2. 不展示历史数据迁移提示'
-    assert main['E3'].value == '1. 节点为会签，审批人为 A、B\n2. 已开启驳回后继续审批开关'
+    assert main['D2'].value in (None, '')
+    assert main['E2'].value == '新建流程模型并打开更多设置'
+    assert main['F2'].value == '1. 开关默认关闭\n2. 不展示历史数据迁移提示'
+    assert main['D3'].value == '1. 节点为会签，审批人为 A、B\n2. 已开启驳回后继续审批开关'
 
     assert cases_tool.main(['render', str(src), '--format', 'csv']) == 0
     with open(tmp_path / '审批驳回后重新发起用例(V0.3).csv', encoding='utf-8-sig', newline='') as f:
         rows = list(csv.reader(f))
-    assert rows[1][4] == ''
-    assert rows[1][5] == '新建流程模型并打开更多设置'
-    assert rows[1][6] == '1. 开关默认关闭\n2. 不展示历史数据迁移提示'
-    assert rows[2][4] == '1. 节点为会签，审批人为 A、B\n2. 已开启驳回后继续审批开关'
+    assert rows[1][3] == ''
+    assert rows[1][4] == '新建流程模型并打开更多设置'
+    assert rows[1][5] == '1. 开关默认关闭\n2. 不展示历史数据迁移提示'
+    assert rows[2][3] == '1. 节点为会签，审批人为 A、B\n2. 已开启驳回后继续审批开关'
 
     assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
     with zipfile.ZipFile(tmp_path / '审批驳回后重新发起用例(V0.3).xmind') as z:
