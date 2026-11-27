@@ -506,3 +506,69 @@ def test_render_refuses_invalid_document(tmp_path):
     src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
     assert cases_tool.main(['render', str(src)]) == 1
     assert not list(tmp_path.glob('*.xlsx'))
+
+
+def _edit_xmind(path, edit):
+    import zipfile
+    with zipfile.ZipFile(path) as z:
+        files = {name: z.read(name) for name in z.namelist()}
+    content = json.loads(files['content.json'])
+    edit(content[0]['rootTopic'])
+    files['content.json'] = json.dumps(content, ensure_ascii=False).encode()
+    with zipfile.ZipFile(path, 'w') as z:
+        for name, body in files.items():
+            z.writestr(name, body)
+
+
+def test_import_xmind_reports_identity_and_text_changes(tmp_path, capsys):
+    data = surveyed(tmp_path)
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
+    xmind = tmp_path / '审批驳回后重新发起用例(V0.3).xmind'
+
+    def edit(root):
+        groups = {t['title']: t for t in root['children']['attached']}
+        tc1 = groups['配置开关']['children']['attached'][0]
+        del groups['配置开关']['children']
+        groups['再次提交']['children']['attached'].insert(0, tc1)  # 移动分组不改身份
+        tc2 = groups['再次提交']['children']['attached'][1]
+        parts = {t['title']: t for t in tc2['children']['attached']}
+        parts['预期结果']['children']['attached'][0]['title'] = '1. 流程进入下一节点\n2. B 的待办消失'
+        groups['再次提交']['children']['attached'].append({
+            'id': 'new', 'title': '新增一条', 'children': {'attached': [
+                {'id': 's', 'title': '操作步骤', 'children': {'attached': [{'id': 'x', 'title': '点击提交'}]}},
+                {'id': 'e', 'title': '预期结果', 'children': {'attached': [{'id': 'y', 'title': '提示成功'}]}}]}})
+
+    _edit_xmind(xmind, edit)
+    capsys.readouterr()
+    assert cases_tool.main(['import', str(src), '--review', str(xmind)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['sourceHash'] and report['removed'] == []
+    assert [c['title'] for c in report['added']] == ['新增一条']
+    assert report['added'][0]['steps'] == ['点击提交'] and report['added'][0]['preconditions'] == []
+    assert report['modified'] == {
+        'TC-001': {'group': {'before': '配置开关', 'after': '再次提交'}},
+        'TC-002': {'expected': {'before': ['流程进入下一节点，B 的待办消失'],
+                                'after': ['流程进入下一节点', 'B 的待办消失']}}}
+    assert report['questions'] == {'changed': False} and report['outOfScope'] == {'changed': False}
+
+
+def test_import_xmind_reports_removed_and_duplicate_ids(tmp_path, capsys):
+    data = surveyed(tmp_path)
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
+    xmind = tmp_path / '审批驳回后重新发起用例(V0.3).xmind'
+
+    def edit(root):
+        groups = {t['title']: t for t in root['children']['attached']}
+        groups['配置开关']['children']['attached'][0]['labels'] = ['TC-002']
+        groups['待确认事项']['children']['attached'][0]['title'] = '改过的问题'
+
+    _edit_xmind(xmind, edit)
+    capsys.readouterr()
+    assert cases_tool.main(['import', str(src), '--review', str(xmind)]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report['removed'] == ['TC-001'] and report['duplicates'] == ['TC-002']
+    assert report['questions']['changed'] is True
