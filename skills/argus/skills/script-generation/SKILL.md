@@ -15,7 +15,7 @@ description: 按批准用例和已验证地图生成、发布测试脚本并绑�
 2. **写计划。** `cases/scripts/plan.json` 为 `{schemaVersion, runId, approvedCasesHash, tasks:[{taskId, caseIds, specFile, notesFile}]}`。一个任务一个独占文件；共享模块任务 `caseIds=[]`，先发布，消费者用 dependsOn 和 `dependencyHashes` 依赖它。用例再变，`approvedCasesHash` 失配，计划作废。
 3. **等地图。** UI spec 要等 [页面探索](../page-exploration/SKILL.md) 交付该 spec 全部 caseIds 的 PASSED 回执和固定快照。依赖就绪即派发，其他页面继续探索。纯 API 没有页面依赖。
 4. **派发。** 按调度契约领取任务，用 [脚本生成提示词](../../references/agents.md#脚本生成) 派 `script_generation`。worker 输入只含本任务的批准用例、必要契约、依赖和地图证据。未配置预算时每任务默认 10 分钟、复杂组 15 分钟、shell 最多 6 次。缺定位信息找探索协调者；用例本身有误回 prd-to-cases 重新评审。
-5. **收回执并发布。** 每任务写 `cases/scripts/<taskId>/result.json`，含 `runId`、`planHash`、`taskId`、`specFileHash`、`caseIds`、`discoveredTitles`。完成一个就按生命周期 publish 一个，源 spec 和回执保留。
+5. **收回执并发布。** 每任务写 `cases/scripts/<taskId>/result.json`，含 `runId`、`planHash`、`taskId`、`specFileHash`、`caseIds`、`discoveredTitles`。移动端复用前置状态时，先做[发布前检查](#发布前检查)。完成一个就按生命周期 publish 一个，源 spec 和回执保留。
 6. **绑定并核对。** 全部发布后用 `lifecycle.py bind` 生成 `cases/execution-cases.json`，再用 runner `--list` 写 discovery，然后运行：
    ```bash
    python3 <argus>/scripts/phase_gate.py <runDir> --phase scripts
@@ -25,7 +25,15 @@ description: 按批准用例和已验证地图生成、发布测试脚本并绑�
 
 ## 移动端脚本
 
-每条用例独立建立前置状态。验证入口或首次进入状态时，从对应入口重新进入。其他用例已在目标页时，可就地重设并核实用例所需的输入、筛选和结果状态。页面切换等待目标控件，滚动等待可见项标识变化或到达列表末尾。优先用地图中的原生定位器，确需完整层级时，同一稳定画面取一次并复用。
+- **就地准备。** 验证入口或首次进入时，从对应入口进入。仅需已打开页面时，核对当前页面，就地补齐前置状态，包括单跑时用到的默认值。
+- **复用结果。** 只把已完成的只读查询结果用作前置状态。核对会话中已验证的身份和租户，以及 UI 上的页面、查询条件、结果状态和所需列表位置。账号、租户、数据或上述 UI 状态变化，或前例失败、会话重建、证据不足时，重新准备前置状态。
+- **执行验收动作。** 按批准用例执行搜索、刷新、失败重试或计时。通过本次请求的响应或对应的 UI 状态变化确认操作完成。
+
+页面切换等待目标控件，滚动等待可见项标识变化或到达列表末尾。优先用地图中的原生定位器，确需完整层级时，同一稳定画面取一次并复用。
+
+### 发布前检查
+
+对复用前置状态的脚本，用替身 driver 验证单跑和连续执行。在 `notesFile` 记录命令与结果，确认可复用时省掉重复动作、失效时重建前置状态、验收动作照常执行。真机复测时，用 Appium 命令或网络证据核对实际点击和请求。
 
 ## 多角色业务链
 
