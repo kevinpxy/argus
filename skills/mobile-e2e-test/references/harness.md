@@ -63,7 +63,7 @@ python3 <this-skill>/scripts/appium_server.py stop <runDir>
 
 ## 定位、输入与列表
 
-- `locate` 按 accessibility → id → uiautomator → predicate → classChain → xpath 顺序尝试，匹配多个即失败。RN 优先 `testID`/`accessibilityLabel`，Flutter 优先 Semantics 标签，原生优先 resource-id / accessibility identifier。
+- `locate` 按 accessibility → id → uiautomator → predicate → classChain → xpath 顺序尝试，匹配多个即失败。RN 优先 `testID`/`accessibilityLabel`，Flutter 优先 Semantics 标签，原生优先 resource-id / accessibility identifier。Android `id` 按字面 resource-id 匹配，原生控件写完整的 `<appId>:id/<name>`，RN testID 原样写。
 - `edge_inputs(base, max_length)` 给出空、纯空格、首尾空格、换行、恰好上限、超上限和特殊字符输入；`paste` 通过剪贴板粘贴。
 - 长列表用 `collect_list`：按业务 ID 去重，`mode="scroll"` 用于无限滚动（连续 `settle_rounds` 轮无新 ID 判定到底），`mode="pages"` 用于翻页（跨页重复即记为 duplicates）。`reachedEnd` 为 false 表示轮数预算耗尽，按未完成处理。
 

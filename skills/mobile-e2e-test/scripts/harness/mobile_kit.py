@@ -127,17 +127,26 @@ def swipe_up(driver, fraction=0.6):
     return True
 
 
-def build_caps(target, auto_permissions=True, new_command_timeout=300):
-    """Appium capabilities for one configured target; the app is launched, never (re)installed here."""
+def build_caps(target, auto_permissions=True, new_command_timeout=300, command_timeout_ms=20000):
+    """Appium capabilities for one configured target; the app is launched, never (re)installed here.
+
+    command_timeout_ms bounds every command the Appium server forwards to the device, so a hung
+    page source or idle wait fails fast instead of blocking the session for minutes. Android skips
+    UiAutomator idle waits (animated apps never go idle; locate() polls instead) and matches the id
+    strategy against the literal resource-id, which is what React Native testID produces.
+    """
     caps = {"appium:udid": target["deviceId"], "appium:noReset": True, "appium:fullReset": False,
             "appium:newCommandTimeout": new_command_timeout}
     if target["platform"] == "android":
         caps.update({"platformName": "Android", "appium:automationName": "UiAutomator2",
-                     "appium:appPackage": target["appId"], "appium:autoGrantPermissions": auto_permissions})
+                     "appium:appPackage": target["appId"], "appium:autoGrantPermissions": auto_permissions,
+                     "appium:uiautomator2ServerReadTimeout": command_timeout_ms,
+                     "appium:settings": {"waitForIdleTimeout": 0, "disableIdLocatorAutocompletion": True}})
         keys = ("systemPort", "chromedriverPort", "mjpegServerPort")
     else:
         caps.update({"platformName": "iOS", "appium:automationName": "XCUITest",
-                     "appium:bundleId": target["appId"], "appium:autoAcceptAlerts": auto_permissions})
+                     "appium:bundleId": target["appId"], "appium:autoAcceptAlerts": auto_permissions,
+                     "appium:wdaConnectionTimeout": command_timeout_ms})
         keys = ("wdaLocalPort", "derivedDataPath", "mjpegServerPort")
         if not target.get("virtualDevice"):
             keys += ("xcodeOrgId", "xcodeSigningId", "updatedWDABundleId")

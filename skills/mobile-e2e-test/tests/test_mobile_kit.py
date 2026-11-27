@@ -58,6 +58,14 @@ class CapsTest(unittest.TestCase):
         self.assertTrue(caps["appium:noReset"])
         self.assertNotIn("appium:app", caps)
 
+    def test_android_caps_bound_each_command_and_skip_idle_waits(self):
+        target = {"platform": "android", "deviceId": "s1", "appId": "com.example", "appPath": "/a.apk"}
+        caps = mobile_kit.build_caps(target)
+        self.assertEqual(caps["appium:uiautomator2ServerReadTimeout"], 20000)
+        self.assertEqual(caps["appium:settings"], {"waitForIdleTimeout": 0, "disableIdLocatorAutocompletion": True})
+        tight = mobile_kit.build_caps(target, command_timeout_ms=8000)
+        self.assertEqual(tight["appium:uiautomator2ServerReadTimeout"], 8000)
+
     def test_ios_caps_include_wda_signing_only_on_physical_device(self):
         target = {"platform": "ios", "deviceId": "u1", "appId": "com.example", "appPath": "/a.ipa",
                   "wdaLocalPort": 8100, "derivedDataPath": "/wda", "xcodeOrgId": "T",
@@ -67,6 +75,8 @@ class CapsTest(unittest.TestCase):
         self.assertEqual(caps["appium:bundleId"], "com.example")
         self.assertEqual(caps["appium:xcodeOrgId"], "T")
         self.assertFalse(caps["appium:autoAcceptAlerts"])
+        self.assertEqual(caps["appium:wdaConnectionTimeout"], 20000)
+        self.assertNotIn("appium:settings", caps)
         simulator = mobile_kit.build_caps({**target, "virtualDevice": True}, auto_permissions=True)
         self.assertNotIn("appium:xcodeOrgId", simulator)
         self.assertTrue(simulator["appium:autoAcceptAlerts"])
