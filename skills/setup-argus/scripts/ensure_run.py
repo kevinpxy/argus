@@ -7,6 +7,7 @@ from pathlib import Path
 
 from bug_questions import DEFINITIONS as BUG_QUESTIONS, next_questions as next_bug_questions
 from config_schema import CASE_FORMATS, ConfigError, ROLE_PURPOSES, agent_settings, load_json, merge, write_json
+from publication_config import publication_configured, resolve_publication
 from discovery import host_agent_slots
 from workspace import auto_prune, configure, configure_session, workspace_paths
 
@@ -161,6 +162,7 @@ def effective(config):
     return {"requireHumanCaseReview": execution.get("requireHumanCaseReview", True),
             "parallelEnabled": execution.get("parallelEnabled", False),
             "deliveryMode": config["delivery"]["mode"],
+            "localFormat": config.get("bugPublisher", {}).get("localFormat"),
             "caseFormat": config.get("caseFormat", "xlsx")}
 
 
@@ -219,6 +221,8 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         else:
             guides.append({"id": key, "guide": option["guide"]})
     if stage in BUG_STAGES and "mode" not in project_entry.get("delivery", {}):
+        if "localFormat" in project_entry.get("bugPublisher", {}):
+            pending["local_format"] = project_entry["bugPublisher"]["localFormat"]
         bug = next_bug_questions({"schemaVersion": 1, "suggestedTableName": f"{project_id} Bug 记录",
                                   "answers": {k: v for k, v in pending.items() if k in BUG_QUESTIONS}})
         if bug["status"] == "AWAITING_USER":
@@ -226,6 +230,18 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         else:
             patches["project"] = merge(patches["project"], bug["projectOverrides"])
             consumed |= set(BUG_QUESTIONS)
+    if stage in BUG_STAGES and "mode" in project_entry.get("delivery", {}):
+        publisher = project_entry.get("bugPublisher", {})
+        if (project_entry["delivery"]["mode"] in {"local", "both"}
+                or publisher.get("tableAction") == "import"
+                or project_entry["delivery"].get("onFailure") == "local") and "localFormat" not in publisher:
+            definition = {"id": "local_format", **BUG_QUESTIONS["local_format"]}
+            if "local_format" in pending:
+                option = choose(definition, pending["local_format"])
+                patches["project"] = merge(patches["project"], {"bugPublisher": {"localFormat": option["value"]}})
+                consumed.add("local_format")
+            else:
+                questions.append(asked(definition))
     if patches["runtime"] or patches["project"]:
         configure(project, host, runtime_dir, {"schemaVersion": 1, **patches["runtime"]}, save=True,
                   state_dir=state_dir, project_overrides={"schemaVersion": 1, **patches["project"]},
@@ -248,6 +264,22 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id, case_format)
     run_config_hash = hashlib.sha256(snapshot.read_bytes()).hexdigest()
     manifest = write_manifest(snapshot.parent, run_id, project_id, run_config_hash, platform)
+    frozen = load_json(snapshot)
+    manifest_data = json.loads(manifest.read_text())
+    if reused and stage in BUG_STAGES:
+        publication = dict(manifest_data.get("publication", {}))
+        if not publication_configured(frozen) and "delivery" not in publication:
+            current = configure(project, host, runtime_dir, state_dir=state_dir, project_id=project_id)[0]
+            publication.update({key: current[key] for key in ("delivery", "bugPublisher")})
+        else:
+            selected_format = merge(project_entry, patches["project"]).get("bugPublisher", {}).get("localFormat")
+            publisher = publication.get("bugPublisher", frozen["config"].get("bugPublisher", {}))
+            if selected_format and "localFormat" not in publisher:
+                publication.setdefault("localFormat", selected_format)
+        if publication != manifest_data.get("publication", {}):
+            manifest_data["publication"] = publication
+            write_json(manifest, manifest_data)
+    config = resolve_publication(frozen, manifest_data)
     (snapshot.parent / "cases").mkdir(exist_ok=True, mode=0o700)
     report = {**base, "status": "READY", "runId": run_id, "runConfigPath": str(snapshot),
               "runConfigHash": run_config_hash, "manifestPath": str(manifest),

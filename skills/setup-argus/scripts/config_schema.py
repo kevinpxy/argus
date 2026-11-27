@@ -63,6 +63,8 @@ def project_settings(data):
             or publisher.get("method", "auto") not in {"auto", "mcp", "api", "cli", "browser", "webhook", "local"}
             or publisher.get("tableAction", "existing") not in {"create", "existing", "import"}):
         raise ConfigError("invalid bug table method or action")
+    if "localFormat" in publisher and publisher["localFormat"] not in ("xlsx", "csv"):
+        raise ConfigError("bugPublisher.localFormat must be one of xlsx, csv")
     if publisher.get("method") == "local" and delivery.get("mode", "online") in {"online", "both"}:
         raise ConfigError("local-only publisher cannot complete online delivery")
     return data

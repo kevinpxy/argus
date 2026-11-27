@@ -163,8 +163,12 @@ def inspect_run(run_dir: Path) -> dict:
         ("execution", ("execution",),
          f"按平台执行已发布脚本，失败先出诊断包，然后运行 {gate} execution",
          "skills/argus/SKILL.md#5-执行"),
+        ("delivery", ("delivery",),
+         f"将确认的产品缺陷（零缺陷也提交空列表）和本 run 汇总交 bug-reporter，按所选交付方式写入并读回，"
+         f"保存发布回执，再运行 {gate} delivery；发布失败仅恢复发布",
+         "skills/bug-reporter/SKILL.md"),
         ("report", ("report",),
-         f"有产品缺陷时按 bug-reporter 落表并读回，再写 report.md，然后运行 {gate} report",
+         f"从已读回的交付与执行事实写 report.md，然后运行 {gate} report",
          "skills/argus/references/report.md"),
     ):
         gaps = phase_gaps(run_dir, checks)

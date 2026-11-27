@@ -381,7 +381,7 @@ class ProjectNamingTests(unittest.TestCase):
             root = Path(directory)
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
             configure(root / "todo-app", "codex", **options, save=True, project_overrides={"schemaVersion": 1,
-                "delivery": {"mode": "local"}, "bugPublisher": {"method": "local"}})
+                "delivery": {"mode": "local"}, "bugPublisher": {"method": "local", "localFormat": "csv"}})
             run_id = str(uuid.uuid4())
             _, sources, _, snapshot = freeze_run(root / "todo-app", "codex", run_id, **options)
             summary = dict.fromkeys(("status", "scope", "coverage", "p0", "counts", "cleanup", "limitations"), "test")

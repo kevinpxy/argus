@@ -55,12 +55,26 @@ class OnlineBugTableTests(unittest.TestCase):
         result = ask(answers)
         self.assertEqual(ids(result), ["table_name", "local_format"])
         self.assertIn("建议名称：app Bug 记录", result["questions"][0]["question"])
-        self.assertEqual(result["choiceValues"]["local_format"], {"CSV": "csv", "Excel": "xlsx"})
+        self.assertEqual(result["choiceValues"]["local_format"], {"Excel（推荐）": "xlsx", "CSV": "csv"})
         result = ask({**answers, "table_name": "  回归缺陷  ", "local_format": "xlsx"})
         self.assertEqual(result["projectOverrides"]["delivery"], {"mode": "both", "requiresReadback": True, "onFailure": "stop"})
         publisher = result["projectOverrides"]["bugPublisher"]
         self.assertEqual((publisher["provider"], publisher["tableAction"], publisher["tableName"], publisher["localFormat"]),
                          ("wecom", "import", "回归缺陷", "xlsx"))
+
+    def test_local_format_is_single_choice_and_online_fallback_requires_it(self):
+        from config_schema import project_settings
+        for invalid in (["xlsx", "csv"], "xlsx,csv", "both"):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "invalid choice: local_format"):
+                    ask({"bug_destination": "local", "local_format": invalid})
+                with self.assertRaisesRegex(ValueError, "bugPublisher.localFormat"):
+                    project_settings({"schemaVersion": 1, "bugPublisher": {"localFormat": invalid}})
+        answers = {**ONLINE, "failure_policy": "local", "target_url": "https://example.com/t",
+                   "summary_location": "same_document", "evidence_policy": "links"}
+        self.assertEqual(ids(ask(answers)), ["local_format"])
+        result = ask({**answers, "local_format": "Excel（推荐）"})
+        self.assertEqual(result["projectOverrides"]["bugPublisher"]["localFormat"], "xlsx")
 
     def test_rejects_unknown_choices_and_bad_state(self):
         with self.assertRaisesRegex(ValueError, "^invalid choice: bug_destination$"):

@@ -9,7 +9,7 @@
 - bugPublisher.provider/method 分开选择。provider 可为 wecom、feishu 或其他平台标识；method 为 auto/mcp/api/cli/browser/webhook。本地模式用 provider=local、method=local。
 - delivery.onFailure：ask（默认）、local（已接受无权限时本地交付并保留待同步）、stop（停止发布保留证据）。权限错误时身份、目标和授权范围保持不变。
 
-设置只存本机私有配置。一次性回退在 manifest/publication 记录 requestedDelivery、acceptedDelivery、reason 与用户选择，冻结配置不变。both 要两边都验证；只完成本地时单列在线未完成，除非用户改为本地正式交付。
+项目设置保存在本机私有配置。本次运行的回退选择见[无权限或能力不可用](#无权限或能力不可用)。
 
 setup 阶段只按 [产物边界](../../setup-argus/references/full-setup.md#产物边界) 探测；建表、导入和发布都在测试后的发布阶段。
 
@@ -22,12 +22,19 @@ setup 阶段只按 [产物边界](../../setup-argus/references/full-setup.md#产
 | 已安装 CLI | 核对来源、版本、help、身份和结构化输出；缺 CLI 时用其他方式 |
 | 登录态浏览器 | 当前用户有网页权限时创建/编辑/导入，保存后重新读取单元格/记录和链接；本人也无权限则停止 |
 | 表格 Webhook/自动化 | 实际绑定“写表记录”动作，有字段映射、目标和可验证落表回执；接受请求或机器人消息成功不算表格写入 |
-| 本地 CSV | 配套脚本维护累计 Bug 表和运行汇总，见 [本地 CSV 脚本](#本地-csv-脚本) |
-| 本地 Excel | 宿主有表格工具时创建/维护 .xlsx，按对应 skill 验证内容与布局；不可用则如实提供 CSV，扩展名与真实格式一致 |
+| 本地 CSV | 配套脚本维护累计 Bug 表和运行汇总，见 [本地交付脚本](#本地交付脚本) |
+| 本地 Excel | 配套脚本使用 openpyxl 生成真实 .xlsx，含 Bug 列表与测试汇总两个工作表，并读回验证 |
 
 auto 只在已验证能力中选路由，各宿主预装的适配器不同。优先复用足够完成任务的连接器；其他方式分别标可用、待配置或不支持。
 
 企微场景若有 wecomcli-shared、wecomcli-smartsheet 等技能，按其实际指引检查身份和写入回退。应用 API/CLI 权限不足不等于网页用户无权限；替代通道仍需真实目标权限。
+
+## 执行后的发布回执
+
+本地交付由 `local_table.py` 写 `local-publish.json`。在线交付由执行写入的 Agent 保存以下材料，完成状态以 `phase_gate.py <runDir> --phase delivery` 为准。
+
+- 在本 run 的 `publish.json` 记录 `schemaVersion=1`、`runId`、`status=ONLINE_COMPLETED`、去重后的 `bugCount`，以及 `bugTable` 和 `runTable`。每张表记录实际链接 `url`、读回文件在 run 内的相对路径 `readbackRef` 和文件的 SHA-256 `readbackHash`。
+- 读回文件保存 `{runId, rows: [{recordId, values}]}`。从平台读取记录 ID 和字段值。零缺陷的 Bug 表取空数组；汇总表取本次的一行，在行上标明 `runId`，在 `values` 中保留实际读回的整数「测试bug数」。
 
 ## 新建、复用、导入
 
@@ -37,7 +44,7 @@ auto 只在已验证能力中选路由，各宿主预装的适配器不同。优
 - 标题简洁描述问题；操作步骤分行，包含复现所需前置条件。证据列只放可打开的截图附件或图片链接，XML、日志等留在内部证据。
 - 优先级用单选下拉 P0、P1、P2、P3，复用现有表时保留其已确认的选项和人工选择。
 - 列宽适度固定，长内容自动换行，行高随内容调整，保存后检查实际展示。
-- 新建表格或工作簿命名 `YYYYMMDD-功能名称`，功能名称取本次测试范围的简短名称。指纹、运行/用例关联、环境和状态放内部记录或测试汇总。
+- 新建在线表格命名 `YYYYMMDD-功能名称`，功能名称取本次测试范围的简短名称。指纹、运行/用例关联、环境和状态放内部记录或测试汇总。
 
 **测试汇总**列头及顺序固定为：测试功能概述、用例数、覆盖率、通过率、测试bug数、未执行或失败的用例、执行人、执行时间。每个 run 一行，runId、门禁和完整 JSON 事实留在内部回执。
 
@@ -58,11 +65,11 @@ import：先生成 CSV/Excel。可用浏览器且有权限时完成导入并核�
 
 区分未登录/认证失效、通道应用权限不足、目标无写权限、工具不支持、临时故障。权限错误直接进入下面的选择，业务数据只发往已授权目标。
 
-默认用阻塞问答提供“本地正式交付”“换可用在线方式”“停止发布”；已选 onFailure=local 时直接保存本地。问答按 [阻塞问答规范](../../setup-argus/references/interaction.md) 立即暂停整个发布/测试流程，等用户回答后再切换通道；所有适用结构化工具都不可用时，在最终消息保留选项并结束本轮。切换后保留失败原因、来源目标和待同步数据。
+默认用阻塞问答提供“本地正式交付”“换可用在线方式”“停止发布”；已选 onFailure=local 时直接保存本地。问答按 [阻塞问答规范](../../setup-argus/references/interaction.md) 立即暂停整个发布/测试流程，等用户回答后再切换通道；所有适用结构化工具都不可用时，在最终消息保留选项并结束本轮。本次转为本地交付时，在 `manifest.publication` 记录 `requestedDelivery`、`acceptedDelivery=local`、`reason`。需要用户选择时另存原始 `userChoice`，保留待同步数据。
 
 本地完成时在线仍为 NOT_CONFIRMED/pending。用户继续要求 online/both 时任务部分完成；用户接受本地正式交付时本地可完成，补同步单列。后续只恢复发布、按指纹查询，业务测试和已有行保持不变。
 
-## 本地 CSV 脚本
+## 本地交付脚本
 
 由 Agent 按本 run 事实生成私有输入 JSON，日期与功能名称取本 run 冻结值：
 
@@ -73,9 +80,8 @@ python3 <本Skill>/scripts/local_table.py --run-config <runConfigPath> --input <
 输入含 schemaVersion=1、runId、bugs（共享 Bug 契约数组，零缺陷传空数组）、summary。summary 保留 status、scope、coverage、p0、counts、cleanup、limitations，并提供 featureOverview、caseCount、executedCount、passedCount、incompleteCases（每项含 caseId、status）、executor、executedAt（带时区的 ISO 时间）。三个计数来自冻结用例与最终运行结果。计数关系、表头、去重、锁、BOM、公式注入防护和读回由脚本检查，报错时按信息修正输入；表头被改动时脚本保留原表并报告，迁移另行核对数据。
 
 - 累计数据在本机项目目录 tables/bugs.csv、tables/runs.csv，私有索引在同目录 bugs.meta.json、runs.meta.json。跨 run 同指纹更新原行，保留原编号、创建时间和人工优先级。
-- 本次交付副本是 `delivery/YYYYMMDD-功能名称-Bug列表.csv` 和 `delivery/YYYYMMDD-功能名称-测试汇总表.csv`，路径取回执的 bugDelivery 和 summaryDelivery，只含本 run 数据。报告交付副本路径，累计表只作历史。
-- 两个表之间中断时幂等重跑即可恢复。脚本输出哈希和行数，并写本 run 的 local-publish.json，与远端回执分开。退出 0 为 CSV 读回完成（CSV_READY），2 为阻断。
-- CSV 只是数据源。按表格工具生成并验证带优先级单选下拉、固定列宽和自动换行的 Excel 工作簿，之后才记 LOCAL_COMPLETED；doctor 的 LOCAL_NOT_VERIFIED 只表示未验证。用户编辑过的 .xlsx 保留原样，按可用工具维护。
-- 脚本接受 local/both 或 onFailure=local。用户本次同意一次性回退后才加 --fallback-approved，并在 manifest 记录选择。
+- 按 `bugPublisher.localFormat` 交付一种格式。CSV 的 Bug 明细和汇总各一份；Excel 使用 openpyxl，两个工作表在同一份工作簿。本地文件按[报告命名规则](../../argus/references/report.md#命名)命名。交付路径取 `local-publish.json` 的 `bugDelivery` 和 `summaryDelivery`。
+- 中断后用原输入重试。已有工作簿如有人工修改，保留原件并核对。脚本返回 `LOCAL_COMPLETED` 表示所选本地格式已读回；doctor 的 `LOCAL_NOT_VERIFIED` 表示尚待验证。
+- 复用本 run 的格式。历史 run 回退本地且仍缺格式时，记录用户单选结果到 `manifest.publication.localFormat`。仅在用户已接受本次回退时传 `--fallback-approved`。
 
 本地路径不是共享 URL。跨人共享另选导入/上传/在线通道并验权。

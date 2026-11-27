@@ -31,8 +31,8 @@
     "evidence_policy": {"header": "证据保存", "question": "在线记录如何附带截图、Trace 或日志？", "options": [
       {"value": "attachments", "label": "上传附件", "description": "验证附件权限并读回，上传失败时再询问替代方式。"},
       {"value": "links", "label": "可访问的证据链接", "description": "验证协作者能访问，不把本地路径当在线链接。"}]},
-    "local_format": {"header": "本地格式", "question": "Bug 和测试汇总的本地表格用什么格式？", "options": [
-      {"value": "csv", "label": "CSV", "description": "配套脚本直接支持，可用 Excel 或 Numbers 打开。"},
-      {"value": "xlsx", "label": "Excel", "description": "需要当前宿主具备工作簿生成和验证能力。"}]}
+    "local_format": {"header": "本地格式", "question": "Bug 和测试汇总的本地表格用哪一种格式？（单选）", "options": [
+      {"value": "xlsx", "label": "Excel（推荐）", "description": "生成并验证 Excel 工作簿。"},
+      {"value": "csv", "label": "CSV", "description": "可用 Excel 或 Numbers 打开。"}]}
   }
 }

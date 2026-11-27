@@ -88,6 +88,6 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 - 批准范围内的用例有真实断言；失败证据完整，重试成功仍记 flaky，矩阵完整且无污染。只执行外部用例时结论限于该基线，保留关联缺口与 partial 状态。
 - Git 状态与仓库生成文件没有本次带来的变化。
-- 确认的产品缺陷与运行汇总交 bug-reporter，按已选 local/online/both 记录并读回；在线交付的证据上传后协作者可访问，本地正式交付不强制在线发布。
+- execution 门禁通过后按[执行后的 Bug 与汇总交付](../argus/references/workflows.md#按终点交付)继续，独立调用也以 report 门禁通过为交付完成条件。
 - 未执行或发布未完成的部分明确标为阻断。
 - 临时认证状态只在个人受保护目录按生命周期清理；日志、报告及证据附件移除凭据和认证信息，脱敏不以目录权限代替。

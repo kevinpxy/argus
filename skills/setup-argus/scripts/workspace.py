@@ -144,11 +144,14 @@ def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=
     effective, sources, runtime_path = configure(project, host, runtime_dir, state_dir=state_dir, project_id=project_id)
     if case_format is not None:
         effective["caseFormat"] = case_format
+    saved = load_json(runtime_path) if runtime_path else {}
+    delivery_configured = "mode" in saved.get("projects", {}).get(project_id, {}).get("delivery", {})
     snapshot = Path(sources["projectDir"]) / "runs" / run_id / "argus-model.json"
     for directory in (snapshot.parent.parent, snapshot.parent):
         directory.mkdir(exist_ok=True, mode=0o700)
     write_json(snapshot, {"schemaVersion": 1, "runId": run_id, "host": host,
-                          "config": effective, "sources": sources, "sessionEffective": session or {}}, immutable=True)
+                          "config": effective, "sources": sources, "sessionEffective": session or {},
+                          "deliveryConfiguredAtFreeze": delivery_configured}, immutable=True)
     return effective, sources, runtime_path, snapshot
 
 

@@ -1,8 +1,8 @@
 # 阶段门禁与反绕过
 
-主流程顺序是 design → review → target → scripts/cases → execution → report，`next_step.py` 按此给出下一步；独立阶段按 [工作流组合](workflows.md) 选择必需门禁。
+主流程按 `next_step.py` 给出的下一步推进；独立调用见[入口与终点](workflows.md#选择入口与终点)。
 
-命令：`python3 <本目录>/../scripts/phase_gate.py <runDir> --phase <design|target|review|publish|scripts|cases|execution|report>`
+命令：`python3 <本目录>/../scripts/phase_gate.py <runDir> --phase <design|target|review|publish|scripts|cases|execution|delivery|report>`
 退出 0 = PASSED，退出 2 = BLOCKED 并输出缺口清单，按缺口逐条补齐过程证据后重跑。字段、文件、哈希和时间先后以脚本输出为准；本文只写脚本判断不了、需要 Agent 把握的部分。
 
 ## 目标冻结（第 4 阶段首次访问目标前）

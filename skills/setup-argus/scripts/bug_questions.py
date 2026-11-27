@@ -35,7 +35,7 @@ def next_questions(state):
         if not value:
             pending.append(key)
             return None
-        if value not in {o["value"] for o in DEFINITIONS[key]["options"]}:
+        if not isinstance(value, str) or value not in {o["value"] for o in DEFINITIONS[key]["options"]}:
             raise ConfigError("invalid choice: " + key)
         return value
 
@@ -73,7 +73,8 @@ def next_questions(state):
                 else:
                     pending.append("summary_url")
             publisher["evidencePolicy"] = choice("evidence_policy")
-    if destination in {"local", "both"} or publisher.get("tableAction") == "import":
+    if (destination in {"local", "both"} or publisher.get("tableAction") == "import"
+            or overrides["delivery"].get("onFailure") == "local"):
         publisher["localFormat"] = choice("local_format")
         if destination == "local":
             publisher.update(provider="local", method="local", tableAction="create", enabled=True)

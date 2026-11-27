@@ -107,6 +107,103 @@ class EnsureRunTests(unittest.TestCase):
         self.assertFalse(files["mysql-private.json"]["blocking"])
         self.assertFalse((self.project_dir / "mysql-private.json").exists())
 
+    def test_same_run_uses_first_explicit_publication_without_changing_snapshot(self):
+        _, design = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        snapshot = Path(design["runConfigPath"])
+        before = snapshot.read_bytes()
+        self.assertIs(json.loads(before)["deliveryConfiguredAtFreeze"], False)
+        code, execute = self.run_ensure("--stage", "execute", "--platform", "web", "--answers",
+            '{"human_case_review": "yes", "parallel_enabled": "no", "bug_destination": "local", "local_format": "xlsx"}')
+        self.assertEqual(code, 0, execute)
+        self.assertEqual(execute["runId"], design["runId"])
+        self.assertEqual(execute["effective"]["deliveryMode"], "local")
+        self.assertEqual(execute["effective"]["localFormat"], "xlsx")
+        self.assertEqual(snapshot.read_bytes(), before)
+        run_dir = snapshot.parent
+        data = {"schemaVersion": 1, "runId": execute["runId"], "bugs": [], "summary": {
+            "status": "passed", "scope": "full", "coverage": {}, "p0": {}, "counts": {},
+            "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 0,
+            "executedCount": 0, "passedCount": 0, "incompleteCases": [], "executor": "",
+            "executedAt": "2026-11-27T12:00:00+08:00"}}
+        inputs = self.root / "publication.json"
+        inputs.write_text(json.dumps(data))
+        scripts = Path(__file__).resolve().parents[2]
+        published = subprocess.run([sys.executable, str(scripts / "bug-reporter/scripts/local_table.py"),
+            "--run-config", str(snapshot), "--input", str(inputs), "--delivery-date", "20261127",
+            "--feature-name", "same-run"], text=True, capture_output=True)
+        self.assertEqual(published.returncode, 0, published.stdout + published.stderr)
+        self.assertEqual(json.loads(published.stdout)["format"], "xlsx")
+        (run_dir / "results.json").write_text(json.dumps({"bugs": []}))
+        gated = subprocess.run([sys.executable, str(scripts / "argus/scripts/phase_gate.py"),
+            str(run_dir), "--phase", "delivery", "--json"], text=True, capture_output=True)
+        self.assertEqual(gated.returncode, 0, gated.stdout + gated.stderr)
+        self.assertEqual(snapshot.read_bytes(), before)
+        manifest = json.loads(Path(execute["manifestPath"]).read_text())
+        self.assertEqual(manifest["publication"]["bugPublisher"]["localFormat"], "xlsx")
+        saved = json.loads(self.config.read_text())
+        saved["projects"]["app"]["bugPublisher"]["localFormat"] = "csv"
+        self.config.write_text(json.dumps(saved))
+        _, again = self.run_ensure("--stage", "publish")
+        self.assertEqual(json.loads(Path(again["manifestPath"]).read_text())["publication"], manifest["publication"])
+
+    def test_reused_snapshot_with_channel_picks_up_first_format(self):
+        self.run_ensure("--stage", "cases", "--config-only", "--answers",
+                        '{"model_mapping":"inherit","case_format":"xlsx"}')
+        saved = json.loads(self.config.read_text())
+        saved["projects"]["app"].update(delivery={"mode": "local"}, bugPublisher={"method": "local"})
+        self.config.write_text(json.dumps(saved))
+        _, design = self.run_ensure("--stage", "cases")
+        snapshot = Path(design["runConfigPath"])
+        before = snapshot.read_bytes()
+        _, prompt = self.run_ensure("--stage", "publish")
+        self.assertEqual(self.ids(prompt), ["local_format"])
+        _, configured = self.run_ensure("--stage", "publish", "--answers", '{"local_format":"csv"}')
+        self.assertEqual(configured["runId"], design["runId"])
+        _, resumed = self.run_ensure("--stage", "publish")
+        self.assertEqual(resumed["status"], "READY")
+        manifest = json.loads(Path(resumed["manifestPath"]).read_text())
+        self.assertEqual(manifest["publication"], {"localFormat": "csv"})
+        self.assertEqual(resumed["effective"]["localFormat"], "csv")
+        self.assertEqual(snapshot.read_bytes(), before)
+
+    def test_partial_setup_reuses_format_while_collecting_destination(self):
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        saved = json.loads(self.config.read_text())
+        saved["projects"]["app"]["bugPublisher"] = {"localFormat": "xlsx"}
+        self.config.write_text(json.dumps(saved))
+        _, report = self.run_ensure("--stage", "publish", "--answers", '{"bug_destination": "local"}')
+        self.assertEqual(report["status"], "READY", report)
+        self.assertEqual(json.loads(self.config.read_text())["projects"]["app"]["bugPublisher"]["localFormat"], "xlsx")
+
+    def test_saved_delivery_missing_format_asks_once_and_persists_single_choice(self):
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        for mode, publisher, fallback in (
+                ("local", {"method": "local"}, "ask"),
+                ("both", {"method": "cli", "targetUrl": "https://example.com/custom"}, "ask"),
+                ("online", {"method": "cli", "tableAction": "import"}, "ask"),
+                ("online", {"method": "cli"}, "local")):
+            with self.subTest(mode=mode, publisher=publisher, fallback=fallback):
+                saved = json.loads(self.config.read_text())
+                entry = saved["projects"]["app"]
+                entry.update(delivery={"mode": mode, "onFailure": fallback}, bugPublisher=publisher)
+                self.config.write_text(json.dumps(saved))
+                code, report = self.run_ensure("--stage", "publish", "--config-only")
+                self.assertEqual(self.ids(report), ["local_format"], report)
+                self.assertEqual([o["label"] for o in report["questions"][0]["options"]], ["Excel（推荐）", "CSV"])
+                for invalid in (["xlsx", "csv"], "xlsx,csv"):
+                    code, report = self.run_ensure("--stage", "publish", "--config-only", "--answers",
+                                                   json.dumps({"local_format": invalid}))
+                    self.assertEqual(code, 2, report)
+                code, report = self.run_ensure("--stage", "publish", "--config-only", "--answers",
+                                               '{"local_format": "Excel（推荐）"}')
+                self.assertEqual(report["status"], "CONFIGURED", report)
+                stored = json.loads(self.config.read_text())["projects"]["app"]["bugPublisher"]
+                self.assertEqual(stored, {**publisher, "localFormat": "xlsx"})
+                before = self.config.read_bytes()
+                code, report = self.run_ensure("--stage", "publish", "--config-only")
+                self.assertEqual(report["status"], "CONFIGURED", report)
+                self.assertEqual(self.config.read_bytes(), before)
+
     def test_config_only_saves_settings_without_creating_run(self):
         answers = json.dumps({"model_mapping": "inherit", "human_case_review": "yes", "parallel_enabled": "no",
                               "bug_destination": "local", "local_format": "CSV"})

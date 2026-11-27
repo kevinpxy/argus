@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Upsert private local CSV bug/run tables; no network or workbook dependency."""
+"""Upsert private bug/run tables and deliver the selected CSV or Excel format."""
 import argparse
 import csv
 import fcntl
@@ -9,7 +9,13 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import sys
+from zipfile import BadZipFile
+from xml.etree.ElementTree import ParseError
 from datetime import datetime, timezone
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus" / "scripts"))
+from publication_config import resolve_publication
 
 BUG_COLUMNS = {"number": "序号", "module": "模块", "title": "标题描述",
                "reproduction": "操作步骤", "evidence": "证据（截图）",
@@ -157,7 +163,100 @@ def delivery_csv(path, columns, rows):
             raise ValueError("delivery readback mismatch")
 
 
-def publish(run_config, data, fallback_approved=False, *, delivery_date, feature_name):
+def check_workbook_content(path, bug_rows, summary_rows):
+    from openpyxl import load_workbook
+    workbook = load_workbook(path)
+    try:
+        for name, columns, rows in (("Bug列表", BUG_COLUMNS, bug_rows), ("测试汇总表", RUN_COLUMNS, summary_rows)):
+            expected = [list(columns.values()), *[[row[key] or None for key in columns] for row in rows]]
+            if name not in workbook.sheetnames or [list(row) for row in workbook[name].values] != expected:
+                raise ValueError("workbook content differs; preserve and review")
+    finally:
+        workbook.close()
+
+
+def delivery_xlsx(path, bug_rows, summary_rows):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment
+    from openpyxl.worksheet.datavalidation import DataValidation
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for name, columns, rows in (("Bug列表", BUG_COLUMNS, bug_rows), ("测试汇总表", RUN_COLUMNS, summary_rows)):
+        sheet = workbook.create_sheet(name)
+        sheet.append(list(columns.values()))
+        for row in rows:
+            sheet.append([row[key] for key in columns])
+        for column in sheet.columns:
+            sheet.column_dimensions[column[0].column_letter].width = 24
+            for value in column:
+                value.alignment = Alignment(wrap_text=True, vertical="top")
+        if columns == BUG_COLUMNS:
+            validation = DataValidation(type="list", formula1='"P0,P1,P2,P3"', allow_blank=True)
+            sheet.add_data_validation(validation)
+            validation.add("H2:H1048576")
+        sheet.freeze_panes = "A2"
+    fd, temporary = tempfile.mkstemp(suffix=".xlsx", dir=path.parent)
+    os.close(fd)
+    try:
+        workbook.save(temporary)
+        check_workbook_content(temporary, bug_rows, summary_rows)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def validate_receipt(receipt, run_config, local_format=None):
+    """Validate actual delivery files before accepting local completion."""
+    snapshot = json.loads(run_config.read_text())
+    manifest_path = run_config.parent / "manifest.json"
+    config = resolve_publication(snapshot, json.loads(manifest_path.read_text()) if manifest_path.exists() else {})
+    frozen_format = config.get("bugPublisher", {}).get("localFormat")
+    if frozen_format and local_format and frozen_format != local_format:
+        raise ValueError("local format differs from frozen choice")
+    selected = frozen_format or local_format
+    if receipt.get("status") == "CSV_READY":
+        raise ValueError("旧 CSV_READY 回执只验证了 CSV；用本 run 原交付输入重新运行 local_table.py")
+    if (receipt.get("schemaVersion") != 1 or receipt.get("runId") != snapshot["runId"]
+            or receipt.get("status") != "LOCAL_COMPLETED" or receipt.get("format") != selected
+            or selected not in {"csv", "xlsx"}):
+        raise ValueError("invalid local delivery receipt")
+    for key, columns, count in (("bugDelivery", BUG_COLUMNS, receipt.get("deliveryBugRows")),
+                                 ("summaryDelivery", RUN_COLUMNS, receipt.get("deliveryRunRows"))):
+        path = Path(receipt[key])
+        if (path.resolve().parent != run_config.resolve().parent / "delivery"
+                or path.suffix != "." + selected or not path.is_file()
+                or type(count) is not int or count < 0
+                or (key == "summaryDelivery" and count != 1)
+                or receipt.get("deliveryHashes", {}).get(path.name) != hashlib.sha256(path.read_bytes()).hexdigest()):
+            raise ValueError("invalid local delivery file or hash")
+        if selected == "csv":
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.reader(stream))
+        else:
+            from openpyxl import load_workbook
+            workbook = load_workbook(path)
+            try:
+                sheet = workbook["Bug列表" if columns == BUG_COLUMNS else "测试汇总表"]
+                rows = list(sheet.values)
+                if columns == BUG_COLUMNS and not any(
+                        rule.type == "list" and rule.formula1 == '"P0,P1,P2,P3"'
+                        and "H2" in rule.sqref for rule in sheet.data_validations.dataValidation):
+                    raise ValueError("missing priority dropdown")
+                if any(not sheet.column_dimensions[column[0].column_letter].width for column in sheet.columns):
+                    raise ValueError("missing column widths")
+                if any(not value.alignment.wrap_text for row in sheet for value in row):
+                    raise ValueError("missing automatic wrapping")
+            finally:
+                workbook.close()
+        if (not rows or list(rows[0]) != list(columns.values()) or len(rows) != count + 1
+                or any(len(row) != len(columns) for row in rows)):
+            raise ValueError("invalid delivery headers or row count")
+        if columns == RUN_COLUMNS and str(rows[1][4]) != str(receipt.get("deliveryBugRows")):
+            raise ValueError("summary bug count differs from receipt")
+    return receipt
+
+
+def publish(run_config, data, fallback_approved=False, *, delivery_date, feature_name, local_format=None):
     try:
         if not isinstance(delivery_date, str) or not re.fullmatch(r"[0-9]{8}", delivery_date):
             raise ValueError("invalid delivery date")
@@ -189,8 +288,19 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
             or not table_dir.is_relative_to(state) or not expected.is_relative_to(state)
             or any((parent / ".git").exists() for parent in [table_dir, *table_dir.parents, expected.parent])):
         raise ValueError("tables must stay in the private scope outside Git repositories")
-    delivery = snapshot["config"]["delivery"]
-    if delivery["mode"] not in {"local", "both"} and delivery.get("onFailure", "ask") != "local" and not fallback_approved:
+    manifest_path = run_config.parent / "manifest.json"
+    config = resolve_publication(snapshot, json.loads(manifest_path.read_text()) if manifest_path.exists() else {})
+    delivery = config["delivery"]
+    selected_format = config.get("bugPublisher", {}).get("localFormat")
+    if selected_format and local_format and selected_format != local_format:
+        raise ValueError("local format differs from frozen choice")
+    local_format = selected_format or local_format
+    if local_format not in {"csv", "xlsx"}:
+        raise ValueError("unsupported local format")
+    if local_format == "xlsx":
+        import openpyxl  # Check workbook support before updating cumulative tables.
+    if (delivery["mode"] not in {"local", "both"} and delivery.get("onFailure", "ask") != "local"
+            and config.get("bugPublisher", {}).get("tableAction") != "import" and not fallback_approved):
         raise ValueError("local fallback has not been selected")
     summary = data["summary"]
     if not isinstance(summary, dict) or not {"status", "scope", "coverage", "p0", "counts", "cleanup", "limitations",
@@ -222,6 +332,9 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
         if not isinstance(bug["caseIds"], list) or not bug["caseIds"] or any(not isinstance(cid, str) or not cid for cid in bug["caseIds"]):
             raise ValueError("bug case IDs must be a nonempty string list")
         fingerprints.add(bug["fingerprint"])
+    delivery_dir = run_config.resolve().parent / "delivery"
+    if delivery_dir.is_symlink() or delivery_dir.resolve().parent != run_config.resolve().parent:
+        raise ValueError("delivery directory must stay inside the private run")
     now = datetime.now(timezone.utc).isoformat()
     table_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     bug_path, run_path = table_dir / "bugs.csv", table_dir / "runs.csv"
@@ -273,13 +386,27 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
         write_runs(run_path, runs_metadata_path, runs)
         delivery_dir = run_config.resolve().parent / "delivery"
         delivery_dir.mkdir(mode=0o700, exist_ok=True)
-        bug_delivery = delivery_dir / f"{delivery_date}-{feature_name}-Bug列表.csv"
-        summary_delivery = delivery_dir / f"{delivery_date}-{feature_name}-测试汇总表.csv"
-        delivery_csv(bug_delivery, BUG_COLUMNS, [existing[bug["fingerprint"]] for bug in bugs])
-        delivery_csv(summary_delivery, RUN_COLUMNS, [runs[run_id]])
-        receipt = {"schemaVersion": 1, "runId": run_id, "status": "CSV_READY", "onlineStatus": "NOT_CONFIRMED",
+        bug_delivery = delivery_dir / f"{delivery_date}-{feature_name}-Bug列表.{local_format}"
+        summary_delivery = delivery_dir / f"{delivery_date}-{feature_name}-测试汇总表.{local_format}"
+        if local_format == "csv":
+            delivery_csv(bug_delivery, BUG_COLUMNS, [existing[bug["fingerprint"]] for bug in bugs])
+            delivery_csv(summary_delivery, RUN_COLUMNS, [runs[run_id]])
+        else:
+            bug_delivery = summary_delivery = delivery_dir / f"{delivery_date}-{feature_name}-测试报告.xlsx"
+            expected_bugs = [existing[bug["fingerprint"]] for bug in bugs]
+            previous_path = run_config.resolve().parent / "local-publish.json"
+            previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
+            if (bug_delivery.exists() and previous.get("deliveryHashes", {}).get(bug_delivery.name)
+                    != hashlib.sha256(bug_delivery.read_bytes()).hexdigest()):
+                check_workbook_content(bug_delivery, expected_bugs, [runs[run_id]])
+            else:
+                delivery_xlsx(bug_delivery, expected_bugs, [runs[run_id]])
+        receipt = {"schemaVersion": 1, "runId": run_id, "status": "LOCAL_COMPLETED", "format": local_format, "onlineStatus": "NOT_CONFIRMED",
                    "bugTable": str(bug_path), "runTable": str(run_path), "bugDelivery": str(bug_delivery), "summaryDelivery": str(summary_delivery), "bugRows": len(existing), "runRows": len(runs),
+                   "deliveryBugRows": len(bugs), "deliveryRunRows": 1,
+                   "deliveryHashes": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [bug_delivery, summary_delivery]},
                    "hashes": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [bug_path, run_path]}}
+        validate_receipt(receipt, run_config, local_format)
         receipt_path = run_config.resolve().parent / "local-publish.json"
         fd, temporary = tempfile.mkstemp(prefix=".local-publish.", dir=receipt_path.parent)
         try:
@@ -299,13 +426,14 @@ def main():
     p.add_argument("--input", type=Path, required=True, help="schemaVersion/runId/bugs/summary JSON")
     p.add_argument("--delivery-date", required=True, help="Frozen delivery date YYYYMMDD")
     p.add_argument("--feature-name", required=True, help="Frozen feature name for this run")
+    p.add_argument("--local-format", choices=("csv", "xlsx"), help="Explicit fallback choice when the frozen config has no local format")
     p.add_argument("--fallback-approved", action="store_true", help="Use only after the user selected local fallback for this run")
     args = p.parse_args()
     try:
-        result = publish(args.run_config, json.loads(args.input.read_text()), args.fallback_approved, delivery_date=args.delivery_date, feature_name=args.feature_name)
+        result = publish(args.run_config, json.loads(args.input.read_text()), args.fallback_approved, delivery_date=args.delivery_date, feature_name=args.feature_name, local_format=args.local_format)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, OSError, ImportError, BadZipFile, ParseError, EOFError) as exc:
         print(json.dumps({"schemaVersion": 1, "status": "BLOCKED", "errorType": type(exc).__name__}))
         return 2
 

@@ -83,7 +83,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 
 ## 8. 核对结果与交付
 
-- 通过 bug-reporter 记录缺陷，并回读所选 Bug 表和 run 汇总。覆盖率以 execution 门禁为准，不另写脚本。
+- 运行 `phase_gate.py <runDir> --phase execution` 核对覆盖率。通过后按[执行后的 Bug 与汇总交付](../argus/references/workflows.md#按终点交付)继续，独立调用也以 report 门禁通过为交付完成条件。
 - 按平台和设备分别报告。`both` 中任一侧 BLOCKED，合并结果即为 BLOCKED。
 
 ## 完成条件

@@ -35,7 +35,7 @@ ensure-run 只返回当前阶段缺的问题，依赖上一轮的问题放到后
 
 **模型自定义。** 选「逐角色自定义」后 ensure-run 返回 `guides`，按 [自定义映射](models.md#自定义映射) 提问，用 `host_config.py save --overrides` 保存后重跑 ensure-run。
 
-**Bug 记录通道。** 问卷由 [bug-questions.json](bug-questions.json) 定义、`bug_questions.py` 逐层展开，含义见 [通道规范](../../bug-reporter/references/channels.md)。向用户显示表格平台名，技术通道留在内部配置。问卷完成只代表选项已收集，通道仍为 NOT_VERIFIED，发布阶段才检查所选平台的 CLI、身份、权限与读回。
+**Bug 记录通道。** 复用 setup 已选格式；首次需要本地表格且缺格式时，请用户单选。问卷由 [bug-questions.json](bug-questions.json) 定义、`bug_questions.py` 逐层展开，含义见 [通道规范](../../bug-reporter/references/channels.md)。向用户显示表格平台名，技术通道留在内部配置。问卷完成只代表选项已收集，通道仍为 NOT_VERIFIED，发布阶段才检查所选平台的 CLI、身份、权限与读回。
 
 **私有文件。** 测试目标和账号密码由用户在 [Web 私有配置](storage.md#web-私有配置) 等本机文件中填写，只问是否已填好。默认答案只来自 Argus 保存的配置，项目的 Playwright 配置、`.env` 和共享账号都不算。
 

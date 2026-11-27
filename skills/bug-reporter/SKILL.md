@@ -1,13 +1,13 @@
 ---
 name: bug-reporter
-description: Records reproducible bugs in user-selected online or local tables using connectors, APIs, CLIs, browsers or verified table webhooks. Use for bug-table creation, failure triage, deduplication or permission fallback.
+description: Publishes test summaries and confirmed bugs to the selected table. Use when an E2E run finishes, a bug table needs creation, bugs need triage or deduplication, or publication needs recovery.
 ---
 
 # Bug 记录与交付
 
 目标是把确认的产品缺陷和每次测试汇总写进用户选定的在线或本地表格，并读回证明已落表。通用规则在 [共享契约](../argus/references/contracts.md)，文件位置在 [私有工作区](../setup-argus/references/storage.md)，表格列、通道与回退在 [表格通道与回退](references/channels.md)，用到哪条读哪节。
 
-输入是失败 attempts、复现证据、来源版本和本机选择的目标/方式。配置、表格和恢复记录都在仓库外；本地表格是正式交付选项，与在线同级。
+执行后读取本 run 的结果和来源版本。单独登记缺陷时带上失败 attempt 和复现证据。全部通过的 run 从第 3 步开始。配置、表格和恢复记录都在仓库外；本地表格是正式交付选项，与在线同级。
 
 ## 1. 分类并复现失败
 
@@ -36,7 +36,7 @@ description: Records reproducible bugs in user-selected online or local tables u
 - 按目标+指纹单写入者串行查重、增改、上传附件、回读。
 - CLI 用参数数组及受保护输入，API 按真实协议，浏览器用本人真实权限。
 - 超时先查再重试。Webhook 接受请求/机器人消息不算落表。
-- 保存目标、内容哈希、时间和记录回执，面向用户输出可打开链接。
+- 在线写入后按[发布回执](references/channels.md#执行后的发布回执)保存读回证据，向用户提供表格链接。
 
 ## 6. 按所选策略处理权限失败
 
@@ -45,15 +45,13 @@ description: Records reproducible bugs in user-selected online or local tables u
 
 ## 7. 生成并验证本地表格
 
-- 本地 CSV 调用配套 local_table.py，以指纹维护累计 Bug 表、以 runId 维护汇总；传入本 run 已冻结的 `--delivery-date`（YYYYMMDD）和 `--feature-name`，生成本次 Bug 列表与测试汇总表交付副本。报告交付副本路径，不把累计表路径冒充本次交付。
-- 按通道规范生成并验证带优先级下拉的 Excel 工作簿；CSV 只是数据源，正式交付是验证过的工作簿。所选本地交付物回读及字段验证通过后才标 LOCAL_COMPLETED。
-- Excel 按可用表格工具生成验证，不伪造扩展名。
+- 按[本地交付脚本](references/channels.md#本地交付脚本)生成所选表格，向用户提供回执里的本次交付路径。
 - 保留人工状态/优先级。表头变更先报告，不清空重建。
 
 ## 8. 写入每次测试的汇总
 
 - 每次测试都按 [表格通道与回退](references/channels.md) 的 8 列模板写所选目标的测试汇总。完整 JSON/报告仍保留范围/版本、覆盖/P0、状态计数、未测项、Bug 链接和清理。
-- 零 Bug 不造缺陷行。
+- 零 Bug 时提交空缺陷列表。
 - 在线写远端汇总，本地写 runs 表。证据真实可访问，私有路径不当共享 URL。
 
 ## 完成条件

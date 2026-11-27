@@ -60,7 +60,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 ## 5. 执行
 
-按 `manifest.platforms` 读 [web-e2e-test](../web-e2e-test/SKILL.md) 或 [mobile-e2e-test](../mobile-e2e-test/SKILL.md) 执行。移动端只支持本地真机。
+按[执行前置](references/workflows.md#前置补齐与复用)复用本 run 的 setup，再按 `manifest.platforms` 读 [web-e2e-test](../web-e2e-test/SKILL.md) 或 [mobile-e2e-test](../mobile-e2e-test/SKILL.md) 执行。移动端只支持本地真机。
 
 - 定位器只来自本 run 地图或当场探针。
 - `retries=0`。首次失败即停，出诊断包，只定向重跑该用例。规则见 [重试纪律](references/gates.md#重试纪律第-5-阶段每次失败后)。
@@ -70,7 +70,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 ## 6. 记录 Bug
 
-按 [bug-reporter](../bug-reporter/SKILL.md) 分类、查重、写入并读回所选表格。发布失败只恢复发布，不重跑业务。
+按 [bug-reporter](../bug-reporter/SKILL.md) 写入并读回本次测试汇总。有产品缺陷时分类、查重并写入明细。发布失败只恢复发布。
 
 ## 7. 非功能测试（已选才做）
 
