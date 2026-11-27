@@ -2,10 +2,11 @@
 """Point an Android device at the run's proxy, switch its network, and restore it; every change is read back.
 
 Usage:
-  python3 devicenet.py set-proxy   <mobile-private.json> <runDir> --device <id> --user-consented
+  python3 devicenet.py set-proxy   <mobile-private.json> <runDir> --device <id> --user-consented [--system-ca]
   python3 devicenet.py clear-proxy <mobile-private.json> <runDir> --device <id> --user-consented
   python3 devicenet.py network     <mobile-private.json> <runDir> --device <id> --mode online|offline|airplane --user-consented
-set-proxy adds network-observe / network-fault to <runDir>/capabilities.json only when the readback matches and
+set-proxy verifies proxy liveness and Android 7+ APK user CA trust (for HTTPS targets), then adds
+network-observe / network-fault to <runDir>/capabilities.json only when the readback matches and
 proxy.caInstalled is true; clear-proxy restores the recorded previous value and removes them.
 iOS proxy and network switches are manual (status MANUAL).
 """
@@ -15,8 +16,12 @@ from pathlib import Path
 import subprocess
 import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
+SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS))
+sys.path.insert(0, str(SCRIPTS.parents[1] / "argus/scripts"))
 from common import write_json_atomic  # noqa: E402
+from netproxy import tcp_reachable  # noqa: E402
+from probe import FIND, find_aapt, inspect_android_apk_tls  # noqa: E402
 
 NETWORK_CAPS = ("network-fault", "network-observe")
 RECORD = "evidence/network/device-proxy.json"
@@ -46,10 +51,23 @@ def update_capabilities(run_dir, add):
     write_json_atomic(path, {"available": sorted(available)})
 
 
-def set_proxy(run_dir, target, proxy, shell):
+def set_proxy(run_dir, target, proxy, shell, *, tcp_check=None, service_url=None, system_ca=False, aapt=FIND):
     if target["platform"] != "android":
         return MANUAL
+    if not isinstance(proxy, dict) or not proxy.get("host") or not proxy.get("port"):
+        update_capabilities(run_dir, False)
+        return {"status": "BLOCKED", "reason": "proxy not configured in mobile-private.json"}
     device, wanted = target["deviceId"], f"{proxy['host']}:{proxy['port']}"
+    if tcp_check is not None and not tcp_check(proxy["host"], proxy["port"]):
+        update_capabilities(run_dir, False)
+        return {"status": "BLOCKED", "reason": f"proxy {wanted} is not listening; start it with netproxy.py start"}
+    apk_tls = None
+    if service_url and target.get("appPath") and not system_ca:
+        resolved_aapt = find_aapt() if aapt is FIND else aapt
+        apk_tls = inspect_android_apk_tls(target["appPath"], service_url, shell, resolved_aapt)
+        if apk_tls["trustsUserCa"] is False:
+            update_capabilities(run_dir, False)
+            return {"status": "BLOCKED", "reason": apk_tls["reason"], "apkTls": apk_tls}
     record_path = Path(run_dir) / RECORD
     previous = json.loads(record_path.read_text())["previous"] if record_path.is_file() else read_proxy(shell, device)
     adb(shell, device, "settings put global http_proxy " + wanted)
@@ -59,9 +77,14 @@ def set_proxy(run_dir, target, proxy, shell):
     if readback != wanted:
         update_capabilities(run_dir, False)
         return {"status": "BLOCKED", "reason": "proxy readback differs from the requested value"}
-    update_capabilities(run_dir, proxy["caInstalled"] is True)
-    warnings = [] if proxy["caInstalled"] else ["CA certificate not installed: HTTPS traffic is not observable"]
-    return {"status": "SET", "readback": readback, "warnings": warnings}
+    enabled = proxy["caInstalled"] is True
+    update_capabilities(run_dir, enabled)
+    warnings = [] if enabled else ["CA certificate not installed: HTTPS traffic is not observable"]
+    report = {"status": "SET", "readback": readback, "warnings": warnings,
+              "capabilities": list(NETWORK_CAPS) if enabled else []}
+    if apk_tls is not None:
+        report["apkTls"] = apk_tls
+    return report
 
 
 def clear_proxy(run_dir, target, shell):
@@ -86,7 +109,7 @@ def network(target, mode, shell):
     return {"status": "SET", "mode": mode}
 
 
-def main(argv=None, shell=shell_run):
+def main(argv=None, shell=shell_run, tcp_check=tcp_reachable, aapt=FIND):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("set-proxy", "clear-proxy", "network"))
     parser.add_argument("config", type=Path)
@@ -94,6 +117,8 @@ def main(argv=None, shell=shell_run):
     parser.add_argument("--device", required=True)
     parser.add_argument("--mode", choices=sorted(MODES))
     parser.add_argument("--user-consented", action="store_true", help="the user approved this device change")
+    parser.add_argument("--system-ca", action="store_true",
+                        help="confirm mitmproxy CA is installed in Android system store (rooted device)")
     args = parser.parse_args(argv)
     if not args.user_consented:
         report = {"status": "BLOCKED", "reason": "device network changes need user consent (--user-consented)"}
@@ -101,7 +126,10 @@ def main(argv=None, shell=shell_run):
         private = json.loads(args.config.read_text())
         target = next(t for t in private["targets"] if t["deviceId"] == args.device)
         if args.command == "set-proxy":
-            report = set_proxy(args.run_dir, target, private["proxy"], shell)
+            service_url = (private.get("service") or {}).get("baseUrl")
+            report = set_proxy(args.run_dir, target, private.get("proxy"), shell,
+                               tcp_check=tcp_check, service_url=service_url,
+                               system_ca=args.system_ca, aapt=aapt)
         elif args.command == "clear-proxy":
             report = clear_proxy(args.run_dir, target, shell)
         else:

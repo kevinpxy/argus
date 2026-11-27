@@ -15,9 +15,22 @@ RULES = {
     "faults": [
         {"match": {"host": "api.example.test", "path": "/v1/items"}, "cases": ["C-2"], "status": 503, "body": "busy"},
         {"match": {"host": "api.example.test", "path": "/v1/items/\\d+"}, "cases": ["C-3"], "delayMs": 2000},
+        {"match": {"host": "api.example.test", "path": "/v1/items"}, "cases": ["C-4"], "onRequests": [1], "status": 503},
+        {"match": {"host": "api.example.test", "path": "/v1/items"}, "cases": ["C-5"], "onRequests": [2], "status": 500},
     ],
     "redact": {"keys": ["memberNo"], "patterns": ["SN-\\d+"]},
 }
+
+FAKE_MITMDUMP = """#!{python}
+import signal, sys, time
+print("fake mitmdump started:", " ".join(sys.argv[1:]), flush=True)
+if {fail}:
+    print("startup failed", flush=True)
+    sys.exit(1)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+while True:
+    time.sleep(0.1)
+"""
 
 
 def exchange(**overrides):
@@ -37,6 +50,12 @@ class NetproxyTest(unittest.TestCase):
         (self.run_dir / "network-rules.json").write_text(json.dumps(RULES))
         self.rules = netproxy.load_rules(self.run_dir / "network-rules.json")
 
+    def fake_mitmdump(self, fail=False):
+        path = self.run_dir / ("mitmdump-fail" if fail else "mitmdump-ok")
+        path.write_text(FAKE_MITMDUMP.format(python=sys.executable, fail=fail))
+        path.chmod(0o755)
+        return path
+
     def test_rules_reject_fault_without_case_scope_or_effect(self):
         bad = dict(RULES, faults=[{"match": {"host": "h", "path": "/"}, "status": 500}])
         path = self.run_dir / "bad.json"
@@ -46,12 +65,50 @@ class NetproxyTest(unittest.TestCase):
         path.write_text(json.dumps(dict(RULES, faults=[{"match": {"host": "h", "path": "/"}, "cases": ["C"]}])))
         with self.assertRaisesRegex(ValueError, "faults\\[0\\]: exactly one of"):
             netproxy.load_rules(path)
+        for bad_reqs in ([], [0], ["1"]):
+            path.write_text(json.dumps(dict(RULES, faults=[
+                {"match": {"host": "h", "path": "/"}, "cases": ["C"], "status": 503, "onRequests": bad_reqs}])))
+            with self.assertRaisesRegex(ValueError, "faults\\[0\\].onRequests"):
+                netproxy.load_rules(path)
 
     def test_fault_applies_only_to_listed_case_and_full_path_match(self):
         self.assertEqual(netproxy.fault_for(self.rules, "C-2", "GET", "api.example.test", "/v1/items")["status"], 503)
         self.assertIsNone(netproxy.fault_for(self.rules, "C-1", "GET", "api.example.test", "/v1/items"))
         self.assertIsNone(netproxy.fault_for(self.rules, "C-2", "GET", "api.example.test", "/v1/items/extra"))
         self.assertEqual(netproxy.fault_for(self.rules, "C-3", "POST", "api.example.test", "/v1/items/7")["delayMs"], 2000)
+
+    def test_fault_on_requests_supports_fail_then_recover_and_succeed_then_fail(self):
+        counts_retry = {}
+        first = netproxy.fault_for(self.rules, "C-4", "GET", "api.example.test", "/v1/items", counts_retry)
+        second = netproxy.fault_for(self.rules, "C-4", "GET", "api.example.test", "/v1/items", counts_retry)
+        self.assertEqual(first["status"], 503)
+        self.assertIsNone(second)
+
+        counts_second = {}
+        first = netproxy.fault_for(self.rules, "C-5", "GET", "api.example.test", "/v1/items", counts_second)
+        second = netproxy.fault_for(self.rules, "C-5", "GET", "api.example.test", "/v1/items", counts_second)
+        third = netproxy.fault_for(self.rules, "C-5", "GET", "api.example.test", "/v1/items", counts_second)
+        self.assertIsNone(first)
+        self.assertEqual(second["status"], 500)
+        self.assertIsNone(third)
+
+    def test_addon_resets_request_counts_when_case_marker_changes(self):
+        addon = netproxy.ArgusNetwork()
+        addon.run_dir = self.run_dir
+        addon.rules = self.rules
+        addon._last_marker = ("", None)
+        addon._case_counts = {("api.example.test", "/v1/items", ""): 2}
+        marker = self.run_dir / "evidence/network/current-case"
+        marker.parent.mkdir(parents=True)
+        marker.write_text("C-4")
+        self.assertEqual(addon._active_case(), "C-4")
+        self.assertEqual(addon._case_counts, {})
+        addon._case_counts[("api.example.test", "/v1/items", "")] = 1
+        self.assertEqual(addon._active_case(), "C-4")
+        self.assertEqual(addon._case_counts[("api.example.test", "/v1/items", "")], 1)
+        marker.write_text("")
+        self.assertEqual(addon._active_case(), "")
+        self.assertEqual(addon._case_counts, {})
 
     def test_redaction_covers_default_and_configured_keys_and_patterns(self):
         clean = netproxy.redact(exchange(), self.rules["redact"])
@@ -61,18 +118,20 @@ class NetproxyTest(unittest.TestCase):
         self.assertEqual(clean["query"]["page"], "1")
         self.assertEqual(clean["requestHeaders"]["Accept"], "json")
 
-    def test_record_and_summary_by_case(self):
+    def test_record_and_summary_by_case_including_tls_errors(self):
         netproxy.record(self.run_dir, self.rules, "C-1", exchange())
         netproxy.record(self.run_dir, self.rules, "C-1", exchange(query={"page": "2"}, startedAt=101.0, endedAt=101.5))
         netproxy.record(self.run_dir, self.rules, "C-1", exchange(path="/v1/other"))
         netproxy.record(self.run_dir, self.rules, "", exchange())
+        netproxy.record_tls_error(self.run_dir, "C-1", "api.example.test", "certificate unknown")
         lines = (self.run_dir / "evidence/network/C-1.jsonl").read_text().splitlines()
-        self.assertEqual(len(lines), 3)
+        self.assertEqual(len(lines), 4)
         self.assertNotIn("abc", "".join(lines))
         summary = netproxy.summary(self.run_dir, "C-1")
         self.assertEqual(summary["list"]["count"], 2)
         self.assertEqual(summary["list"]["durationsMs"], [250, 500])
         self.assertEqual([q["page"] for q in summary["list"]["queries"]], ["1", "2"])
+        self.assertEqual(summary["_tlsErrors"], [{"host": "api.example.test", "error": "certificate unknown"}])
         self.assertTrue((self.run_dir / "evidence/network/_unassigned.jsonl").is_file())
 
     def test_summary_cli(self):
@@ -87,6 +146,53 @@ class NetproxyTest(unittest.TestCase):
         (self.run_dir / "evidence/network").mkdir(parents=True)
         (self.run_dir / "evidence/network/current-case").write_text("C-9")
         self.assertEqual(netproxy.current_case(self.run_dir), "C-9")
+
+    def test_start_and_stop_lifecycle_and_blockers(self):
+        config = self.run_dir / "mobile-private.json"
+        config.write_text(json.dumps({"proxy": {"host": "127.0.0.1", "port": 18080, "caInstalled": True}}))
+
+        # Missing network-rules.json blocks before spawning.
+        (self.run_dir / "network-rules.json").unlink()
+        code, report = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump()), check_tcp=lambda *_: False)
+        self.assertEqual((code, report["status"]), (2, "BLOCKED"))
+        self.assertIn("network-rules.json", report["reason"])
+        (self.run_dir / "network-rules.json").write_text(json.dumps(RULES))
+
+        # Port occupied by unknown process blocks.
+        code, report = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump()), check_tcp=lambda *_: True)
+        self.assertEqual((code, report["status"]), (2, "BLOCKED"))
+        self.assertIn("already in use", report["reason"])
+
+        # Missing binary blocks.
+        code, report = netproxy.start(config, self.run_dir, binary=str(self.run_dir / "missing"), check_tcp=lambda *_: False)
+        self.assertEqual((code, report["status"]), (2, "BLOCKED"))
+        self.assertIn("mitmdump not found", report["reason"])
+
+        # Start, reuse, and stop cleanly.
+        log_path = self.run_dir / netproxy.LOG
+        tcp_up = lambda h, p: log_path.is_file() and "fake mitmdump started:" in log_path.read_text()
+        code, started = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump()), timeout=5, check_tcp=tcp_up)
+        self.addCleanup(netproxy.stop, self.run_dir, check_tcp=lambda *_: False)
+        self.assertEqual((code, started["status"]), (0, "STARTED"), started)
+        self.assertEqual(started["logRef"], netproxy.LOG)
+        self.assertIn(f"argus_run={self.run_dir.resolve()}", log_path.read_text())
+
+        code, reused = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump()), timeout=5, check_tcp=lambda *_: True)
+        self.assertEqual((code, reused["status"]), (0, "REUSED"))
+
+        pid = json.loads((self.run_dir / netproxy.STATE).read_text())["pid"]
+        code, stopped = netproxy.stop(self.run_dir, check_tcp=lambda *_: False)
+        self.assertEqual((code, stopped["status"]), (0, "STOPPED"))
+        self.assertFalse((self.run_dir / netproxy.STATE).exists())
+        self.assertFalse(netproxy._pid_alive(pid))
+        self.assertEqual(netproxy.stop(self.run_dir, check_tcp=lambda *_: False)[1]["status"], "NOT_RUNNING")
+
+        # Immediate process crash blocks with logRef.
+        code, crashed = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump(fail=True)), timeout=3,
+                                       check_tcp=lambda *_: False)
+        self.assertEqual((code, crashed["status"]), (2, "BLOCKED"))
+        self.assertEqual(crashed["logRef"], netproxy.LOG)
+        self.assertIn("startup failed", log_path.read_text())
 
 
 if __name__ == "__main__":

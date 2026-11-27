@@ -2,6 +2,7 @@
 """Probe every configured mobile target and write probe evidence plus an execution inventory.
 
 Usage: python3 probe.py <mobile-private.json> <runDir> [--authorize <deviceId> ...]
+                        [--require-proxy] [--allow-missing-proxy] [--system-ca]
 Writes <runDir>/evidence/probe.json (manifest.target.probeEvidence) and
 <runDir>/evidence/mobile-inventory.json (execution.py --inventory). Exit 0 = all READY, 2 = some BLOCKED.
 Read-only: nothing is installed, reset or reconfigured on a device.
@@ -15,9 +16,11 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
@@ -26,6 +29,18 @@ from common import write_json_atomic  # noqa: E402
 FIND = object()
 PORT_FIELDS = ("systemPort", "chromedriverPort", "wdaLocalPort", "mjpegServerPort")
 LOCAL = "127.0.0.1"
+FAULT_CASE_RE = re.compile(
+    r"慢响应|弱网|断网|离线|网络异常|网络错误|网络断开|无网络|飞行模式|"
+    r"(?:请求|查询|接口|网络)超时|服务异常|接口异常|接口失败|接口报错|网络请求失败|"
+    r"(?:搜索|查询|请求)失败后|失败后重试|HTTP\s*5\d\d|delayMs|timeoutMs|network-fault|"
+    r"\b(?:slow network|offline|request timeout|service error|503|502|504)\b",
+    re.IGNORECASE,
+)
+OBSERVE_CASE_RE = re.compile(
+    r"不(?:自动)?发送请求|请求数|只发送一个.{0,6}请求|只发起一次.{0,6}(?:查询|请求)|"
+    r"请求次数|单次请求|抓包|network-observe|\b(?:single request|no request)\b",
+    re.IGNORECASE,
+)
 
 
 def shell_run(cmd):
@@ -49,9 +64,327 @@ def find_aapt():
     found = shutil.which("aapt2") or shutil.which("aapt")
     if found:
         return found
-    home = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or ""
-    tools = sorted(glob.glob(os.path.join(home, "build-tools", "*", "aapt2"))) if home else []
-    return tools[-1] if tools else None
+    candidates = [
+        os.environ.get("ANDROID_HOME"),
+        os.environ.get("ANDROID_SDK_ROOT"),
+        str(Path.home() / "Library/Android/sdk"),
+        str(Path.home() / "Android/Sdk"),
+    ]
+    for home in candidates:
+        if not home:
+            continue
+        tools = sorted(glob.glob(os.path.join(home, "build-tools", "*", "aapt2")))
+        if tools:
+            return tools[-1]
+    return None
+
+
+def _parse_int(raw):
+    raw = raw.strip()
+    try:
+        return int(raw, 0)
+    except ValueError:
+        return None
+
+
+def _manifest_attr(tree, name):
+    match = re.search(rf"A:\s+[^\s=]*:{re.escape(name)}(?:\([^)]*\))?=([^\n]+)", tree)
+    if not match:
+        return None
+    raw = match.group(1).strip()
+    quoted = re.match(r'^"([^"]*)"', raw)
+    if quoted:
+        return quoted.group(1)
+    typed = re.match(r"^\(type\s+0x[0-9a-fA-F]+\)(0x[0-9a-fA-F]+|\d+)", raw)
+    if typed:
+        return typed.group(1)
+    return raw.split()[0]
+
+
+def _manifest_int(tree, name):
+    value = _manifest_attr(tree, name)
+    return _parse_int(value) if value is not None else None
+
+
+def _manifest_bool(tree, name):
+    value = _manifest_attr(tree, name)
+    if value is None:
+        return False
+    lowered = value.lower()
+    if lowered in ("true", "1", "-1", "0xffffffff"):
+        return True
+    if lowered in ("false", "0", "0x0"):
+        return False
+    parsed = _parse_int(value)
+    return bool(parsed)
+
+
+def _resolve_nsc_path(apk_path, ref, shell, aapt):
+    if not ref:
+        return None
+    if ref.startswith("res/"):
+        return ref
+    res_id = ref[1:] if ref.startswith("@") else ref
+    if not re.fullmatch(r"0x[0-9a-fA-F]+", res_id):
+        return None
+    code, dump = shell([aapt, "dump", "resources", str(apk_path)])
+    if code != 0 or not dump:
+        return None
+    lines = dump.splitlines()
+    for i, line in enumerate(lines):
+        if f"resource {res_id.lower()}" in line.lower():
+            for follow in lines[i + 1:i + 8]:
+                if "resource 0x" in follow.lower():
+                    break
+                found = re.search(r"\(file\)\s+(\S+)", follow)
+                if found:
+                    return found.group(1)
+    return None
+
+
+def _nsc_trusts_user_ca(xml_tree, debuggable):
+    stack = []
+    debug_only = False
+    for line in xml_tree.splitlines():
+        indent = len(line) - len(line.lstrip(" "))
+        stripped = line.strip()
+        elem = re.match(r"E:\s+([^\s(]+)", stripped)
+        if elem:
+            while stack and stack[-1][0] >= indent:
+                stack.pop()
+            stack.append((indent, elem.group(1)))
+            continue
+        if stack and stack[-1][1] == "certificates" and stripped.startswith("A:"):
+            if re.search(r'\bsrc(?:\([^)]*\))?="user"', stripped) or '(Raw: "user")' in stripped:
+                ancestors = {name for _, name in stack}
+                if "base-config" in ancestors or "domain-config" in ancestors:
+                    return True, None
+                if "debug-overrides" in ancestors:
+                    if debuggable:
+                        return True, None
+                    debug_only = True
+    if debug_only:
+        return False, (
+            "networkSecurityConfig only trusts user CAs inside debug-overrides, "
+            "but android:debuggable is false; use a debuggable/test APK or pass --system-ca"
+        )
+    return False, (
+        "networkSecurityConfig does not grant user CA trust (<certificates src=\"user\"/>); "
+        "HTTPS interception via user CA will fail unless the test APK trusts user CAs or --system-ca is used"
+    )
+
+
+def inspect_android_apk_tls(apk_path, service_url, shell, aapt):
+    """Inspect whether an Android APK trusts user-installed CAs for an HTTPS service target."""
+    https = isinstance(service_url, str) and service_url.strip().lower().startswith("https://")
+    result = {"httpsTarget": https, "targetSdkVersion": None, "debuggable": None,
+              "networkSecurityConfig": None, "trustsUserCa": None, "reason": None}
+    if not https:
+        result["trustsUserCa"] = "not_needed"
+        return result
+    if not apk_path or not Path(apk_path).is_file():
+        result["trustsUserCa"] = "unknown"
+        result["reason"] = "appPath not found for APK TLS inspection"
+        return result
+    if not aapt:
+        result["trustsUserCa"] = "unknown"
+        result["reason"] = "aapt2 not found; cannot verify Android APK user CA trust"
+        return result
+    code, manifest = shell([aapt, "dump", "xmltree", str(apk_path), "--file", "AndroidManifest.xml"])
+    if code != 0 or not manifest:
+        result["trustsUserCa"] = "unknown"
+        result["reason"] = "failed to inspect AndroidManifest.xml with aapt2"
+        return result
+    sdk = _manifest_int(manifest, "targetSdkVersion")
+    if sdk is None:
+        sdk = _manifest_int(manifest, "minSdkVersion")
+    debuggable = _manifest_bool(manifest, "debuggable")
+    nsc_ref = _manifest_attr(manifest, "networkSecurityConfig")
+    result.update(targetSdkVersion=sdk, debuggable=debuggable, networkSecurityConfig=nsc_ref)
+    if sdk is not None and sdk < 24:
+        result["trustsUserCa"] = True
+        return result
+    if not nsc_ref:
+        result["trustsUserCa"] = False
+        result["reason"] = (
+            f"Android targetSdkVersion={sdk or '>=24'} APK has no networkSecurityConfig; "
+            "Android 7+ ignores user-installed CA certificates by default for HTTPS. "
+            "Use a test APK with network_security_config trusting user CAs or pass --system-ca on a rooted device"
+        )
+        return result
+    xml_path = _resolve_nsc_path(apk_path, nsc_ref, shell, aapt)
+    if not xml_path:
+        result["trustsUserCa"] = "unknown"
+        result["reason"] = f"networkSecurityConfig ({nsc_ref}) XML file could not be resolved"
+        return result
+    code, nsc_tree = shell([aapt, "dump", "xmltree", str(apk_path), "--file", xml_path])
+    if code != 0 or not nsc_tree:
+        result["trustsUserCa"] = "unknown"
+        result["reason"] = f"failed to inspect {xml_path} with aapt2"
+        return result
+    trusts, detail = _nsc_trusts_user_ca(nsc_tree, debuggable)
+    result["trustsUserCa"] = trusts
+    result["reason"] = detail
+    return result
+
+
+def _case_text(case):
+    parts = [case.get("title", "")]
+    parts.extend(case.get("preconditions") or case.get("fixtures") or [])
+    for step in case.get("steps") or []:
+        parts.append(step.get("action", "") if isinstance(step, dict) else str(step))
+    for item in case.get("expected") or case.get("assertions") or []:
+        parts.append(item.get("expected", "") if isinstance(item, dict) else str(item))
+    return " ".join(str(p) for p in parts if p)
+
+
+def detect_network_cases(run_dir):
+    if not run_dir:
+        return {"required": False, "observeCases": [], "faultCases": [], "allCases": [], "hasRules": False}
+    run_dir = Path(run_dir)
+    has_rules = (run_dir / "network-rules.json").is_file()
+    observe_cases, fault_cases = [], []
+    cases = []
+    exec_path = run_dir / "cases/execution-cases.json"
+    raw_path = run_dir / "cases/cases.json"
+    try:
+        if exec_path.is_file():
+            loaded = json.loads(exec_path.read_text(encoding="utf-8"))
+            cases = loaded if isinstance(loaded, list) else []
+        elif raw_path.is_file():
+            loaded = json.loads(raw_path.read_text(encoding="utf-8"))
+            cases = loaded.get("cases", []) if isinstance(loaded, dict) else []
+    except (OSError, ValueError):
+        cases = []
+    for case in cases:
+        if not isinstance(case, dict):
+            continue
+        cid = case.get("caseId") or case.get("id")
+        if not cid:
+            continue
+        text = _case_text(case)
+        if FAULT_CASE_RE.search(text):
+            fault_cases.append(cid)
+        if OBSERVE_CASE_RE.search(text):
+            observe_cases.append(cid)
+    all_cases = sorted(set(observe_cases) | set(fault_cases))
+    return {
+        "required": bool(has_rules or all_cases),
+        "observeCases": sorted(set(observe_cases)),
+        "faultCases": sorted(set(fault_cases)),
+        "allCases": all_cases,
+        "hasRules": has_rules,
+    }
+
+
+def suggest_lan_ip():
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("192.0.2.1", 80))
+            ip = sock.getsockname()[0]
+            if ip and not ip.startswith("127."):
+                return ip
+    except OSError:
+        pass
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if ip and not ip.startswith("127."):
+            return ip
+    except OSError:
+        pass
+    return None
+
+
+def suggest_free_port(used_ports, start=8080):
+    used = set(used_ports)
+    for port in range(start, start + 100):
+        if port in used:
+            continue
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.bind(("", port))
+                return port
+        except OSError:
+            continue
+    for port in range(start, start + 200):
+        if port not in used:
+            return port
+    return start
+
+
+def _used_ports(private):
+    ports = set()
+    url = (private.get("appium") or {}).get("serverUrl", "")
+    if url:
+        parsed = urlsplit(url)
+        if parsed.port or parsed.scheme in ("http", "https"):
+            ports.add(parsed.port or 4723)
+    for target in private.get("targets") or []:
+        for key in PORT_FIELDS:
+            if isinstance(target.get(key), int):
+                ports.add(target[key])
+    proxy = private.get("proxy")
+    if isinstance(proxy, dict) and isinstance(proxy.get("port"), int):
+        ports.add(proxy["port"])
+    return ports
+
+
+def probe_network(private, run_dir, shell, aapt, *, require_proxy=False, allow_missing_proxy=False,
+                  system_ca=False, which=shutil.which, lan_ip=suggest_lan_ip, free_port=suggest_free_port):
+    detected = detect_network_cases(run_dir)
+    proxy = private.get("proxy")
+    required = bool(require_proxy or proxy or detected["required"])
+    service_url = (private.get("service") or {}).get("baseUrl", "")
+    https_target = isinstance(service_url, str) and service_url.strip().lower().startswith("https://")
+    if not required:
+        return {"required": False, "status": "NOT_NEEDED", "cases": [], "observeCases": [],
+                "faultCases": [], "reasons": []}
+    mitmdump = which("mitmdump")
+    reasons = []
+    apk_tls = {}
+    for target in private.get("targets") or []:
+        if target.get("platform") == "android":
+            apk_tls[target["deviceId"]] = inspect_android_apk_tls(target.get("appPath"), service_url, shell, aapt)
+    if not mitmdump:
+        reasons.append("mitmdump not found; install mitmproxy with user consent (references/appium.md)")
+    suggested = None
+    if not proxy:
+        host = lan_ip() if callable(lan_ip) else lan_ip
+        port = free_port(_used_ports(private)) if callable(free_port) else free_port
+        suggested = {"host": host or "<lan-ip>", "port": port, "caInstalled": False}
+        reasons.append(
+            "proxy not configured in mobile-private.json for network cases; "
+            "fill proxy.{host, port, caInstalled} or pass --allow-missing-proxy if user declines"
+        )
+    elif https_target and proxy.get("caInstalled") is not True:
+        reasons.append(
+            "proxy.caInstalled is false; install and trust mitmproxy CA on the device with user consent before HTTPS interception"
+        )
+    if https_target and not system_ca:
+        for device_id, info in apk_tls.items():
+            if info["trustsUserCa"] is False:
+                reasons.append(f"{device_id}: {info['reason']}")
+    if allow_missing_proxy and reasons:
+        status = "SKIPPED_BY_USER"
+    elif reasons:
+        status = "NEEDS_PROXY" if not proxy else "BLOCKED"
+    else:
+        status = "READY"
+    report = {
+        "required": True,
+        "status": status,
+        "cases": detected["allCases"],
+        "observeCases": detected["observeCases"],
+        "faultCases": detected["faultCases"],
+        "hasRules": detected["hasRules"],
+        "mitmdump": mitmdump,
+        "httpsTarget": https_target,
+        "apkTls": apk_tls,
+        "reasons": reasons,
+    }
+    if suggested is not None:
+        report["suggestedProxy"] = suggested
+    return report
 
 
 def android(target, shell, aapt, reasons):
@@ -137,7 +470,9 @@ def route_resources(target, proxy):
     return resources
 
 
-def probe(private, shell, authorized, aapt):
+def probe(private, shell, authorized, aapt, *, run_dir=None, require_proxy=False,
+          allow_missing_proxy=False, system_ca=False, which=shutil.which,
+          lan_ip=suggest_lan_ip, free_port=suggest_free_port):
     targets, routes = [], []
     for target in private["targets"]:
         reasons = []
@@ -164,25 +499,45 @@ def probe(private, shell, authorized, aapt):
                         "appPathVersion": list(expected) if expected else None})
         routes.append({"id": target["deviceId"], "ready": status == "READY", "authorized": allowed,
                        "resources": route_resources(target, private.get("proxy"))})
-    evidence = {"schemaVersion": 1, "probedAt": datetime.now(timezone.utc).isoformat(), "targets": targets}
+    network = probe_network(private, run_dir, shell, aapt, require_proxy=require_proxy,
+                            allow_missing_proxy=allow_missing_proxy, system_ca=system_ca,
+                            which=which, lan_ip=lan_ip, free_port=free_port)
+    evidence = {"schemaVersion": 1, "probedAt": datetime.now(timezone.utc).isoformat(),
+                "targets": targets, "network": network}
     return evidence, {"hostSlots": ["local"], "mobile": routes}
 
 
-def main(argv=None, shell=shell_run, aapt=FIND):
+def main(argv=None, shell=shell_run, aapt=FIND, which=shutil.which, lan_ip=suggest_lan_ip, free_port=suggest_free_port):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("config", type=Path)
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--authorize", action="append", default=[], help="deviceId the user agreed to use")
+    parser.add_argument("--require-proxy", action="store_true", help="require mitmproxy config even if cases do not auto-match")
+    parser.add_argument("--allow-missing-proxy", action="store_true",
+                        help="record explicit user decision to skip proxy and keep network cases blocked")
+    parser.add_argument("--system-ca", action="store_true",
+                        help="confirm mitmproxy CA is installed in Android system store (rooted device)")
     args = parser.parse_args(argv)
     private = json.loads(args.config.read_text())
-    evidence, inventory = probe(private, shell, set(args.authorize), find_aapt() if aapt is FIND else aapt)
+    evidence, inventory = probe(
+        private, shell, set(args.authorize), find_aapt() if aapt is FIND else aapt,
+        run_dir=args.run_dir, require_proxy=args.require_proxy,
+        allow_missing_proxy=args.allow_missing_proxy, system_ca=args.system_ca,
+        which=which, lan_ip=lan_ip, free_port=free_port,
+    )
     write_json_atomic(args.run_dir / "evidence/probe.json", evidence)
     write_json_atomic(args.run_dir / "evidence/mobile-inventory.json", inventory)
-    ready = all(t["status"] == "READY" for t in evidence["targets"])
-    print(json.dumps({"status": "READY" if ready else "BLOCKED", "probeEvidence": "evidence/probe.json",
-                      "inventory": "evidence/mobile-inventory.json",
-                      "targets": [{k: t[k] for k in ("deviceId", "status", "reasons")} for t in evidence["targets"]]},
-                     ensure_ascii=False))
+    network = evidence["network"]
+    net_ok = network["status"] in ("NOT_NEEDED", "READY", "SKIPPED_BY_USER")
+    ready = all(t["status"] == "READY" for t in evidence["targets"]) and net_ok
+    output = {
+        "status": "READY" if ready else "BLOCKED",
+        "probeEvidence": "evidence/probe.json",
+        "inventory": "evidence/mobile-inventory.json",
+        "targets": [{k: t[k] for k in ("deviceId", "status", "reasons")} for t in evidence["targets"]],
+        "network": {k: network[k] for k in ("status", "cases", "reasons", "mitmdump", "suggestedProxy") if k in network},
+    }
+    print(json.dumps(output, ensure_ascii=False))
     return 0 if ready else 2
 
 

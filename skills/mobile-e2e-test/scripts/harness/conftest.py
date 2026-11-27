@@ -33,6 +33,13 @@ def argus_scripts():
     sys.path.insert(0, settings["argusScripts"])
 
 
+def mobile_scripts():
+    settings = json.loads((HARNESS / "harness.json").read_text())
+    path = settings.get("mobileScripts") or str(Path(settings["argusScripts"]).parents[1] / "mobile-e2e-test/scripts")
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+
 def pytest_addoption(parser):
     group = parser.getgroup("argus")
     group.addoption("--mobile-private", help="projectDir/mobile-private.json")
@@ -55,7 +62,15 @@ def pytest_collection_modifyitems(session, config, items):
         if len(marks) != 1 or len(marks[0].args) != 1:
             problems.append(f"{item.nodeid}: needs exactly one @pytest.mark.case(caseId)")
             continue
-        rows.append({"caseId": marks[0].args[0], "automationRef": "harness/" + item.nodeid})
+        needs = sorted({c for mark in item.iter_markers("needs") for c in mark.args})
+        rows.append({
+            "caseId": marks[0].args[0],
+            "automationRef": "harness/" + item.nodeid,
+            "needs": needs,
+            "file": str(item.path),
+            "qualname": getattr(getattr(item, "function", None), "__qualname__",
+                                getattr(item, "originalname", item.name)),
+        })
     if config.getoption("discover_out"):
         Path(config.getoption("discover_out")).write_text(json.dumps({"tests": rows, "problems": problems}))
         items[:] = []
@@ -121,6 +136,15 @@ def login_as(driver, accounts):
     def login(role, tenant=""):
         importlib.import_module("app_login").login(driver, accounts[(role, tenant)])
     return login
+
+
+@pytest.fixture
+def network_summary(request):
+    """Read the redacted per-case proxy summary recorded by netproxy.py."""
+    case = request.node.get_closest_marker("case").args[0]
+    mobile_scripts()
+    import netproxy
+    return lambda case_id=None: netproxy.summary(RUN, case_id or case)
 
 
 @pytest.fixture(autouse=True)

@@ -64,7 +64,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 
 - 执行正常、异常/权限和跨页面用例。
 - 按 [测试数据](references/fixtures.md) 准备、隔离、登记和回滚数据。
-- 按 [列表对账](references/assertions.md#列表对账) 核对列表；网络观测与故障用例按 [网络](references/network.md) 执行。
+- 按 [列表对账](references/assertions.md#列表对账) 核对列表；存在 `<runDir>/network-rules.json` 时按 [启动与运行](references/harness.md#启动与运行) 同启同停代理，规则与恢复细节见 [网络](references/network.md)。
 - 先断言真实 UI 行为，再通过接口核验最终业务状态，异步结果等到终态。
 - 每条用例执行前判断验收标准是否需要 MySQL。需要时由主代理派发单独的 SQL agent，并按 [数据库核验规则](../argus/references/mysql.md) 合并其回执；业务 runner 只做业务断言。不需要时不建立数据库连接。
 

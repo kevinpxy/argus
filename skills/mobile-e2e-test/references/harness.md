@@ -11,7 +11,7 @@
    ```
 
    生成与保留的文件以脚本输出为准。恢复旧 run 时，按 `differsFromTemplate` 检查会话建立、超时和取证逻辑。设备任务结束后合入缺失的修复，保留自定义的发现与绑定逻辑。按 [Python 依赖](appium.md#安装移动测试依赖) 配置 run 的 venv。
-2. 生成的测试文件放 `harness/tests/`，每个测试恰好一个 `@pytest.mark.case("<caseId>")`；依赖代理、数据库等额外能力时加 `@pytest.mark.needs("network-observe")`。`<runDir>/capabilities.json` 的 `available` 缺少该能力时，用例记为 BLOCKED，原因写进原始输出。
+2. 生成的测试文件放 `harness/tests/`，每个测试恰好一个 `@pytest.mark.case("<caseId>")`；依赖请求观测或故障注入时分别加 `@pytest.mark.needs("network-observe")`、`@pytest.mark.needs("network-fault")`，照常编写完整步骤、断言（可用 `network_summary` fixture 读代理汇总）和 `<runDir>/network-rules.json`，独立于执行期 `<runDir>/capabilities.json`。执行时缺少对应能力，用例自动记为 BLOCKED 并写进原始输出。
 3. 需要登录的用例使用 `login_as(role, tenant)` fixture；App 的登录步骤写在 `harness/tests/app_login.py` 的 `login(driver, account)`，账号来自 claim 绑定，只在内存中使用。
 4. 用真实 runner 收集并写出 `cases/discovered.txt`：
 
@@ -31,7 +31,7 @@
 python3 <this-skill>/scripts/probe.py <projectDir>/mobile-private.json <runDir> --authorize <deviceId>
 ```
 
-检查项与 BLOCKED 原因以脚本输出为准。产物 `evidence/probe.json` 填入 `manifest.target.probeEvidence`，`evidence/mobile-inventory.json` 直接作为 `execution.py --inventory`。默认 `hostSlots` 为 `["local"]`；允许多台设备并行时，按主机能力补充槽位后再冻结。
+检查项与 BLOCKED 原因以脚本输出为准；用户明确放弃代理时加 `--allow-missing-proxy`，已装系统证书的 root 设备加 `--system-ca`。产物 `evidence/probe.json` 填入 `manifest.target.probeEvidence`，`evidence/mobile-inventory.json` 直接作为 `execution.py --inventory`。默认 `hostSlots` 为 `["local"]`；允许多台设备并行时，按主机能力补充槽位后再冻结。
 
 模拟器和虚拟设备用于调试脚本，验收结论来自真机。
 
@@ -45,12 +45,18 @@ python3 <this-skill>/scripts/probe.py <projectDir>/mobile-private.json <runDir> 
 
 ```text
 python3 <this-skill>/scripts/appium_server.py start <projectDir>/mobile-private.json <runDir>
+# 存在 <runDir>/network-rules.json 且已配置 proxy 时同启代理与设备指向（见 references/network.md）：
+python3 <this-skill>/scripts/netproxy.py start <projectDir>/mobile-private.json <runDir>
+python3 <this-skill>/scripts/devicenet.py set-proxy <projectDir>/mobile-private.json <runDir> --device <deviceId> --user-consented
 cd <runDir>/harness && <runDir>/.venv/bin/python -m pytest --mobile-private <projectDir>/mobile-private.json \
     --device <deviceId> --binding <binding.json> [--permissions manual]
+# 结束时按逆序清理（异常路径同样执行）：
+python3 <this-skill>/scripts/devicenet.py clear-proxy <projectDir>/mobile-private.json <runDir> --device <deviceId> --user-consented
+python3 <this-skill>/scripts/netproxy.py stop <runDir>
 python3 <this-skill>/scripts/appium_server.py stop <runDir>
 ```
 
-- 已有 Appium 服务会被复用并保持运行。服务日志在 `evidence/appium/server.log`。
+- 已有 Appium 服务会被复用并保持运行。服务日志在 `evidence/appium/server.log`，代理日志在 `evidence/network/proxy.log`。
 - 每次 pytest 调用在 `evidence/appium-results.json` 追加一轮记录；重跑失败用例即为新 attempt。
 - 汇总为 `results.json`：`python3 <this-skill>/scripts/results.py <runDir>`。失败或出错的 attempt 指向 `evidence/diagnosis/<caseId>-<n>.md`，按 [失败诊断](../../argus/references/page-diagnostics.md) 写好后再跑 execution 门禁。
 

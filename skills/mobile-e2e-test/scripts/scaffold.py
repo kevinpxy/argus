@@ -16,7 +16,8 @@ def scaffold(run_dir):
     harness = run_dir / "harness"
     (harness / "tests").mkdir(parents=True, exist_ok=True, mode=0o700)
     created, kept, differing = [], [], []
-    settings = {"argusScripts": str(TEMPLATE.parents[2] / "argus/scripts")}
+    settings = {"argusScripts": str(TEMPLATE.parents[2] / "argus/scripts"),
+                "mobileScripts": str(TEMPLATE.parent)}
     for name in FILES:
         target = harness / name
         if target.exists():

@@ -58,11 +58,74 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout)["differsFromTemplate"], ["conftest.py"])
 
     def test_discovery_writes_case_and_automation_ref(self):
+        # Missing network-rules.json blocks discovery when a test declares network-observe.
+        blocked = run(SCRIPTS / "discover.py", self.run_dir)
+        self.assertEqual(blocked.returncode, 2)
+        self.assertIn("network-rules.json", blocked.stdout)
+        self.assertFalse((self.run_dir / "cases/discovered.txt").exists())
+
+        (self.run_dir / "network-rules.json").write_text(json.dumps({
+            "schemaVersion": 1,
+            "observe": [{"name": "items", "host": "api.example.test", "path": "/v1/items"}],
+            "faults": [],
+        }))
         result = run(SCRIPTS / "discover.py", self.run_dir)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         discovered = json.loads((self.run_dir / "cases/discovered.txt").read_text())
         self.assertEqual(discovered[0], {"caseId": "C-1", "automationRef": "harness/tests/test_sample.py::test_passes"})
         self.assertEqual([d["caseId"] for d in discovered], ["C-1", "C-2", "C-3"])
+
+    def test_discovery_blocks_placeholder_stubs_and_uncovered_network_faults(self):
+        (self.run_dir / "network-rules.json").write_text(json.dumps({
+            "schemaVersion": 1,
+            "observe": [{"name": "items", "host": "api.example.test", "path": "/v1/items"}],
+            "faults": [],
+        }))
+        (self.harness / "tests/test_stubs.py").write_text(textwrap.dedent('''
+            import pytest
+
+            @pytest.mark.case("C-STUB-1")
+            @pytest.mark.needs("network-observe")
+            def test_assert_false_stub():
+                """Docstring does not make a stub real."""
+                assert False, "Requires network-observe"
+
+            @pytest.mark.case("C-STUB-2")
+            @pytest.mark.needs("network-fault")
+            def test_skip_stub():
+                pytest.skip("waiting for proxy")
+
+            @pytest.mark.case("C-FAULT-REAL")
+            @pytest.mark.needs("network-fault")
+            def test_real_fault_without_rule():
+                value = 1 + 1
+                assert value == 2
+        '''))
+        result = run(SCRIPTS / "discover.py", self.run_dir)
+        self.assertEqual(result.returncode, 2)
+        problems = " ".join(json.loads(result.stdout)["problems"])
+        self.assertIn("C-STUB-1", problems)
+        self.assertIn("C-STUB-2", problems)
+        self.assertIn("placeholder test body", problems)
+        self.assertIn("missing fault rule covering network-fault case C-FAULT-REAL", problems)
+        self.assertNotIn("C-FAULT-REAL (harness/tests/test_stubs.py::test_real_fault_without_rule): placeholder", problems)
+
+    def test_network_summary_fixture_reads_case_jsonl(self):
+        (self.run_dir / "evidence/network").mkdir(parents=True)
+        (self.run_dir / "evidence/network/C-NET.jsonl").write_text(
+            json.dumps({"name": "search", "durationMs": 120, "query": {"q": "kfc"}, "requestBody": None, "status": 200}) + "\n"
+        )
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import pytest
+
+            @pytest.mark.case("C-NET")
+            def test_reads_proxy_summary(network_summary):
+                data = network_summary()
+                assert data["search"]["count"] == 1
+                assert data["search"]["statuses"] == [200]
+        '''))
+        result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_discovery_blocks_missing_or_duplicate_case_markers(self):
         (self.harness / "tests/test_extra.py").write_text(

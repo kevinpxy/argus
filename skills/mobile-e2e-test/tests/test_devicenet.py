@@ -83,9 +83,54 @@ class DeviceNetTest(unittest.TestCase):
     def test_cli_requires_user_consent(self):
         config = self.run_dir / "mobile-private.json"
         config.write_text(json.dumps({"targets": [self.android], "proxy": self.proxy}))
-        self.assertEqual(devicenet.main(["set-proxy", str(config), str(self.run_dir), "--device", "A1"], FakeAdb()), 2)
+        self.assertEqual(devicenet.main(["set-proxy", str(config), str(self.run_dir), "--device", "A1"],
+                                        FakeAdb(), tcp_check=lambda *_: True), 2)
         self.assertEqual(devicenet.main(["set-proxy", str(config), str(self.run_dir), "--device", "A1",
-                                         "--user-consented"], FakeAdb()), 0)
+                                         "--user-consented"], FakeAdb(), tcp_check=lambda *_: True), 0)
+
+    def test_set_proxy_blocks_when_proxy_not_listening_or_unconfigured(self):
+        adb = FakeAdb()
+        report = devicenet.set_proxy(self.run_dir, self.android, self.proxy, adb, tcp_check=lambda *_: False)
+        self.assertEqual(report["status"], "BLOCKED")
+        self.assertIn("not listening", report["reason"])
+        self.assertEqual(adb.calls, [])
+        self.assertEqual(self.capabilities(), [])
+
+        missing = devicenet.set_proxy(self.run_dir, self.android, None, adb, tcp_check=lambda *_: True)
+        self.assertEqual(missing["status"], "BLOCKED")
+        self.assertIn("not configured", missing["reason"])
+
+    def test_set_proxy_blocks_android_7_apk_without_user_ca_trust(self):
+        apk = self.run_dir / "app.apk"
+        apk.write_bytes(b"apk")
+        manifest = ("      E: uses-sdk (line=7)\n"
+                    "        A: http://schemas.android.com/apk/res/android:targetSdkVersion(0x01010270)=36\n"
+                    "      E: application (line=114)\n")
+        target = {**self.android, "appPath": str(apk)}
+        config = self.run_dir / "mobile-private.json"
+        config.write_text(json.dumps({"targets": [target], "proxy": self.proxy,
+                                      "service": {"baseUrl": "https://api.example.test"}}))
+
+        class AdbAndAapt(FakeAdb):
+            def __call__(self, cmd):
+                if cmd[0] == "aapt2":
+                    self.calls.append(cmd)
+                    return 0, manifest
+                return super().__call__(cmd)
+
+        shell = AdbAndAapt()
+        code = devicenet.main(["set-proxy", str(config), str(self.run_dir), "--device", "A1", "--user-consented"],
+                              shell=shell, tcp_check=lambda *_: True, aapt="aapt2")
+        self.assertEqual(code, 2)
+        self.assertEqual(shell.proxy, ":0")
+        self.assertEqual(self.capabilities(), [])
+
+        # --system-ca overrides the user-CA APK block on rooted devices.
+        code = devicenet.main(["set-proxy", str(config), str(self.run_dir), "--device", "A1",
+                               "--user-consented", "--system-ca"],
+                              shell=shell, tcp_check=lambda *_: True, aapt="aapt2")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.capabilities(), ["network-fault", "network-observe"])
 
 
 if __name__ == "__main__":

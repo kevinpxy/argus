@@ -33,6 +33,32 @@ class FakeShell:
 ADB_ONLINE = "List of devices attached\nA1\tdevice\nA2\toffline\n"
 DUMPSYS = "Packages:\n  Package [com.example.app]\n    versionCode=12 minSdk=24\n    versionName=1.2.0\n"
 BADGING = "package: name='com.example.app' versionCode='12' versionName='1.2.0'\n"
+MANIFEST_NO_NSC = """      E: uses-sdk (line=7)
+        A: http://schemas.android.com/apk/res/android:targetSdkVersion(0x01010270)=36
+      E: application (line=114)
+        A: http://schemas.android.com/apk/res/android:usesCleartextTraffic(0x010104ec)=true
+"""
+MANIFEST_WITH_NSC = """      E: uses-sdk (line=7)
+        A: http://schemas.android.com/apk/res/android:targetSdkVersion(0x01010270)=36
+      E: application (line=114)
+        A: http://schemas.android.com/apk/res/android:debuggable(0x0101000f)={debuggable}
+        A: http://schemas.android.com/apk/res/android:networkSecurityConfig(0x01010527)=@0x7f140001
+"""
+RESOURCES_NSC = """  resource 0x7f140001 xml/network_security_config
+    () (file) res/xml/network_security_config.xml type=XML
+"""
+NSC_BASE_USER = """E: network-security-config
+  E: base-config
+    E: trust-anchors
+      E: certificates
+        A: src="user" (Raw: "user")
+"""
+NSC_DEBUG_ONLY = """E: network-security-config
+  E: debug-overrides
+    E: trust-anchors
+      E: certificates
+        A: src="user" (Raw: "user")
+"""
 
 
 class ProbeTest(unittest.TestCase):
@@ -132,6 +158,84 @@ class ProbeTest(unittest.TestCase):
         self.assertNotIn("TOP-SECRET", evidence)
         self.assertIn("probedAt", json.loads(evidence))
         self.assertTrue(json.loads((run / "evidence/mobile-inventory.json").read_text())["mobile"][0]["ready"])
+
+    def test_network_cases_trigger_proactive_proxy_and_apk_tls_checks(self):
+        run = self.root / "run-net"
+        (run / "cases").mkdir(parents=True)
+        (run / "cases/cases.json").write_text(json.dumps({
+            "cases": [
+                {"id": "TC-001", "title": "正向-进入页面", "preconditions": [], "steps": ["点击入口"], "expected": ["打开页面"]},
+                {"id": "TC-013", "title": "边界-请求中重复点击只发起一次查询",
+                 "preconditions": ["查询接口处于慢响应或弱网状态"], "steps": ["连续点击搜索"], "expected": ["本次操作只发送一个查询请求"]},
+                {"id": "TC-033", "title": "异常-查询超时显示失败反馈",
+                 "preconditions": ["查重接口触发超时"], "steps": ["点击搜索"], "expected": ["显示查询超时，请重试"]},
+                {"id": "TC-035", "title": "正向-失败后重试成功",
+                 "preconditions": ["搜索失败后页面显示失败反馈"], "steps": ["再次点击搜索"], "expected": ["替换失败态"]},
+            ]
+        }, ensure_ascii=False))
+        self.private["service"] = {"baseUrl": "https://api.example.test"}
+        config = self.root / "mobile-private-net.json"
+        config.write_text(json.dumps(self.private))
+        shell = self.shell({
+            ("aapt2", "dump", "xmltree", str(self.apk), "--file", "AndroidManifest.xml"): (0, MANIFEST_NO_NSC),
+        })
+        code = probe.main([str(config), str(run), "--authorize", "A1"], shell=shell, aapt="aapt2",
+                          which=lambda b: "/opt/homebrew/bin/mitmdump" if b == "mitmdump" else None,
+                          lan_ip=lambda: "192.168.1.50", free_port=lambda used: 8080)
+        self.assertEqual(code, 2)
+        ev = json.loads((run / "evidence/probe.json").read_text())
+        self.assertEqual(ev["network"]["status"], "NEEDS_PROXY")
+        self.assertEqual(ev["network"]["cases"], ["TC-013", "TC-033", "TC-035"])
+        self.assertEqual(ev["network"]["suggestedProxy"], {"host": "192.168.1.50", "port": 8080, "caInstalled": False})
+        self.assertFalse(ev["network"]["apkTls"]["A1"]["trustsUserCa"])
+        self.assertTrue(any("networkSecurityConfig" in r for r in ev["network"]["reasons"]))
+
+        # Explicit opt-out unblocks probe while recording SKIPPED_BY_USER.
+        code = probe.main([str(config), str(run), "--authorize", "A1", "--allow-missing-proxy"], shell=shell, aapt="aapt2",
+                          which=lambda b: "/opt/homebrew/bin/mitmdump" if b == "mitmdump" else None,
+                          lan_ip=lambda: "192.168.1.50", free_port=lambda used: 8080)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads((run / "evidence/probe.json").read_text())["network"]["status"], "SKIPPED_BY_USER")
+
+        # Configured proxy + system CA unblocks even without APK networkSecurityConfig.
+        self.private["proxy"] = {"host": "192.168.1.50", "port": 8080, "caInstalled": True}
+        config.write_text(json.dumps(self.private))
+        code = probe.main([str(config), str(run), "--authorize", "A1", "--system-ca"], shell=shell, aapt="aapt2",
+                          which=lambda b: "/opt/homebrew/bin/mitmdump" if b == "mitmdump" else None)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads((run / "evidence/probe.json").read_text())["network"]["status"], "READY")
+
+    def test_android_apk_tls_parses_base_config_and_debug_overrides(self):
+        base_shell = FakeShell({
+            ("aapt2", "dump", "xmltree", str(self.apk), "--file", "AndroidManifest.xml"):
+                (0, MANIFEST_WITH_NSC.format(debuggable="false")),
+            ("aapt2", "dump", "resources", str(self.apk)): (0, RESOURCES_NSC),
+            ("aapt2", "dump", "xmltree", str(self.apk), "--file", "res/xml/network_security_config.xml"):
+                (0, NSC_BASE_USER),
+        })
+        self.assertTrue(probe.inspect_android_apk_tls(self.apk, "https://api.example.test", base_shell, "aapt2")["trustsUserCa"])
+
+        debug_false_shell = FakeShell({
+            ("aapt2", "dump", "xmltree", str(self.apk), "--file", "AndroidManifest.xml"):
+                (0, MANIFEST_WITH_NSC.format(debuggable="false")),
+            ("aapt2", "dump", "resources", str(self.apk)): (0, RESOURCES_NSC),
+            ("aapt2", "dump", "xmltree", str(self.apk), "--file", "res/xml/network_security_config.xml"):
+                (0, NSC_DEBUG_ONLY),
+        })
+        res = probe.inspect_android_apk_tls(self.apk, "https://api.example.test", debug_false_shell, "aapt2")
+        self.assertFalse(res["trustsUserCa"])
+        self.assertIn("debug-overrides", res["reason"])
+
+        debug_true_shell = FakeShell({
+            ("aapt2", "dump", "xmltree", str(self.apk), "--file", "AndroidManifest.xml"):
+                (0, MANIFEST_WITH_NSC.format(debuggable="true")),
+            ("aapt2", "dump", "resources", str(self.apk)): (0, RESOURCES_NSC),
+            ("aapt2", "dump", "xmltree", str(self.apk), "--file", "res/xml/network_security_config.xml"):
+                (0, NSC_DEBUG_ONLY),
+        })
+        self.assertTrue(probe.inspect_android_apk_tls(self.apk, "https://api.example.test", debug_true_shell, "aapt2")["trustsUserCa"])
+        self.assertEqual(probe.inspect_android_apk_tls(self.apk, "http://api.example.test", base_shell, "aapt2")["trustsUserCa"],
+                         "not_needed")
 
 
 if __name__ == "__main__":
