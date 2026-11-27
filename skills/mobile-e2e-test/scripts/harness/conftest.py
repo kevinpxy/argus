@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -129,16 +130,29 @@ def case_evidence(request):
     CURRENT_CASE.parent.mkdir(parents=True, exist_ok=True)
     CURRENT_CASE.write_text(case)
     request.node.argus_dir = RUN / "evidence/cases" / case / request.config.argus_started.replace(":", "")
-    session, recording = None, False
+    session, recording, mjpeg = None, False, None
     try:
         session = request.getfixturevalue("driver") if "driver" in request.fixturenames else None
-        if session is not None and not getattr(session, "_argus_recording_error", None):
+        caps = getattr(session, "capabilities", {})
+        port = caps.get("mjpegServerPort", caps.get("appium:mjpegServerPort"))
+        if str(caps.get("platformName", "")).lower() == "android" and port:
+            try:
+                mjpeg = start_mjpeg_recording(port, request.node.argus_dir)
+            except Exception as error:
+                request.node.argus_recording_error = str(error)[:1000]
+        elif session is not None and not getattr(session, "_argus_recording_error", None):
             screen_recording(session, "start_recording_screen")
             recording = not getattr(session, "_argus_recording_error", None)
         yield
     finally:
         try:
-            if recording:
+            if mjpeg is not None:
+                try:
+                    video = stop_mjpeg_recording(mjpeg)
+                    request.node.argus_video = str(video.relative_to(RUN))
+                except Exception as error:
+                    request.node.argus_recording_error = str(error)[:1000]
+            elif recording:
                 content = screen_recording(session, "stop_recording_screen")
                 if content is not None:
                     request.node.argus_dir.mkdir(parents=True, exist_ok=True)
@@ -146,8 +160,55 @@ def case_evidence(request):
                     video.write_bytes(base64.b64decode(content))
                     request.node.argus_video = str(video.relative_to(RUN))
         finally:
-            request.node.argus_recording_error = getattr(session, "_argus_recording_error", None)
+            request.node.argus_recording_error = (getattr(request.node, "argus_recording_error", None)
+                                                  or getattr(session, "_argus_recording_error", None))
             CURRENT_CASE.write_text("")
+
+
+def start_mjpeg_recording(port, directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    fd, filename = tempfile.mkstemp(prefix="video-", suffix=".mp4", dir=directory)
+    os.close(fd)
+    video = Path(filename)
+    log = tempfile.TemporaryFile()
+    try:
+        process = subprocess.Popen([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-abort_on", "empty_output",
+            "-rw_timeout", "5000000", "-probesize", "32", "-analyzeduration", "0",
+            "-use_wallclock_as_timestamps", "1", "-f", "mjpeg", "-i", f"http://127.0.0.1:{port}",
+            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "ultrafast",
+            "-pix_fmt", "yuv420p", "-threads", "2", str(video),
+        ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log)
+        return process, log, video
+    except Exception:
+        log.close()
+        video.unlink(missing_ok=True)
+        raise
+
+
+def stop_mjpeg_recording(recording):
+    process, log, video = recording
+    saved = False
+    try:
+        try:
+            process.communicate(b"q\n", timeout=10)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("MJPEG recording did not stop within 10s")
+        if process.returncode != 0 or video.stat().st_size == 0:
+            log.seek(0)
+            message = log.read(1000).decode(errors="replace").strip()
+            raise RuntimeError(message or "MJPEG recording produced no video")
+        saved = True
+        return video
+    finally:
+        try:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        finally:
+            log.close()
+            if not saved:
+                video.unlink(missing_ok=True)
 
 
 def screen_recording(session, command):

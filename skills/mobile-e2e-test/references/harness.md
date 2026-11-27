@@ -69,5 +69,6 @@ python3 <this-skill>/scripts/appium_server.py stop <runDir>
 
 ## 证据
 
+- Android 的 `screenrecord` 无法写入设备时，按[私有配置字段](private-config.md#字段)启用 `mjpegServerPort`，并让 runner 的 `PATH` 能找到带 `libx264` 的 FFmpeg，以保存无声 MP4。恢复旧 run 时，按 [Mobile 执行规划](../../argus/references/execution-planning.md#mobile-执行)核对录屏端口租约。
 - 每个用例的录屏、失败截图、page source 与设备日志（logcat/syslog）存放在 `evidence/cases/<caseId>/<轮次>/`，路径写进原始输出；Session 能力记录在 `evidence/sessions/`。
 - Toast：Android 先用 `read_toast` 读节点文本；读不到或在 iOS 上，截取出现时刻的截图交给 `vision` 子代理，按 [视觉检查](../../argus/references/agents.md#视觉检查) 判断。

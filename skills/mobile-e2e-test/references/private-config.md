@@ -9,7 +9,7 @@
 | `appium.serverUrl` | Appium server 地址，端口也登记进设备租约 | 模板默认 `http://127.0.0.1:4723`，本机已占用时换空闲端口 |
 | `targets[].platform`、`deviceId`、`appId`、`appPath` | 设备与被测 App | 第 2～4 步探测 |
 | `targets[].virtualDevice` | 模拟器为 `true`，缺省为真机；模拟器只用于脚本调试，不算真机验收 | 探测 |
-| Android `systemPort`（必填）、`chromedriverPort`、`mjpegServerPort` | 每台设备独占的驱动端口，用 WebView 或录屏时填后两项 | 选本机空闲端口，各设备互不相同 |
+| Android `systemPort`（必填）、`chromedriverPort`、`mjpegServerPort` | 每台设备独占的驱动端口。WebView 填 `chromedriverPort`，通过 Appium 画面流录屏填 `mjpegServerPort` | 选本机空闲端口，各设备互不相同 |
 | iOS `wdaLocalPort`、`derivedDataPath`（必填）、`mjpegServerPort` | 每台设备独占的 WDA 端口与构建目录（绝对路径，放私有工作区） | 同上 |
 | iOS 真机 `xcodeOrgId`、`xcodeSigningId`、`updatedWDABundleId` | WebDriverAgent 签名；`xcodeSigningId` 通常为 `Apple Development` | 用户的 Apple 开发团队 ID 与可签名的 Bundle ID |
 | `proxy.host`、`proxy.port`、`proxy.caInstalled` | 可选，网络观测代理，见 [网络观测](network.md) | 设备能访问的本机地址；证书经用户同意安装并确认后才为 `true` |

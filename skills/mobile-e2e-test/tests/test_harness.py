@@ -1,9 +1,11 @@
+import importlib.util
 import json
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 SKILL = Path(__file__).resolve().parents[1]
@@ -88,7 +90,8 @@ class HarnessTest(unittest.TestCase):
         raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
         self.assertEqual(len(raw["runs"]), 2)
 
-    def recording_cases(self, *, start_error=None, stop_error=None, scope="session", fail=False):
+    def recording_cases(self, *, start_error=None, stop_error=None, scope="session", fail=False, caps=None,
+                        mjpeg=None):
         (self.harness / "tests/conftest.py").write_text(textwrap.dedent(f'''
             import base64
             import json
@@ -99,6 +102,8 @@ class HarnessTest(unittest.TestCase):
             CALLS = RUN / "calls.json"
 
             class Driver:
+                capabilities = {caps or {}!r}
+
                 def command(self, name, error):
                     calls = json.loads(CALLS.read_text()) if CALLS.exists() else []
                     calls.append(name)
@@ -129,6 +134,40 @@ class HarnessTest(unittest.TestCase):
             def target():
                 return {{"platform": "android"}}
         '''))
+        if mjpeg is not None:
+            with (self.harness / "tests/conftest.py").open("a") as output:
+                output.write(textwrap.dedent(f'''
+
+                    import subprocess
+                    from unittest.mock import patch
+
+                    class Encoder:
+                        def __init__(self, command, **kwargs):
+                            self.command = command
+                            self.returncode = None
+                            self.stderr = kwargs["stderr"]
+                            if {mjpeg!r} == "missing":
+                                raise FileNotFoundError("ffmpeg unavailable")
+                            Path(command[-1]).write_bytes(b"video")
+                            commands = RUN / "mjpeg-calls.json"
+                            calls = json.loads(commands.read_text()) if commands.exists() else []
+                            calls.append(command)
+                            commands.write_text(json.dumps(calls))
+
+                        def communicate(self, data, timeout):
+                            assert data == b"q\\n" and timeout == 10
+                            self.returncode = 1 if {mjpeg!r} == "failed" else 0
+                            if self.returncode:
+                                self.stderr.write(b"stream disconnected")
+
+                        def poll(self):
+                            return self.returncode
+
+                    @pytest.fixture(scope="session", autouse=True)
+                    def encoder():
+                        with patch.object(subprocess, "Popen", Encoder):
+                            yield
+                '''))
         (self.harness / "tests/test_sample.py").write_text(textwrap.dedent(f'''
             import pytest
 
@@ -143,7 +182,8 @@ class HarnessTest(unittest.TestCase):
         result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
         raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
         tests = raw["runs"][0]["tests"]
-        calls = json.loads((self.run_dir / "calls.json").read_text())
+        calls_file = self.run_dir / "calls.json"
+        calls = json.loads(calls_file.read_text()) if calls_file.exists() else []
         self.assertEqual((self.run_dir / "evidence/network/current-case").read_text(), "")
         return result, tests, calls
 
@@ -192,11 +232,99 @@ class HarnessTest(unittest.TestCase):
             self.assertTrue((self.run_dir / tests[1]["evidence"][name]).is_file())
 
     def test_available_recording_is_saved_for_each_case(self):
-        result, tests, calls = self.recording_cases()
+        result, tests, calls = self.recording_cases(caps={"platformName": "Android"})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls, ["start", "stop"] * 2)
         for test in tests:
             self.assertEqual((self.run_dir / test["evidence"]["video"]).read_bytes(), b"video")
+
+    def test_android_mjpeg_records_each_case_without_device_recording(self):
+        for key in ("mjpegServerPort", "appium:mjpegServerPort"):
+            with self.subTest(key=key):
+                result, tests, calls = self.recording_cases(
+                    caps={"platformName": "Android", key: 9201}, mjpeg="success")
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(calls, [])
+                commands = json.loads((self.run_dir / "mjpeg-calls.json").read_text())
+                self.assertEqual(len(commands), 2)
+                self.assertTrue(all("http://127.0.0.1:9201" in command for command in commands))
+                self.assertTrue(all(command[command.index("-f") + 1] == "mjpeg" for command in commands))
+                for test in tests:
+                    self.assertEqual(test["outcome"], "passed")
+                    self.assertEqual((self.run_dir / test["evidence"]["video"]).read_bytes(), b"video")
+                    self.assertNotIn("videoError", test["evidence"])
+                (self.run_dir / "mjpeg-calls.json").unlink()
+                (self.run_dir / "evidence/appium-results.json").unlink()
+
+    def test_ios_with_mjpeg_port_keeps_device_recording(self):
+        result, tests, calls = self.recording_cases(
+            caps={"platformName": "iOS", "mjpegServerPort": 9201}, mjpeg="success")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["start", "stop"] * 2)
+        self.assertFalse((self.run_dir / "mjpeg-calls.json").exists())
+
+    def test_android_mjpeg_errors_keep_business_outcomes_and_failure_evidence(self):
+        for error, message in (("missing", "ffmpeg unavailable"), ("failed", "stream disconnected")):
+            with self.subTest(error=error):
+                result, tests, calls = self.recording_cases(
+                    caps={"platformName": "Android", "mjpegServerPort": 9201}, mjpeg=error, fail=True)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual([test["outcome"] for test in tests], ["passed", "failed"])
+                self.assertEqual(calls, [])
+                for test in tests:
+                    self.assertIn(message, test["evidence"]["videoError"])
+                    self.assertNotIn("video", test["evidence"])
+                for name in ("screenshot", "page-source", "device"):
+                    self.assertTrue((self.run_dir / tests[1]["evidence"][name]).is_file())
+                self.assertEqual(list((self.run_dir / "evidence/cases").rglob("*.mp4")), [])
+                (self.run_dir / "evidence/appium-results.json").unlink()
+
+
+class MjpegRecordingTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, str(SCRIPTS / "harness"))
+        spec = importlib.util.spec_from_file_location("mobile_harness", SCRIPTS / "harness/conftest.py")
+        cls.harness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.harness)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.directory = Path(self.tmp.name)
+
+    def test_concurrent_recordings_use_distinct_files(self):
+        with patch.object(self.harness.subprocess, "Popen"):
+            first = self.harness.start_mjpeg_recording(9201, self.directory)
+            second = self.harness.start_mjpeg_recording(9201, self.directory)
+        self.assertNotEqual(first[2], second[2])
+        for process, log, video in (first, second):
+            log.close()
+
+    def test_empty_output_and_encoder_failure_remove_video(self):
+        for returncode, content in ((0, b""), (1, b"broken mp4")):
+            with self.subTest(returncode=returncode):
+                video = self.directory / "video.mp4"
+                video.write_bytes(content)
+                process = Mock(returncode=returncode)
+                process.poll.return_value = returncode
+                with tempfile.TemporaryFile() as log:
+                    with self.assertRaisesRegex(RuntimeError, "produced no video"):
+                        self.harness.stop_mjpeg_recording((process, log, video))
+                self.assertFalse(video.exists())
+
+    def test_hung_encoder_is_killed_reaped_and_not_published(self):
+        video = self.directory / "video.mp4"
+        video.write_bytes(b"incomplete mp4")
+        process = Mock()
+        process.communicate.side_effect = subprocess.TimeoutExpired("ffmpeg", 10)
+        process.poll.return_value = None
+        with tempfile.TemporaryFile() as log:
+            with self.assertRaisesRegex(RuntimeError, "did not stop within 10s"):
+                self.harness.stop_mjpeg_recording((process, log, video))
+        process.kill.assert_called_once_with()
+        process.wait.assert_called_once_with(timeout=5)
+        self.assertFalse(video.exists())
 
 
 class ResultsTest(unittest.TestCase):
