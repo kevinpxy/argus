@@ -1,6 +1,23 @@
 # 移动端私有配置
 
-`projectDir/mobile-private.json` 保存移动端私有配置，仅在 mobile 路由时需要，格式见 [MobilePrivateConfig](../../argus/references/schemas.json)。先完成下面的探测与补齐，再运行移动端配置校验；用户拿到的是已经自动填好的文件，而非空白模板。
+`projectDir/mobile-private.json` 保存移动端私有配置，仅在 mobile 路由时需要，格式见 [MobilePrivateConfig](../../argus/references/schemas.json)。mobile 的探索或执行阶段，ensure-run 在文件缺失时创建权限 0600 的模板并返回缺失字段；先按下面的步骤探测与补齐，再运行校验，用户拿到的是已经自动填好的文件。
+
+## 字段
+
+| 字段 | 用途 | 取值来源 |
+|---|---|---|
+| `appium.serverUrl` | Appium server 地址，端口也登记进设备租约 | 模板默认 `http://127.0.0.1:4723`，本机已占用时换空闲端口 |
+| `targets[].platform`、`deviceId`、`appId`、`appPath` | 设备与被测 App | 第 2～4 步探测 |
+| `targets[].virtualDevice` | 模拟器为 `true`，缺省为真机；模拟器只用于脚本调试，不算真机验收 | 探测 |
+| Android `systemPort`（必填）、`chromedriverPort`、`mjpegServerPort` | 每台设备独占的驱动端口，用 WebView 或录屏时填后两项 | 选本机空闲端口，各设备互不相同 |
+| iOS `wdaLocalPort`、`derivedDataPath`（必填）、`mjpegServerPort` | 每台设备独占的 WDA 端口与构建目录（绝对路径，放私有工作区） | 同上 |
+| iOS 真机 `xcodeOrgId`、`xcodeSigningId`、`updatedWDABundleId` | WebDriverAgent 签名；`xcodeSigningId` 通常为 `Apple Development` | 用户的 Apple 开发团队 ID 与可签名的 Bundle ID |
+| `proxy.host`、`proxy.port`、`proxy.caInstalled` | 可选，网络观测代理，见 [网络观测](network.md) | 设备能访问的本机地址；证书经用户同意安装并确认后才为 `true` |
+| `service.baseUrl`、`accounts`、`accountPools` | 业务 API 与登录账号 | 第 5 步 |
+
+全部端口（Appium、各设备、代理）互不相同。
+
+## 探测与补齐
 
 1. **复用已有配置。** 按 projectDir 读取已有 `mobile-private.json`，对照本次范围和用户已提供的信息，有效值直接复用，应用名称不作为必填项。当前目录没有配置时，只读枚举本机 Argus 项目目录中的移动配置，按已授权设备和应用标识匹配：唯一匹配时用 `ensure-run --project-id <已有ID>` 复用；多个匹配时比较已知目标和设备证据，仍有歧义只展示非敏感区别请用户选择；无匹配才引导补充。用户指出的已有配置或测试项目优先使用，凭据只在所属项目内使用。
 2. **识别设备。** Android 用 `adb devices -l`，只考虑状态为 `device` 的真机，再用 `adb -s <serial>` 查询系统版本、已安装应用及版本。iOS 用已安装 Xcode 的设备工具，先看 help，枚举已配对真机并核对连接、信任状态和 UDID，只用真机。工具缺失、未授权、离线或未信任时给出对应指引，完成后重新探测。用户指定的设备优先；未指定且所选平台只有一台可用真机时自动填写 `platform`、`deviceId`；多台时展示型号与脱敏标识请用户选择。识别设备不代表允许安装、重置或清除数据。

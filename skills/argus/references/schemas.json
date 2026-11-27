@@ -74,12 +74,26 @@
       "type": "object",
       "required": [
         "schemaVersion",
+        "appium",
         "targets",
         "service"
       ],
       "properties": {
         "schemaVersion": {
           "const": 1
+        },
+        "appium": {
+          "type": "object",
+          "required": [
+            "serverUrl"
+          ],
+          "properties": {
+            "serverUrl": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "additionalProperties": false
         },
         "targets": {
           "type": "array",
@@ -114,10 +128,140 @@
               "credentialsRef": {
                 "type": "string",
                 "pattern": "^env:[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "virtualDevice": {
+                "type": "boolean"
+              },
+              "systemPort": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "chromedriverPort": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "mjpegServerPort": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "wdaLocalPort": {
+                "type": "integer",
+                "minimum": 1024,
+                "maximum": 65535
+              },
+              "derivedDataPath": {
+                "type": "string",
+                "minLength": 1
+              },
+              "xcodeOrgId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "xcodeSigningId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "updatedWDABundleId": {
+                "type": "string",
+                "minLength": 1
               }
             },
-            "additionalProperties": false
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "platform": {
+                      "const": "android"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "systemPort"
+                  ],
+                  "properties": {
+                    "wdaLocalPort": false,
+                    "derivedDataPath": false,
+                    "xcodeOrgId": false,
+                    "xcodeSigningId": false,
+                    "updatedWDABundleId": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "platform": {
+                      "const": "ios"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "wdaLocalPort",
+                    "derivedDataPath"
+                  ],
+                  "properties": {
+                    "systemPort": false,
+                    "chromedriverPort": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "platform": {
+                      "const": "ios"
+                    }
+                  },
+                  "not": {
+                    "properties": {
+                      "virtualDevice": {
+                        "const": true
+                      }
+                    },
+                    "required": [
+                      "virtualDevice"
+                    ]
+                  }
+                },
+                "then": {
+                  "required": [
+                    "xcodeOrgId",
+                    "xcodeSigningId",
+                    "updatedWDABundleId"
+                  ]
+                }
+              }
+            ]
           }
+        },
+        "proxy": {
+          "type": "object",
+          "required": [
+            "host",
+            "port",
+            "caInstalled"
+          ],
+          "properties": {
+            "host": {
+              "type": "string",
+              "minLength": 1
+            },
+            "port": {
+              "type": "integer",
+              "minimum": 1024,
+              "maximum": 65535
+            },
+            "caInstalled": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
         },
         "accounts": {
           "type": "object",

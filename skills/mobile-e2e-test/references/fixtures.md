@@ -1,0 +1,43 @@
+# 测试数据准备与回滚
+
+业务差异全部写在 run 内的 `<runDir>/fixtures.json`，创建、删除和回读的业务调用写在 run 的 harness 里；`fixtures.py` 只提供通用的校验、前缀、校准、登记和回滚。
+
+## 1. 声明数据
+
+```json
+{
+  "schemaVersion": 1,
+  "fixtures": [
+    {"id": "many-items", "cases": ["C-1", "C-2"], "data": "运行前缀下 60 条列表数据",
+     "create": {"via": "api", "ref": "fixtures/create-items.md"},
+     "cleanup": {"via": "api", "ref": "fixtures/delete-items.md"},
+     "locks": [{"domain": "catalog", "scope": "tenant-a"}]},
+    {"id": "audit-entry", "cases": ["C-3"], "data": "一条审计记录",
+     "create": {"via": "sql", "ref": "fixtures/audit.sql"},
+     "cleanup": {"undeletable": true, "reason": "只追加的日志"}}
+  ]
+}
+```
+
+`ref` 指向 run 内说明用哪个接口或 SQL 创建、清理的文件。缺失字段以 `python3 <this-skill>/scripts/fixtures.py check <runDir>` 的输出为准。SQL 方式按 [数据库核验规则](../../argus/references/mysql.md) 由单独的 SQL agent 执行。
+
+完成条件：`check` 输出 `VALID`。
+
+## 2. 隔离
+
+- 运行前缀：`make_prefix(exists)` 生成随机前缀，`exists` 由 harness 查询目标系统是否已有数据使用它，撞上就重新生成。所有新建数据的名称和编号都带此前缀。
+- 业务锁：多个 run 或设备会争用同一业务范围时，在 `locks` 声明。`fixtures.py locks --case <caseId>... <runDir>` 输出 `business:<domain>:<scope>`，写入执行任务的 `resources`，调度器据此互斥。
+
+## 3. 计算值校准
+
+阈值、分数这类由系统算出的值，不手工推算：
+
+1. 准备若干候选输入，`calibrate(candidates, evaluate, accept, algorithmVersion)` 用真实接口逐个试算，取第一个达标的输入。
+2. `freeze_calibration` 把输入、观测值和算法版本冻结到 `fixtures/calibration.json`，边界用例使用冻结的输入。
+3. 每次运行先用 `frozen_calibration(runDir, name, 当前算法版本)` 取值；返回空表示算法版本变了，重新校准。
+
+## 4. 登记与回滚
+
+- 每创建一条数据就 `Registry(runDir).register(fixtureId, kind, businessId)`；批量创建用 `register_batch`；删不掉的数据登记时带 `undeletable=原因`。
+- 收尾调用 `rollback(delete, read_back)`，`delete` 与 `read_back` 由 harness 用业务接口实现；中断后可直接重跑。
+- 回滚结果以 `fixtures.py report <runDir>` 为准，failed 与 isolated 原样写进报告。

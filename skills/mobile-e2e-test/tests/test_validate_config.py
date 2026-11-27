@@ -1,0 +1,91 @@
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import validate_config
+
+
+class ValidateConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.apk = self.root / "app.apk"
+        self.apk.write_bytes(b"apk")
+        self.path = self.root / "mobile-private.json"
+
+    def android(self, **extra):
+        return {"platform": "android", "deviceId": "serial-1", "appId": "com.example.app",
+                "appPath": str(self.apk), "systemPort": 8200, **extra}
+
+    def ios(self, **extra):
+        return {"platform": "ios", "deviceId": "udid-1", "appId": "com.example.app", "appPath": str(self.apk),
+                "wdaLocalPort": 8100, "derivedDataPath": str(self.root / "wda"),
+                "xcodeOrgId": "TEAM123", "xcodeSigningId": "Apple Development",
+                "updatedWDABundleId": "com.example.wda", **extra}
+
+    def config(self, *targets, **extra):
+        return {"schemaVersion": 1, "appium": {"serverUrl": "http://127.0.0.1:4723"},
+                "targets": list(targets) or [self.android()],
+                "service": {"baseUrl": "https://test.example"}, **extra}
+
+    def issues(self, data, mode=0o600):
+        self.path.write_text(json.dumps(data))
+        self.path.chmod(mode)
+        return validate_config.issues(self.path)
+
+    def test_valid_android_and_ios_configs(self):
+        self.assertEqual(self.issues(self.config(self.android(), self.ios())), [])
+        self.assertEqual(self.issues(self.config(self.ios(virtualDevice=True, xcodeOrgId=None))), [])
+        proxied = self.config(proxy={"host": "192.168.1.10", "port": 8080, "caInstalled": False})
+        self.assertEqual(self.issues(proxied), [])
+
+    def test_permissions_must_be_0600(self):
+        self.assertEqual(self.issues(self.config(), mode=0o644), ["config permissions must be 0600"])
+
+    def test_missing_fields_are_named_without_values(self):
+        data = self.config(self.android(systemPort=None, appId=""))
+        del data["appium"]
+        data["service"]["baseUrl"] = ""
+        found = self.issues(data)
+        self.assertIn("appium.serverUrl: required", found)
+        self.assertIn("targets[0].appId: required", found)
+        self.assertIn("targets[0].systemPort: required", found)
+        self.assertIn("service.baseUrl: required", found)
+        self.assertNotIn("com.example.app", "\n".join(found))
+
+    def test_ios_physical_device_requires_wda_signing(self):
+        target = self.ios(xcodeOrgId="", updatedWDABundleId=None)
+        found = self.issues(self.config(target))
+        self.assertIn("targets[0].xcodeOrgId: required", found)
+        self.assertIn("targets[0].updatedWDABundleId: required", found)
+
+    def test_ports_must_be_valid_and_unique(self):
+        found = self.issues(self.config(self.android(systemPort=4723),
+                                        self.android(deviceId="serial-2", systemPort=70000)))
+        self.assertIn("targets[0].systemPort: port already used", found)
+        self.assertIn("targets[1].systemPort: must be a port number", found)
+        proxy = self.config(proxy={"host": "h", "port": 8200, "caInstalled": True})
+        self.assertIn("targets[0].systemPort: port already used", self.issues(proxy))
+
+    def test_cli_prints_field_names_only(self):
+        self.path.write_text(json.dumps(self.config(self.android(appPath=str(self.root / "missing.apk")))))
+        self.path.chmod(0o600)
+        result = subprocess.run([sys.executable, "-B", str(SCRIPTS / "validate_config.py"), str(self.path)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("targets[0].appPath: file not found", result.stderr)
+        self.assertNotIn(str(self.root), result.stderr)
+        self.issues(self.config())
+        result = subprocess.run([sys.executable, "-B", str(SCRIPTS / "validate_config.py"), str(self.path)],
+                                capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout.strip()), (0, "mobile config valid"))
+
+
+if __name__ == "__main__":
+    unittest.main()

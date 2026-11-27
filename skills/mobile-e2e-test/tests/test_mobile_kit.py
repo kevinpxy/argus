@@ -1,0 +1,190 @@
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/harness"))
+import mobile_kit
+
+
+class FakeDriver:
+    def __init__(self, found):
+        self.found = found
+        self.calls = []
+
+    def find_elements(self, by, value):
+        self.calls.append((by, value))
+        return self.found.get((by, value), [])
+
+
+class LocateTest(unittest.TestCase):
+    def test_prefers_accessibility_then_id_then_xpath(self):
+        driver = FakeDriver({("id", "submit"): ["el"], ("xpath", "//b"): ["x"]})
+        spec = {"xpath": "//b", "id": "submit", "accessibility": "Submit"}
+        self.assertEqual(mobile_kit.locate(driver, spec, timeout=0), "el")
+        self.assertEqual(driver.calls[:2], [("accessibility id", "Submit"), ("id", "submit")])
+
+    def test_ambiguous_or_missing_locator_fails_with_strategies(self):
+        with self.assertRaisesRegex(LookupError, "ambiguous.*id"):
+            mobile_kit.locate(FakeDriver({("id", "row"): ["a", "b"]}), {"id": "row"}, timeout=0)
+        with self.assertRaisesRegex(LookupError, "not found.*accessibility"):
+            mobile_kit.locate(FakeDriver({}), {"accessibility": "x"}, timeout=0)
+        with self.assertRaisesRegex(ValueError, "unknown locator"):
+            mobile_kit.locate(FakeDriver({}), {"css": "x"}, timeout=0)
+
+
+class EdgeInputTest(unittest.TestCase):
+    def test_edge_inputs_cover_whitespace_newline_length_and_special(self):
+        values = mobile_kit.edge_inputs("abc", max_length=5)
+        self.assertEqual(values["empty"], "")
+        self.assertEqual(values["padded"], "  abc  ")
+        self.assertEqual(values["padded"].strip(), "abc")
+        self.assertIn("\n", values["newline"])
+        self.assertEqual(len(values["at_max"]), 5)
+        self.assertEqual(len(values["over_max"]), 6)
+        self.assertTrue(set(values["special"]) - set("abcdefghijklmnopqrstuvwxyz0123456789"))
+
+
+class CapsTest(unittest.TestCase):
+    def test_android_caps_carry_device_ports_and_permission_mode(self):
+        target = {"platform": "android", "deviceId": "s1", "appId": "com.example", "appPath": "/a.apk",
+                  "systemPort": 8200, "chromedriverPort": 9515}
+        caps = mobile_kit.build_caps(target, auto_permissions=True)
+        self.assertEqual(caps["platformName"], "Android")
+        self.assertEqual(caps["appium:automationName"], "UiAutomator2")
+        self.assertEqual((caps["appium:udid"], caps["appium:appPackage"]), ("s1", "com.example"))
+        self.assertEqual((caps["appium:systemPort"], caps["appium:chromedriverPort"]), (8200, 9515))
+        self.assertTrue(caps["appium:autoGrantPermissions"])
+        self.assertTrue(caps["appium:noReset"])
+        self.assertNotIn("appium:app", caps)
+
+    def test_ios_caps_include_wda_signing_only_on_physical_device(self):
+        target = {"platform": "ios", "deviceId": "u1", "appId": "com.example", "appPath": "/a.ipa",
+                  "wdaLocalPort": 8100, "derivedDataPath": "/wda", "xcodeOrgId": "T",
+                  "xcodeSigningId": "Apple Development", "updatedWDABundleId": "com.example.wda"}
+        caps = mobile_kit.build_caps(target, auto_permissions=False)
+        self.assertEqual(caps["appium:automationName"], "XCUITest")
+        self.assertEqual(caps["appium:bundleId"], "com.example")
+        self.assertEqual(caps["appium:xcodeOrgId"], "T")
+        self.assertFalse(caps["appium:autoAcceptAlerts"])
+        simulator = mobile_kit.build_caps({**target, "virtualDevice": True}, auto_permissions=True)
+        self.assertNotIn("appium:xcodeOrgId", simulator)
+        self.assertTrue(simulator["appium:autoAcceptAlerts"])
+
+
+def pages(*screens):
+    """Simulate a viewport: each advance shows the next screen; the last screen repeats."""
+    state = {"i": 0}
+
+    def read():
+        return [{"id": key} for key in screens[min(state["i"], len(screens) - 1)]]
+
+    def advance():
+        state["i"] += 1
+        return state["i"] < len(screens) + 2
+
+    return read, advance
+
+
+class CollectListTest(unittest.TestCase):
+    def test_scroll_mode_dedupes_overlap_and_stops_when_nothing_new(self):
+        read, advance = pages(["1", "2", "3"], ["3", "4", "5"], ["5", "6"])
+        result = mobile_kit.collect_list(read, advance, key=lambda item: item["id"])
+        self.assertEqual([i["id"] for i in result["items"]], ["1", "2", "3", "4", "5", "6"])
+        self.assertEqual(result["duplicates"], [])
+        self.assertTrue(result["reachedEnd"])
+
+    def test_scroll_mode_reports_item_reappearing_after_it_scrolled_away(self):
+        read, advance = pages(["1", "2"], ["3", "4"], ["1", "5"])
+        result = mobile_kit.collect_list(read, advance, key=lambda item: item["id"])
+        self.assertEqual(result["duplicates"], ["1"])
+        self.assertEqual([i["id"] for i in result["items"]], ["1", "2", "3", "4", "5"])
+
+    def test_same_key_twice_in_one_viewport_is_a_duplicate(self):
+        read, advance = pages(["1", "1", "2"])
+        result = mobile_kit.collect_list(read, advance, key=lambda item: item["id"])
+        self.assertEqual(result["duplicates"], ["1"])
+
+    def test_recycled_views_with_new_business_ids_are_new_items(self):
+        # Recycled cells keep their element handles; collection keys only on business IDs.
+        screens = [[("cell-0", "a"), ("cell-1", "b")], [("cell-0", "c"), ("cell-1", "d")]]
+        state = {"i": 0}
+        read = lambda: [{"element": e, "id": k} for e, k in screens[min(state["i"], 1)]]
+
+        def advance():
+            state["i"] += 1
+            return True
+
+        result = mobile_kit.collect_list(read, advance, key=lambda item: item["id"])
+        self.assertEqual([i["id"] for i in result["items"]], ["a", "b", "c", "d"])
+
+    def test_pages_mode_treats_any_repeat_across_pages_as_duplicate(self):
+        screens = [["1", "2"], ["2", "3"]]
+        state = {"i": 0}
+        read = lambda: [{"id": k} for k in screens[state["i"]]]
+
+        def advance():
+            if state["i"] + 1 >= len(screens):
+                return False
+            state["i"] += 1
+            return True
+
+        result = mobile_kit.collect_list(read, advance, key=lambda item: item["id"], mode="pages")
+        self.assertEqual(result["duplicates"], ["2"])
+        self.assertTrue(result["reachedEnd"])
+
+    def test_round_budget_exhaustion_is_not_reported_as_end(self):
+        state = {"i": 0}
+
+        def read():
+            return [{"id": str(state["i"])}]
+
+        def advance():
+            state["i"] += 1
+            return True
+
+        result = mobile_kit.collect_list(read, advance, key=lambda item: item["id"], max_rounds=5)
+        self.assertFalse(result["reachedEnd"])
+        self.assertEqual(len(result["items"]), 5)
+
+
+class LifecycleAndEvidenceTest(unittest.TestCase):
+    def test_deeplink_uses_platform_app_key(self):
+        calls = []
+        driver = type("D", (), {"execute_script": lambda self, *a: calls.append(a)})()
+        mobile_kit.open_deeplink(driver, "example://item/1", "com.example.app", "android")
+        mobile_kit.open_deeplink(driver, "example://item/1", "com.example.ios", "ios")
+        self.assertEqual(calls, [("mobile: deepLink", {"url": "example://item/1", "package": "com.example.app"}),
+                                 ("mobile: deepLink", {"url": "example://item/1", "bundleId": "com.example.ios"})])
+
+    def test_permission_dialog_is_clicked_explicitly_or_reported_absent(self):
+        button = type("B", (), {"clicked": False, "click": lambda self: setattr(self, "clicked", True)})()
+        allow = mobile_kit.ANDROID_PERMISSION_BUTTONS[True][0]
+        self.assertTrue(mobile_kit.answer_permission(FakeDriver({("id", allow): [button]}), "android"))
+        self.assertTrue(button.clicked)
+        self.assertFalse(mobile_kit.answer_permission(FakeDriver({}), "android", timeout=0.01))
+
+    def test_toast_without_node_returns_none_for_screenshot_fallback(self):
+        self.assertIsNone(mobile_kit.read_toast(FakeDriver({}), timeout=0.01))
+        toast = type("T", (), {"text": "saved"})()
+        self.assertEqual(mobile_kit.read_toast(FakeDriver({("xpath", "//android.widget.Toast"): [toast]})), "saved")
+
+    def test_failure_evidence_keeps_collecting_when_one_source_fails(self):
+        class Driver:
+            page_source = "<hierarchy/>"
+
+            def get_screenshot_as_file(self, path):
+                raise RuntimeError("session gone")
+
+            def get_log(self, kind):
+                return [{"message": kind + " line"}]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            saved = mobile_kit.save_failure_evidence(Driver(), tmp, "android")
+            self.assertEqual(saved["screenshotError"], "RuntimeError")
+            self.assertEqual(Path(saved["device"]).read_text(), "logcat line")
+            self.assertEqual(Path(saved["page-source"]).read_text(), "<hierarchy/>")
+
+
+if __name__ == "__main__":
+    unittest.main()

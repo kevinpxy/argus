@@ -108,6 +108,23 @@ def web_fields(data):
               for f in blank_fields(account if isinstance(account, dict) else {}, ["username", "password"], f"accounts.{role}.")]]
 
 
+MOBILE_TEMPLATE = {"schemaVersion": 1, "appium": {"serverUrl": "http://127.0.0.1:4723"},
+                   "targets": [{"platform": "", "deviceId": "", "appId": "", "appPath": ""}],
+                   "service": {"baseUrl": ""}, "accounts": {"default": {"username": "", "password": ""}}}
+
+
+def mobile_fields(data):
+    targets = data.get("targets") if isinstance(data.get("targets"), list) else []
+    return [*blank_fields(data.get("service") or {}, ["baseUrl"], "service."),
+            *(["targets"] if not targets else []),
+            *[f for i, t in enumerate(targets)
+              for f in blank_fields(t if isinstance(t, dict) else {}, ["platform", "deviceId", "appId", "appPath"],
+                                    f"targets[{i}].")],
+            *[f for role, account in (data.get("accounts") or {}).items()
+              for f in blank_fields(account if isinstance(account, dict) else {}, ["username", "password"],
+                                    f"accounts.{role}.")]]
+
+
 def private_file(project_dir, name, blocking, template=None, check=None):
     path = project_dir / name
     entry = {"file": name, "path": str(path), "blocking": blocking}
@@ -126,13 +143,13 @@ def private_file(project_dir, name, blocking, template=None, check=None):
 
 
 def private_files(project_dir, stage, platform):
-    """只创建本阶段必需的 Web 模板；Mobile 与 MySQL 只报告状态，不创建、不连接。"""
+    """只创建本阶段必需的 Web/Mobile 模板；MySQL 只报告状态，不创建、不连接。"""
     files = []
     if stage in TARGET_STAGES and platform in {"web", "both"}:
         files.append(private_file(project_dir, "web-private.json", True,
                                   {"baseUrl": "", "accounts": {"default": {"username": "", "password": ""}}}, web_fields))
     if stage in TARGET_STAGES and platform in {"mobile", "both"}:
-        files.append(private_file(project_dir, "mobile-private.json", True))
+        files.append(private_file(project_dir, "mobile-private.json", True, MOBILE_TEMPLATE, mobile_fields))
     if stage == "execute":
         files.append(private_file(project_dir, "mysql-private.json", False,
                                   check=lambda data: blank_fields(data, ["host", "database", "username", "password"])))

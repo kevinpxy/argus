@@ -1,0 +1,213 @@
+"""Business-neutral Appium helpers shared by every Argus mobile harness.
+
+Driver-facing helpers take an Appium driver; pure helpers (locate strategy order, edge inputs,
+capabilities, list collection) are unit-tested without a device.
+"""
+import time
+from pathlib import Path
+
+# Strategy order: stable accessibility/resource IDs first, platform-native queries next, XPath last.
+STRATEGIES = (
+    ("accessibility", "accessibility id"),
+    ("id", "id"),
+    ("uiautomator", "-android uiautomator"),
+    ("predicate", "-ios predicate string"),
+    ("classChain", "-ios class chain"),
+    ("xpath", "xpath"),
+)
+PASTE_LABELS = ("Paste", "粘贴")
+ANDROID_PERMISSION_BUTTONS = {
+    True: ("com.android.permissioncontroller:id/permission_allow_foreground_only_button",
+           "com.android.permissioncontroller:id/permission_allow_button",
+           "com.android.permissioncontroller:id/permission_allow_one_time_button"),
+    False: ("com.android.permissioncontroller:id/permission_deny_button",
+            "com.android.permissioncontroller:id/permission_deny_and_dont_ask_again_button"),
+}
+
+
+def locate(driver, spec, timeout=10.0, interval=0.5):
+    """Return the single element matched by the highest-priority strategy in spec."""
+    unknown = set(spec) - {name for name, _ in STRATEGIES}
+    if unknown:
+        raise ValueError("unknown locator strategy: " + ", ".join(sorted(unknown)))
+    order = [(name, by, spec[name]) for name, by in STRATEGIES if name in spec]
+    deadline = time.monotonic() + timeout
+    while True:
+        for name, by, value in order:
+            found = driver.find_elements(by, value)
+            if len(found) == 1:
+                return found[0]
+            if len(found) > 1:
+                raise LookupError(f"ambiguous locator {name}: {len(found)} matches")
+        if time.monotonic() >= deadline:
+            raise LookupError("not found by " + ", ".join(name for name, _, _ in order))
+        time.sleep(interval)
+
+
+def edge_inputs(base, max_length):
+    """Generic boundary values for a text field whose maximum length is max_length."""
+    filler = (base * (max_length // max(len(base), 1) + 2))[:max_length + 1]
+    return {
+        "empty": "",
+        "spaces": "   ",
+        "padded": f"  {base}  ",
+        "newline": f"{base}\n{base}",
+        "at_max": filler[:max_length],
+        "over_max": filler,
+        "special": f"{base}<>&'\"%_\\😀",
+    }
+
+
+def type_text(element, text):
+    element.clear()
+    element.send_keys(text)
+
+
+def paste(driver, element, text, platform):
+    """Put text on the device clipboard and paste it through the system paste action."""
+    driver.set_clipboard_text(text)
+    element.click()
+    if platform == "android":
+        driver.press_keycode(279)  # KEYCODE_PASTE
+        return
+    driver.execute_script("mobile: touchAndHold", {"elementId": element.id, "duration": 1.0})
+    for label in PASTE_LABELS:
+        found = driver.find_elements("accessibility id", label)
+        if found:
+            found[0].click()
+            return
+    raise LookupError("system paste menu not found")
+
+
+def select_option(driver, opener, option, timeout=10.0):
+    """Open a single-select control and choose the option; callers assert the echoed value."""
+    locate(driver, opener, timeout).click()
+    locate(driver, option, timeout).click()
+
+
+def collect_list(read_visible, advance, key, mode="scroll", settle_rounds=2, max_rounds=500):
+    """Collect a long list while scrolling (mode="scroll") or paging (mode="pages").
+
+    read_visible() returns the items currently rendered; key(item) returns the business ID used for
+    de-duplication, so recycled cells are keyed by content rather than element handles. advance()
+    scrolls or turns the page and returns False when it cannot move. In scroll mode, overlap with the
+    previous viewport is expected; an ID that returns after scrolling away, or repeats inside one
+    viewport, is a duplicate. In pages mode every repeat across pages is a duplicate.
+    """
+    seen, duplicates, previous, idle = {}, [], set(), 0
+    for rounds in range(1, max_rounds + 1):
+        current = []
+        new = 0
+        for item in read_visible():
+            item_key = key(item)
+            if item_key in current or (item_key in seen and (mode == "pages" or item_key not in previous)):
+                if item_key not in duplicates:
+                    duplicates.append(item_key)
+            if item_key in current:
+                continue
+            current.append(item_key)
+            if item_key not in seen:
+                seen[item_key] = item
+                new += 1
+        previous = set(current)
+        if mode == "scroll":
+            idle = 0 if new else idle + 1
+            if idle >= settle_rounds:
+                return {"items": list(seen.values()), "duplicates": duplicates, "reachedEnd": True, "rounds": rounds}
+        if advance() is False:
+            return {"items": list(seen.values()), "duplicates": duplicates, "reachedEnd": True, "rounds": rounds}
+    return {"items": list(seen.values()), "duplicates": duplicates, "reachedEnd": False, "rounds": max_rounds}
+
+
+def swipe_up(driver, fraction=0.6):
+    """Scroll the main content by a fraction of the screen height."""
+    size = driver.get_window_size()
+    x, top, bottom = size["width"] // 2, int(size["height"] * 0.2), int(size["height"] * (0.2 + fraction))
+    driver.swipe(x, bottom, x, top, 400)
+    return True
+
+
+def build_caps(target, auto_permissions=True, new_command_timeout=300):
+    """Appium capabilities for one configured target; the app is launched, never (re)installed here."""
+    caps = {"appium:udid": target["deviceId"], "appium:noReset": True, "appium:fullReset": False,
+            "appium:newCommandTimeout": new_command_timeout}
+    if target["platform"] == "android":
+        caps.update({"platformName": "Android", "appium:automationName": "UiAutomator2",
+                     "appium:appPackage": target["appId"], "appium:autoGrantPermissions": auto_permissions})
+        keys = ("systemPort", "chromedriverPort", "mjpegServerPort")
+    else:
+        caps.update({"platformName": "iOS", "appium:automationName": "XCUITest",
+                     "appium:bundleId": target["appId"], "appium:autoAcceptAlerts": auto_permissions})
+        keys = ("wdaLocalPort", "derivedDataPath", "mjpegServerPort")
+        if not target.get("virtualDevice"):
+            keys += ("xcodeOrgId", "xcodeSigningId", "updatedWDABundleId")
+    caps.update({"appium:" + k: target[k] for k in keys if target.get(k) not in (None, "")})
+    return caps
+
+
+def to_background(driver, seconds):
+    """Send the app to background for seconds, then return to foreground."""
+    driver.background_app(seconds)
+
+
+def restart(driver, app_id):
+    """Kill the app process and relaunch it, keeping app data."""
+    driver.terminate_app(app_id)
+    driver.activate_app(app_id)
+
+
+def open_deeplink(driver, url, app_id, platform):
+    args = {"url": url, "package": app_id} if platform == "android" else {"url": url, "bundleId": app_id}
+    driver.execute_script("mobile: deepLink", args)
+
+
+def answer_permission(driver, platform, accept=True, timeout=5.0):
+    """Answer a system permission dialog explicitly; returns False when no dialog appeared."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if platform == "ios":
+            try:
+                driver.execute_script("mobile: alert", {"action": "accept" if accept else "dismiss"})
+                return True
+            except Exception:  # no alert yet; the driver raises NoSuchAlert
+                pass
+        else:
+            for resource_id in ANDROID_PERMISSION_BUTTONS[accept]:
+                found = driver.find_elements("id", resource_id)
+                if found:
+                    found[0].click()
+                    return True
+        time.sleep(0.3)
+    return False
+
+
+def read_toast(driver, timeout=3.0):
+    """Return toast text when the platform exposes it as a node, else None (then use a screenshot)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        found = driver.find_elements("xpath", "//android.widget.Toast")
+        if found:
+            return found[0].text
+        time.sleep(0.2)
+    return None
+
+
+def save_failure_evidence(driver, directory, platform):
+    """Screenshot, page source and device log for a failed attempt; returns run-relative names."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    saved = {}
+    for name, action in (("screenshot.png", lambda p: driver.get_screenshot_as_file(str(p))),
+                         ("page-source.xml", lambda p: p.write_text(driver.page_source, encoding="utf-8")),
+                         ("device.log", lambda p: p.write_text(device_log(driver, platform), encoding="utf-8"))):
+        try:
+            action(directory / name)
+            saved[name.split(".")[0]] = str(directory / name)
+        except Exception as error:  # keep collecting the remaining evidence
+            saved[name.split(".")[0] + "Error"] = type(error).__name__
+    return saved
+
+
+def device_log(driver, platform):
+    entries = driver.get_log("logcat" if platform == "android" else "syslog")
+    return "\n".join(str(entry.get("message", entry)) for entry in entries)

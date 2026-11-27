@@ -1,0 +1,73 @@
+# Appium 执行骨架
+
+技术栈是 Python + pytest + Appium-Python-Client，全部放在 run 目录。用到哪节读哪节；脚本输出的状态与原因为准。
+
+## 搭建与发现
+
+1. 搭建骨架（已有文件保留不动）：
+
+   ```text
+   python3 <this-skill>/scripts/scaffold.py <runDir>
+   ```
+
+   在 `<runDir>/harness/` 下得到 `conftest.py`、`mobile_kit.py`、`pytest.ini`、`harness.json` 和 `tests/`。Python 依赖按 [Appium 安装](appium.md) 装进 run 目录的 venv。
+2. 生成的测试文件放 `harness/tests/`，每个测试恰好一个 `@pytest.mark.case("<caseId>")`；依赖代理、数据库等额外能力时加 `@pytest.mark.needs("network-observe")`。`<runDir>/capabilities.json` 的 `available` 缺少该能力时，用例记为 BLOCKED，原因写进原始输出。
+3. 需要登录的用例使用 `login_as(role, tenant)` fixture；App 的登录步骤写在 `harness/tests/app_login.py` 的 `login(driver, account)`，账号来自 claim 绑定，只在内存中使用。
+4. 用真实 runner 收集并写出 `cases/discovered.txt`：
+
+   ```text
+   python3 <this-skill>/scripts/discover.py <runDir> --python <runDir>/.venv/bin/python
+   ```
+
+   BLOCKED 原因以脚本输出为准；是否与批准用例一致由 scripts 门禁判定。
+
+完成条件：discover 输出 `WRITTEN`，scripts 门禁 PASSED。
+
+## 探测与租约
+
+只对用户授权的设备传 `--authorize`：
+
+```text
+python3 <this-skill>/scripts/probe.py <projectDir>/mobile-private.json <runDir> --authorize <deviceId>
+```
+
+检查项与 BLOCKED 原因以脚本输出为准。产物 `evidence/probe.json` 填入 `manifest.target.probeEvidence`，`evidence/mobile-inventory.json` 直接作为 `execution.py --inventory`。默认 `hostSlots` 为 `["local"]`；允许多台设备并行时，按主机能力补充槽位后再冻结。
+
+模拟器和虚拟设备用于调试脚本，验收结论来自真机。
+
+## App 安装与重置
+
+- 探测报「未安装」或「版本不一致」时，向用户列出设备、App 和 `appPath`，取得同意后安装（Android `adb -s <id> install -r <apk>`；iOS `xcrun devicectl device install app --device <udid> <app>`），再重新探测。
+- 默认 `noReset`，保留 App 数据与登录态，由用例自己登录或登出。清数据、卸载和 `fullReset` 每次单独征得同意。
+- 用例需要干净登录态时，在用例内通过 App 界面登出，或用 `mobile_kit.restart` 冷启动。
+
+## 启动与运行
+
+```text
+python3 <this-skill>/scripts/appium_server.py start <projectDir>/mobile-private.json <runDir>
+cd <runDir>/harness && <runDir>/.venv/bin/python -m pytest --mobile-private <projectDir>/mobile-private.json \
+    --device <deviceId> --binding <binding.json> [--permissions manual]
+python3 <this-skill>/scripts/appium_server.py stop <runDir>
+```
+
+- 已有 Appium 服务会被复用并保持运行。服务日志在 `evidence/appium/server.log`。
+- 每次 pytest 调用在 `evidence/appium-results.json` 追加一轮记录；重跑失败用例即为新 attempt。
+- 汇总为 `results.json`：`python3 <this-skill>/scripts/results.py <runDir>`。失败或出错的 attempt 指向 `evidence/diagnosis/<caseId>-<n>.md`，按 [失败诊断](../../argus/references/page-diagnostics.md) 写好后再跑 execution 门禁。
+
+## 生命周期与权限
+
+`mobile_kit` 提供：`to_background`（切后台再回来）、`restart`（杀进程冷启动，保留数据）、`open_deeplink`、`answer_permission`。
+
+- `--permissions auto`（默认）通过 caps 自动授予权限，适合权限不是被测点的用例。
+- 权限弹窗本身是被测点时用 `--permissions manual`，在用例里调用 `answer_permission(driver, platform, accept)` 显式点击，并断言拒绝后的界面。
+
+## 定位、输入与列表
+
+- `locate` 按 accessibility → id → uiautomator → predicate → classChain → xpath 顺序尝试，匹配多个即失败。RN 优先 `testID`/`accessibilityLabel`，Flutter 优先 Semantics 标签，原生优先 resource-id / accessibility identifier。
+- `edge_inputs(base, max_length)` 给出空、纯空格、首尾空格、换行、恰好上限、超上限和特殊字符输入；`paste` 通过剪贴板粘贴。
+- 长列表用 `collect_list`：按业务 ID 去重，`mode="scroll"` 用于无限滚动（连续 `settle_rounds` 轮无新 ID 判定到底），`mode="pages"` 用于翻页（跨页重复即记为 duplicates）。`reachedEnd` 为 false 表示轮数预算耗尽，按未完成处理。
+
+## 证据
+
+- 每个用例的录屏、失败截图、page source 与设备日志（logcat/syslog）存放在 `evidence/cases/<caseId>/<轮次>/`，路径写进原始输出；Session 能力记录在 `evidence/sessions/`。
+- Toast：Android 先用 `read_toast` 读节点文本；读不到或在 iOS 上，截取出现时刻的截图交给 `vision` 子代理，按 [视觉检查](../../argus/references/agents.md#视觉检查) 判断。

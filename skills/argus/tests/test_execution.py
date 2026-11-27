@@ -186,7 +186,9 @@ class ExecutionTests(unittest.TestCase):
         artifact = self.root / 'app.apk'
         artifact.touch()
         data = dict(self.private['web'], schemaVersion=1, service={'baseUrl': 'https://example.test'},
-                    targets=[{'platform': 'android', 'deviceId': 'D', 'appId': 'app', 'appPath': str(artifact)}],
+                    appium={'serverUrl': 'http://127.0.0.1:4723'},
+                    targets=[{'platform': 'android', 'deviceId': 'D', 'appId': 'app', 'appPath': str(artifact),
+                              'systemPort': 8200}],
                     accounts={'old': {'username': 'old', 'password': 'TEST-SECRET'}})
         private = self.root / 'mobile-private.json'
         private.write_text(json.dumps(data))

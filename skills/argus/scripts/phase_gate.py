@@ -31,6 +31,49 @@ STAGES = ("targetProbe", "exploration", "generation", "caseReview", "execution",
 FORMAL_ARTIFACTS = ("formal/results.json", "cases/formal/findings.json")
 RAW_OUTPUTS = {"web": "evidence/playwright-results.json", "mobile": "evidence/appium-results.json"}
 PLATFORMS = set(RAW_OUTPUTS)
+APPIUM_OUTCOMES = {"passed", "failed", "error", "skipped", "blocked"}
+
+
+def appium_raw_gaps(raw) -> list[str]:
+    """evidence/appium-results.json 结构：{schemaVersion:1, runs:[{startedAt, tests:[{caseId,nodeId,outcome}]}]}。"""
+    if not isinstance(raw, dict) or raw.get("schemaVersion") != 1:
+        return ["appium-results.json 需要 schemaVersion 1"]
+    runs = raw.get("runs")
+    if not isinstance(runs, list) or not runs:
+        return ["appium-results.json 的 runs 为空（没有真实 runner 执行记录）"]
+    gaps = []
+    for i, run in enumerate(runs):
+        tests = run.get("tests") if isinstance(run, dict) else None
+        if not (isinstance(run, dict) and run.get("startedAt") and isinstance(tests, list) and tests):
+            gaps.append(f"runs[{i}] 缺 startedAt 或 tests")
+            continue
+        for test in tests:
+            case_id = test.get("caseId") if isinstance(test, dict) else None
+            if not (case_id and test.get("nodeId") and test.get("outcome") in APPIUM_OUTCOMES):
+                gaps.append(f"runs[{i}] 测试记录缺 caseId/nodeId 或 outcome 无效：{case_id or '<no-id>'}")
+            elif test["outcome"] == "blocked" and not test.get("blockedReason"):
+                gaps.append(f"{case_id}: blocked 缺 blockedReason")
+    return gaps
+
+
+def appium_result_gaps(raw, items) -> list[str]:
+    """results.json 的每个 attempt 必须对应 appium-results.json 中同一 caseId 的一条记录（resultHash 一致）。"""
+    gaps = appium_raw_gaps(raw)
+    if gaps:
+        return gaps
+    attempts = {}
+    for run in raw["runs"]:
+        for test in run["tests"]:
+            attempts.setdefault(test["caseId"], []).append(digest(test))
+    for item in items:
+        case_id = item.get("caseId") or "<no-id>"
+        hashes = [a.get("resultHash") for a in item.get("attempts") or []]
+        if hashes != attempts.get(case_id, []):
+            gaps.append(f"{case_id}: attempts 与 appium-results.json 记录不一致")
+    missing = sorted(set(attempts) - {item.get("caseId") for item in items})
+    if missing:
+        gaps.append("results.json 缺少原始输出中的用例：" + ", ".join(missing[:8]))
+    return gaps
 
 
 def case_review_baseline_gaps(run_dir: Path, manifest: dict | None = None) -> tuple[dict | None, list[str]]:
@@ -514,7 +557,8 @@ class Gate:
                     missing.append(f"{case_id}: attempt 缺 resultHash")
         self.need(not missing, "执行事实缺口：" + "; ".join(missing[:10]))
         for platform in sorted(platforms):
-            self.need_file(RAW_OUTPUTS[platform], f"缺少 {platform} runner 原始输出")
+            if self.need_file(RAW_OUTPUTS[platform], f"缺少 {platform} runner 原始输出") and platform == "mobile":
+                self.gaps.extend(appium_result_gaps(read_json(self.run_dir / RAW_OUTPUTS[platform]), items))
 
     # --- 报告 ---
     def report(self) -> None:

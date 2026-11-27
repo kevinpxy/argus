@@ -5,92 +5,94 @@ description: Executes supplied cases or an Argus baseline on authorized local An
 
 # Mobile E2E
 
-Goal: every approved case in scope leaves a real business-state assertion and traceable evidence on an authorized local physical device, with no change to any app repository. Simulators and cloud devices are outside this release. Shared rules live in the [Argus contract](../argus/references/contracts.md), file locations in [private storage rules](../setup-argus/references/storage.md), and platform choice in [platform routing](../decision-router/references/platform-routing.md); read the section you need.
+目标是让范围内每条已批准用例在授权的本地真机上留下真实的业务状态断言和可追溯证据，同时不改动任何 App 仓库。模拟器和云真机不在本版本范围内。通用规则在 [Argus 契约](../argus/references/contracts.md)，文件位置在 [私有存储规则](../setup-argus/references/storage.md)，平台选择在 [平台路由](../decision-router/references/platform-routing.md)，用到哪节读哪节。
 
-Inputs: approved cases, authorized device matrix, App artifact, service target, budget, and `workspacePath`. Human approval releases execution.
+输入是已批准用例、授权设备矩阵、App 安装包、服务目标、预算和 `workspacePath`。人工批准后才开始执行。
 
-## 1. Identify the app and test scope
+## 1. 确定 App 与测试范围
 
-For direct calls, follow [workflow composition](../argus/references/workflows.md): reuse a verified run, or normalize supplied cases through [case import](../prd-to-cases/references/existing-cases.md) and scoped setup. Design and human review come before exploration or script generation, and published discovery before execution; the full PRD workflow stays as it is. Probe calls keep the narrower boundary in [页面探针](#页面探针).
+直接调用时按 [工作流组合](../argus/references/workflows.md) 补齐前置：已验证的 run 直接复用，外部提供的用例经 [外部用例接入](../prd-to-cases/references/existing-cases.md) 规范化并按需完成 setup。设计和人工评审先于探索与脚本生成，发现结果发布先于执行；完整 PRD 工作流保持不变。只请求探针时按 [页面探针](#页面探针) 的较窄边界执行。
 
-- Identify the authorized app and read the PRD and available business rules. Source code and a project path are optional; device and app evidence suffice when no repository is available.
-- Scripts, dependencies, and outputs go in the private run directory; any app repository stays read-only.
+- 确定授权的 App，阅读 PRD 和已有业务规则。源码和项目路径可选；没有仓库时，设备与 App 证据即可。
+- 脚本、依赖和输出放在私有 run 目录；App 仓库只读。
 
-## 2. Populate and validate private configuration
+## 2. 填写并校验私有配置
 
-Populate `projectDir/mobile-private.json` per [mobile private config](references/private-config.md), which owns reuse, device and app detection, accounts, and how to ask for missing fields. Then validate:
+按 [移动端私有配置](references/private-config.md) 填写 `projectDir/mobile-private.json`，复用、设备与 App 识别、账号和缺字段的询问方式都以该文档为准。然后校验：
 
 ```text
 python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 ```
 
-The execution process reads role/tenant accounts from `accounts` into memory. When a case requires login, the matching account must exist before execution; report only the file path and missing field names, and never print credentials.
+执行进程从 `accounts` 读取角色/租户账号，只放在内存中。用例需要登录时，执行前对应账号必须存在；报告只写文件路径和缺失字段名，不打印凭据。
 
-Done when the validator prints `mobile config valid`.
+完成条件：校验器输出 `mobile config valid`。
 
-## 3. Check platform prerequisites
+## 3. 检查平台前置条件
 
-Install or verify missing Appium components per [Appium setup](references/appium.md).
+按 [Appium 安装](references/appium.md) 安装或核验缺失的 Appium 组件。
 
-- Android uses Appium UiAutomator2. Check ADB authorization, the named device serial, OS version, application ID, APK, and installed app version.
-- iOS uses Appium XCUITest and WebDriverAgent. Check Xcode, driver, UDID, OS version, developer mode, trust, signing, provisioning, bundle ID, and installed app version.
-- Use the device named in the config; a missing prerequisite blocks that platform.
+- Android 使用 Appium UiAutomator2。检查 ADB 授权、指定设备序列号、系统版本、application ID、APK 和已装 App 版本。
+- iOS 使用 Appium XCUITest 和 WebDriverAgent。检查 Xcode、driver、UDID、系统版本、开发者模式、信任、签名、描述文件、bundle ID 和已装 App 版本。
+- 使用配置中指定的设备；缺少前置条件时该平台 BLOCKED。
+- 按 [执行骨架](references/harness.md#探测与租约) 探测设备并启动 Appium server。
 
-## 4. Isolate device sessions
+## 4. 隔离设备会话
 
-Freeze the new run and claim bindings per the [resource planning contract](../argus/references/execution-planning.md#新-run-执行规划必需), binding the authorized device, actual host ports, and the full account combination in the host-wide lease registry. Verify actual capabilities match the lease. Devices, accounts, and business resources are mutually exclusive across runs; one device hosts at most one mutable UI session, and different isolated devices may run concurrently. On timeout or disconnect, keep the lease until the worker and Session are confirmed stopped; age alone never reassigns it.
+按 [资源规划契约](../argus/references/execution-planning.md#新-run-执行规划必需) 冻结新 run 并申领绑定，把授权设备、实际主机端口和完整账号组合登记到主机级租约表，并核对实际能力与租约一致。设备、账号和业务资源在 run 之间互斥；一台设备同时最多承载一个可变 UI 会话，相互隔离的不同设备可以并行。超时或断连时，确认 worker 和 Session 已停止后才释放租约，不因租约时长自动改派。
 
-For direct invocation, obtain published scripts, discovery and scripts gate results from [script generation](../argus/skills/script-generation/SKILL.md); delegate UI map preparation and missing locators to [page exploration](../argus/skills/page-exploration/SKILL.md). When dispatched by Argus, reuse completed handoffs with matching hashes. Generation keeps the existing Appium language/framework and leases no device.
+直接调用时，已发布脚本、发现结果和 scripts 门禁结果从 [脚本生成](../argus/skills/script-generation/SKILL.md) 获取；UI 地图准备和缺失定位交给 [页面探索](../argus/skills/page-exploration/SKILL.md)。由 Argus 派发时，复用哈希一致的已完成交接。生成阶段沿用已有的 Appium 语言与框架，不占用设备；新建骨架按 [执行骨架](references/harness.md#搭建与发现)。
 
-Two-phase generation executes the published entries in `cases/execution-cases.json`; human review and the original plan stay bound to the immutable `cases/cases.json`. Complete bind and the scripts gate per [artifact lifecycle](../argus/references/lifecycle.md); approval files stay untouched and bind aligns the runner.
+两阶段生成执行 `cases/execution-cases.json` 中已发布的条目；人工评审和原始计划仍绑定冻结的 `cases/cases.json`。按 [产物生命周期](../argus/references/lifecycle.md) 完成 bind 和 scripts 门禁；批准文件保持不动，由 bind 对齐 runner。
 
-- Use stable accessibility or resource IDs.
-- Switch explicitly between native and WebView contexts. A WebView that cannot be inspected blocks its cases; an external browser is not a substitute.
+- 使用稳定的 accessibility ID 或 resource ID。
+- 原生与 WebView 上下文显式切换。无法检查的 WebView 使其用例 BLOCKED，结论只来自 App 内的 WebView，外部浏览器的结果不计入。
 
 ### 页面探针
 
-Called by page exploration after this skill's configuration, authorization and device/session checks. Return probe receipts only; script handoff, business execution, and overall completion are out of scope. The exploration coordinator owns plans, budgets, shared maps and readiness checks. Android and iOS keep separate locators and native/WebView contexts.
+由页面探索在本技能完成配置、授权和设备/会话检查后调用。只返回探针回执；脚本交接、业务执行和整体完成不在范围内。计划、预算、共享地图和就绪检查由探索协调者负责。Android 与 iOS 的定位和原生/WebView 上下文分开维护。
 
-- Probe necessary controls first: accessibility ID, Android resource-id or stable native strategy; on iOS prefer accessibility ID, predicate or class chain. XPath is a fallback. Validate uniqueness and the action's actual usability. Cache locator descriptions only; reacquire elements after transitions or stale references because Appium element IDs expire.
-- Fetch page source only when targeted probes and existing scoped evidence cannot resolve required controls. Share that source among needs on the same stable screen and parse locally. When a driver returns the full hierarchy, record the real getPageSource cost, keep only redacted relevant evidence, and report it as a full-tree fetch.
-- Optional exploration screenshots need a planned visual check or ambiguity; mandatory attempt/failure evidence below is separate. Measure getPageSource, findElement/findElements, screenshot, navigation and session commands separately, labelled UiAutomator2 or XCUITest/WDA, and separate command transport time from host reasoning.
-- Before each command obtain the coordinator's exploration.py allow result, and bound client/transport and explicit waits (including implicit-wait cost) by its timeoutMs. A hung in-flight command blocks that session until safely stopped; recovery commands start only after that, never just because a host timer expired. The coordinator alone updates budgets; independent devices proceed separately.
+- 先探测必需控件：accessibility ID、Android resource-id 或稳定的原生策略；iOS 优先 accessibility ID、predicate 或 class chain。XPath 作为兜底。校验唯一性和动作实际可用。只缓存定位描述；页面跳转或引用失效后重新获取元素，因为 Appium 元素 ID 会过期。
+- 定向探测和已有证据都无法确定必需控件时，才拉取 page source。同一稳定页面上的多个需求共享这份 source 并在本地解析。driver 返回完整层级时，记录 getPageSource 的真实耗时，只保留脱敏后的相关证据，并报告为全树拉取。
+- 探索截图只在有计划的视觉检查或存在歧义时拍摄；下文要求的 attempt/失败证据另行保存。getPageSource、findElement/findElements、截图、导航和会话命令分别计时，标注 UiAutomator2 或 XCUITest/WDA，并把命令传输时间与主机推理时间分开。
+- 每条命令执行前先取得协调者 exploration.py 的 allow 结果，客户端/传输和显式等待（含隐式等待开销）都受其 timeoutMs 约束。卡住的命令会阻塞该会话，直到安全停止；恢复命令只在停止后开始，不因主机计时器到期就启动。预算只由协调者更新；相互独立的设备各自推进。
 
-## 5. Run cases and verify business state
+## 5. 执行用例并核验业务状态
 
-- Run normal, error/permission, and cross-page cases.
-- Create isolated data through the business API and record resource IDs.
-- Assert real UI behavior, then verify final business state through the API, waiting for asynchronous final states.
-- Before each case, decide whether its acceptance criteria require MySQL. If so, the main agent dispatches a separate SQL agent and merges its receipt under the [database verification rules](../argus/references/mysql.md); the business runner runs business assertions only. Otherwise no database connection is opened.
+- 执行正常、异常/权限和跨页面用例。
+- 按 [测试数据](references/fixtures.md) 准备、隔离、登记和回滚数据。
+- 按 [列表对账](references/assertions.md#列表对账) 核对列表；网络观测与故障用例按 [网络](references/network.md) 执行。
+- 先断言真实 UI 行为，再通过接口核验最终业务状态，异步结果等到终态。
+- 每条用例执行前判断验收标准是否需要 MySQL。需要时由主代理派发单独的 SQL agent，并按 [数据库核验规则](../argus/references/mysql.md) 合并其回执；业务 runner 只做业务断言。不需要时不建立数据库连接。
 
-## 6. Save attempt evidence
+## 6. 保存 attempt 证据
 
-- Save each attempt, first failure, redacted assertions, screenshots, device and Appium logs, page source, and video when available. Playwright traces do not apply.
-- Keep the raw runner output at `evidence/appium-results.json`; the execution gate checks it.
-- Missing evidence is `evidence_missing`; a screenshot alone does not pass a case. A retry after an earlier failure stays flaky.
-- For specific screenshot checks, prepare clear original or cropped screenshots for the frozen `vision` subagent using the [visual-check prompt](../argus/references/agents.md#视觉检查); business-state assertions remain required.
+- 保存每次 attempt、首次失败、脱敏后的断言、截图、设备与 Appium 日志、page source，以及可用时的录屏。Playwright trace 不适用。
+- runner 原始输出保存在 `evidence/appium-results.json`，由 execution 门禁校验。目录结构和转换为 `results.json` 的方式见 [执行骨架](references/harness.md#证据)。
+- 缺证据记为 `evidence_missing`；判定通过需要业务状态断言，截图只作佐证。先失败后重试通过的用例仍记为 flaky。
+- 需要检查具体截图时，准备清晰的原图或裁剪图，按 [视觉检查提示词](../argus/references/agents.md#视觉检查) 交给冻结的 `vision` 子代理；业务状态断言仍然必需。
 
-## 7. Reproduce failures and clean resources
+## 7. 复现失败并清理资源
 
-- Reproduce failures and classify product, environment, data, test, flaky, or unknown. Apply [page exploration and failure diagnostics](../argus/references/page-diagnostics.md) to evidence selection, repair limits, and run metrics.
-- Change product code only with separate authorization.
-- Clean only registered resources, read back cleanup, close Appium/WDA sessions, and release the device. On resume, inspect leftover resources before acting.
+- 复现失败并归类为产品、环境、数据、测试、flaky 或未知。证据选择、修复上限和运行指标按 [页面探索与失败诊断](../argus/references/page-diagnostics.md)。
+- 修改产品代码需要单独授权。
+- 只清理已登记的资源并回读清理结果，关闭 Appium/WDA 会话，释放设备。恢复执行时先检查遗留资源再操作。
 
-## 8. Check results and delivery
+## 8. 核对结果与交付
 
-- Record defects through bug-reporter and read back the selected Bug table and run summary. Coverage comes from the execution gate, not a separate script.
-- Report each platform and device. A blocked side of `both` blocks the combined result.
+- 通过 bug-reporter 记录缺陷，并回读所选 Bug 表和 run 汇总。覆盖率以 execution 门禁为准，不另写脚本。
+- 按平台和设备分别报告。`both` 中任一侧 BLOCKED，合并结果即为 BLOCKED。
 
-## Completion criteria
+## 完成条件
 
-- Pass requires all mandatory cases and applicable normal/error/permission obligations in the frozen scope, physical-device business-state checks, failure evidence, exact cleanup, and the execution gate. Supplied-case runs report only that baseline and keep related gaps and partial status.
-- App launch, generated scripts, mocks, or simulator runs are not device acceptance.
-- Credentials and evidence stay in protected local storage.
+- 通过要求：冻结范围内全部必测用例及适用的正常/异常/权限义务、真机业务状态核验、失败证据、精确清理和 execution 门禁全部满足。外部用例 run 只报告该基线，并保留相关缺口和部分完成状态。
+- App 能启动、生成了脚本、使用 mock 或在模拟器上运行，都不算真机验收。
+- 凭据和证据保存在受保护的本地存储中。
 
-## Android session troubleshooting
+## Android 会话排障
 
-When session creation fails, keep the first Appium error and distinguish ADB authorization, hidden API policy, Appium Settings startup, and UiAutomator2 startup. Check the selected device serial, connection, Appium and driver versions, driver doctor, relevant Appium logs, and redacted device logcat around the failure. For Appium Settings startup, inspect its installed/enabled state and the specific launch or crash error. Treat later errors as separate failures, and name a cause only with evidence.
+会话创建失败时，保留 Appium 的第一个报错，区分 ADB 授权、hidden API policy、Appium Settings 启动和 UiAutomator2 启动。检查所选设备序列号、连接、Appium 与 driver 版本、driver doctor、相关 Appium 日志，以及失败前后的脱敏 logcat。Appium Settings 启动失败时，检查其安装/启用状态和具体的启动或崩溃报错。后续报错作为单独的失败处理，有证据才认定原因。
 
-If the installed UiAutomator2 driver supports `appium:ignoreHiddenApiPolicyError` and the failure is specifically a rejected hidden API policy change, retry once with that capability and record the limitation. It only ignores that policy-change failure; Settings startup and other features still need their own evidence. See the [UiAutomator2 driver documentation](https://github.com/appium/appium-uiautomator2-driver) for the installed version.
+如果已装的 UiAutomator2 driver 支持 `appium:ignoreHiddenApiPolicyError`，且失败恰好是 hidden API policy 修改被拒，带上该能力重试一次并记录这项限制。它只忽略这一项策略修改失败；Settings 启动和其他功能仍需各自的证据。以已装版本对应的 [UiAutomator2 driver 文档](https://github.com/appium/appium-uiautomator2-driver) 为准。
 
-Request a device setting or permission change only when the observed error or verified driver documentation links it to the failing step and the selected test needs it. Explain the evidence and exact setting; ordinary ADB connectivity alone does not justify extra USB debugging security settings. With insufficient evidence, continue non-destructive diagnosis and report the cause as unknown. Device reset, data clearing, app uninstall, and unrelated permission grants are not troubleshooting steps. If a necessary action cannot be performed or verified, mark affected cases BLOCKED and keep evidence.
+只有当观察到的报错或已核实的 driver 文档把某项设备设置或权限与失败步骤关联、且所选测试确实需要时，才请求修改。说明证据和具体设置；普通 ADB 连接问题不足以要求额外的 USB 调试安全设置。证据不足时继续做非破坏性诊断，并把原因报告为未知。重置设备、清除数据、卸载 App 和无关的权限授予都不是排障步骤。必要操作无法执行或无法核实时，受影响用例标记为 BLOCKED 并保留证据。

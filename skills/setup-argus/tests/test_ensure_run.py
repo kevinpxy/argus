@@ -137,6 +137,29 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(report["privateFiles"][0]["status"], "FILLED")
         self.assertEqual(json.loads(web.read_text())["baseUrl"], "https://test.example")
 
+    def test_mobile_stage_creates_private_template_that_validator_reports_field_by_field(self):
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        code, report = self.run_ensure("--stage", "explore", "--platform", "mobile",
+                                       "--answers", '{"human_case_review": "yes"}')
+        self.assertEqual(report["status"], "READY", report)
+        entry = report["privateFiles"][0]
+        self.assertEqual((entry["file"], entry["status"]), ("mobile-private.json", "TEMPLATE_CREATED"))
+        self.assertIn("targets[0].deviceId", entry["missingFields"])
+        self.assertIn("service.baseUrl", entry["missingFields"])
+        mobile = self.project_dir / "mobile-private.json"
+        self.assertEqual(mobile.stat().st_mode & 0o777, 0o600)
+        validator = Path(__file__).resolve().parents[2] / "mobile-e2e-test/scripts/validate_config.py"
+        result = subprocess.run([sys.executable, "-B", str(validator), str(mobile)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2)
+        for field in ("targets[0].platform: must be android or ios", "targets[0].deviceId: required",
+                      "targets[0].appPath: required", "service.baseUrl: required",
+                      "accounts.default.password: required"):
+            self.assertIn(field, result.stderr)
+        mobile.write_text(json.dumps({"schemaVersion": 1, "targets": []}))
+        code, report = self.run_ensure("--stage", "explore", "--platform", "mobile")
+        self.assertEqual(report["privateFiles"][0]["status"], "INCOMPLETE")
+        self.assertEqual(json.loads(mobile.read_text())["targets"], [])
+
     def test_custom_model_answer_points_to_guide_until_roles_are_saved(self):
         code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "custom", "case_format": "xlsx"}')
         self.assertEqual(report["status"], "NEEDS_INPUT")

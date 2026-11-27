@@ -148,11 +148,27 @@ class PlatformGateTest(unittest.TestCase):
         self.assertIn("manifest.platforms", gaps(self.run, "target")[0])
 
     def test_execution_requires_raw_output_per_platform(self):
-        write(self.run / "results.json", [{"caseId": "C1", "status": "passed", "attempts": [{"resultHash": "x"}]}])
+        record = {"caseId": "C1", "nodeId": "tests/test_a.py::test_c1", "outcome": "passed"}
+        write(self.run / "results.json", [{"caseId": "C1", "status": "passed",
+                                           "attempts": [{"resultHash": phase_gate.digest(record)}]}])
         self.manifest(["mobile"], execution={"retries": 0})
         self.assertEqual(gaps(self.run, "execution"), ["缺少 evidence/appium-results.json（缺少 mobile runner 原始输出）"])
         write(self.run / "evidence/appium-results.json", {})
+        self.assertEqual(gaps(self.run, "execution"), ["appium-results.json 需要 schemaVersion 1"])
+        write(self.run / "evidence/appium-results.json", {"schemaVersion": 1, "runs": [{"startedAt": "t", "tests": [
+            {"caseId": "C1", "nodeId": "tests/test_a.py::test_c1"}]}]})
+        self.assertIn("outcome 无效", gaps(self.run, "execution")[0])
+        raw = {"schemaVersion": 1, "runs": [{"startedAt": "t", "tests": [dict(record)]}]}
+        write(self.run / "evidence/appium-results.json", raw)
         self.assertEqual(gaps(self.run, "execution"), [])
+        raw["runs"][0]["tests"].append({**record, "caseId": "C2", "outcome": "blocked", "blockedReason": "x"})
+        write(self.run / "evidence/appium-results.json", raw)
+        self.assertEqual(gaps(self.run, "execution"), ["results.json 缺少原始输出中的用例：C2"])
+        raw["runs"][0]["tests"][0]["outcome"] = "failed"
+        raw["runs"][0]["tests"].pop()
+        write(self.run / "evidence/appium-results.json", raw)
+        self.assertEqual(gaps(self.run, "execution"), ["C1: attempts 与 appium-results.json 记录不一致"])
+        write(self.run / "evidence/appium-results.json", {"schemaVersion": 1, "runs": [{"startedAt": "t", "tests": [record]}]})
         self.manifest(["web", "mobile"], execution={"retries": 0})
         web_gaps = gaps(self.run, "execution")
         self.assertEqual(len(web_gaps), 1)

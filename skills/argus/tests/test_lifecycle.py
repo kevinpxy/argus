@@ -372,6 +372,22 @@ class LifecycleTests(unittest.TestCase):
         gate.scripts()
         self.assertTrue(gate.gaps)
 
+    def test_scripts_gate_blocks_missing_or_extra_discovered_cases(self):
+        for tid in ("T1", "T2"):
+            lifecycle.publish(self.run, tid)
+        bound = lifecycle.execution_cases(self.run)
+        self.write("cases/execution-cases.json", bound)
+        self.manifest.update(timing={"review": {"approvedAt": "2026-11-06T10:00:00+08:00"}},
+                             scripts={"generatedAfter": "2026-11-06T10:01:00+08:00"})
+        self.write("manifest.json", self.manifest)
+        rows = [{"caseId": c["caseId"], "automationRef": c["automationRef"]} for c in bound]
+        for discovered, expected in ((rows[:-1], "runner 未发现已批准用例的入口"),
+                                     (rows + [{"caseId": "EXTRA", "automationRef": "x"}], "runner 发现多余用例")):
+            self.write("cases/discovered.txt", discovered)
+            gate = Gate(self.run)
+            gate.scripts()
+            self.assertTrue(any(expected in gap for gap in gate.gaps), gate.gaps)
+
     def test_crash_after_spec_before_receipt_recovers_without_rewrite(self):
         target = self.run / "harness/tests/1.spec.ts"
         target.parent.mkdir(parents=True)
