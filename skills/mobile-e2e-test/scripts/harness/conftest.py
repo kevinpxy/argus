@@ -92,16 +92,12 @@ def target(pytestconfig, private):
 
 @pytest.fixture(scope="session")
 def driver(pytestconfig, private, target):
-    from appium import webdriver
-    from appium.options.common import AppiumOptions
     caps = mobile_kit.build_caps(target, auto_permissions=pytestconfig.getoption("permissions") == "auto")
-    session = webdriver.Remote(private["appium"]["serverUrl"], options=AppiumOptions().load_capabilities(caps))
-    record = {"sessionId": session.session_id, "capabilities": session.capabilities, "startedAt": now()}
-    write_json(RUN / f"evidence/sessions/{session.session_id}.json", record)
-    try:
+    with mobile_kit.open_session(private["appium"]["serverUrl"], caps) as session:
+        record = {"sessionId": session.session_id, "capabilities": session.capabilities, "startedAt": now()}
+        write_json(RUN / f"evidence/sessions/{session.session_id}.json", record)
         yield session
-    finally:
-        session.quit()
+
 
 
 @pytest.fixture(scope="session")

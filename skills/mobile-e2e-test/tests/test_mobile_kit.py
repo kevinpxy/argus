@@ -1,6 +1,8 @@
 import sys
 import tempfile
 import unittest
+from threading import Event
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/harness"))
@@ -15,6 +17,15 @@ class FakeDriver:
     def find_elements(self, by, value):
         self.calls.append((by, value))
         return self.found.get((by, value), [])
+
+
+class ServerKeepaliveTest(unittest.TestCase):
+    def test_stopping_during_pulse_releases_delegate(self):
+        stop = Event()
+        with patch.object(mobile_kit.subprocess, "run", side_effect=lambda *a, **kw: stop.set()) as run:
+            mobile_kit._keep_server_awake(["delegate"], stop)
+        self.assertEqual([call.args[0] for call in run.call_args_list],
+                         [["delegate", "start"], ["delegate", "stop"]])
 
 
 class LocateTest(unittest.TestCase):

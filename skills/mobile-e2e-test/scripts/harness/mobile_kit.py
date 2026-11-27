@@ -3,6 +3,10 @@
 Driver-facing helpers take an Appium driver; pure helpers (locate strategy order, edge inputs,
 capabilities, list collection) are unit-tested without a device.
 """
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, ExitStack
+import subprocess
+from threading import Event
 import time
 from pathlib import Path
 
@@ -152,6 +156,54 @@ def build_caps(target, auto_permissions=True, new_command_timeout=300, command_t
             keys += ("xcodeOrgId", "xcodeSigningId", "updatedWDABundleId")
     caps.update({"appium:" + k: target[k] for k in keys if target.get(k) not in (None, "")})
     return caps
+
+
+def _keep_server_awake(command, stop):
+    # ColorOS 会在数秒内再次冻结一直留在后台的 instrumentation。
+    while not stop.is_set():
+        try:
+            subprocess.run([*command, "start"], check=True, timeout=5)
+            stop.wait(2)
+        finally:
+            subprocess.run([*command, "stop"], check=True, timeout=5)
+        stop.wait(1)
+
+
+@contextmanager
+def open_session(server_url, caps):
+    from appium import webdriver
+    from appium.options.common import AppiumOptions
+
+    with ExitStack() as cleanup:
+        driver = webdriver.Remote(server_url, options=AppiumOptions().load_capabilities(caps))
+        try:
+            if caps["platformName"] == "Android":
+                shell = ["adb", "-s", caps["appium:udid"], "shell"]
+
+                def read(*args):
+                    return subprocess.check_output([*shell, *args], text=True, timeout=5).strip()
+
+                if (read("getprop", "sys.hans.enable") == "true"
+                        and "set-foreground-service-delegate" in read("am", "help")):
+                    user = read("am", "get-current-user")
+                    command = [*shell, "am", "set-foreground-service-delegate", "--user", user,
+                               "io.appium.uiautomator2.server"]
+                    stop = Event()
+                    pool = cleanup.enter_context(ThreadPoolExecutor(max_workers=1))
+                    worker = pool.submit(_keep_server_awake, command, stop)
+                    cleanup.callback(worker.result)
+                    cleanup.callback(stop.set)
+                app_id = caps["appium:appPackage"]
+                if driver.current_package != app_id:
+                    driver.activate_app(app_id)
+                    deadline = time.monotonic() + 10
+                    while driver.current_package != app_id:
+                        if time.monotonic() >= deadline:
+                            raise RuntimeError(f"目标应用未进入前台: {app_id}")
+                        time.sleep(0.25)
+            yield driver
+        finally:
+            driver.quit()
 
 
 def to_background(driver, seconds):
