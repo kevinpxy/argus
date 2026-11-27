@@ -572,3 +572,74 @@ def test_import_xmind_reports_removed_and_duplicate_ids(tmp_path, capsys):
     report = json.loads(capsys.readouterr().out)
     assert report['removed'] == ['TC-001'] and report['duplicates'] == ['TC-002']
     assert report['questions']['changed'] is True
+
+
+def _render(tmp_path, fmt):
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(surveyed(tmp_path), ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src), '--format', fmt]) == 0
+    return src, tmp_path / f'审批驳回后重新发起用例(V0.3).{fmt}'
+
+
+def _import(src, review, capsys):
+    capsys.readouterr()
+    assert cases_tool.main(['import', str(src), '--review', str(review)]) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize('fmt', ['xmind', 'xlsx', 'csv'])
+def test_import_unchanged_review_reports_no_diff(tmp_path, capsys, fmt):
+    src, review = _render(tmp_path, fmt)
+    report = _import(src, review, capsys)
+    assert (report['added'], report['removed'], report['modified'], report['duplicates']) == ([], [], {}, [])
+
+
+def test_import_xlsx_reports_text_changes_new_rows_and_sheet_edits(tmp_path, capsys):
+    src, xlsx = _render(tmp_path, 'xlsx')
+    wb = load_workbook(xlsx)
+    main = wb['用例主表']
+    col = {cell.value: cell.column for cell in main[1]}
+    row = next(r for r in range(2, main.max_row + 1) if main.cell(r, col['用例编号']).value == 'TC-002')
+    main.cell(row, col['预期结果']).value = '1. 流程进入下一节点\n2. B 的待办消失'
+    main.cell(row, col['测试结果']).value = '通过'  # 结果列不算用例内容
+    new = main.max_row + 1  # 场景列留空，视同合并单元格沿用上一行
+    main.cell(new, col['用例标题']).value = '新增一条'
+    main.cell(new, col['操作步骤']).value = '点击提交'
+    main.cell(new, col['预期结果']).value = '提示成功'
+    wb['本轮不测'].cell(2, 3).value = '改过的原因'
+    wb.save(xlsx)
+
+    report = _import(src, xlsx, capsys)
+    assert report['modified'] == {'TC-002': {'expected': {'before': ['流程进入下一节点，B 的待办消失'],
+                                                          'after': ['流程进入下一节点', 'B 的待办消失']}}}
+    assert report['added'] == [{'group': '再次提交', 'title': '新增一条', 'preconditions': [],
+                                'steps': ['点击提交'], 'expected': ['提示成功']}]
+    assert report['questions'] == {'changed': False} and report['outOfScope'] == {'changed': True}
+
+
+def test_import_csv_reports_removed_and_duplicate_ids(tmp_path, capsys):
+    import csv
+    src, path = _render(tmp_path, 'csv')
+    with open(path, encoding='utf-8-sig', newline='') as f:
+        rows = list(csv.reader(f))
+    header = rows[0]
+    tc2 = next(r for r in rows if r[header.index('用例编号')] == 'TC-002')
+    rows = [header, tc2, tc2]
+    with open(path, 'w', encoding='utf-8-sig', newline='') as f:
+        csv.writer(f).writerows(rows)
+
+    report = _import(src, path, capsys)
+    assert report['removed'] == ['TC-001'] and report['duplicates'] == ['TC-002']
+    assert report['questions'] == {'changed': None} and report['outOfScope'] == {'changed': None}
+
+
+def test_import_rejects_unknown_format_and_missing_columns(tmp_path, capsys):
+    src, path = _render(tmp_path, 'csv')
+    other = tmp_path / 'review.txt'
+    other.write_text('x', encoding='utf-8')
+    capsys.readouterr()
+    assert cases_tool.main(['import', str(src), '--review', str(other)]) == 1
+    assert 'ERROR' in capsys.readouterr().out
+    path.write_text('场景,用例标题\n配置开关,x\n', encoding='utf-8-sig')
+    assert cases_tool.main(['import', str(src), '--review', str(path)]) == 1
+    assert '用例编号' in capsys.readouterr().out

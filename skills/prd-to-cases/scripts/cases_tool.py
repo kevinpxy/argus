@@ -4,11 +4,11 @@
 用法：
   python3 cases_tool.py lint   <cases.json>
   python3 cases_tool.py render <cases.json> [--out <目录>] [--format xlsx|xmind|csv]
-  python3 cases_tool.py import <cases.json> --review <评审交回.xmind>
+  python3 cases_tool.py import <cases.json> --review <评审交回.xmind|xlsx|csv>
 
 lint 做结构检查，并用 git 核对源码摸底引用的文件确实存在于基线；不判断业务对错，
 业务质量由评审子 Agent 与人工评审负责。render 通过后打印交付摘要，交付消息以它为准。
-import 按编号标签读回评审交回的 XMind，输出与 cases.json 的身份和文字差异（JSON），不改写 cases.json。
+import 按用例编号读回评审交回的 XMind/Excel/CSV，输出与 cases.json 的身份和文字差异（JSON），不改写 cases.json。
 """
 import argparse
 import csv
@@ -481,31 +481,99 @@ def _subtree(nodes):
     return [[n.get('title', ''), [c.get('title', '') for c in _children(n)]] for n in nodes]
 
 
-def import_xmind(path, data):
-    """读回评审 XMind，按编号标签与 cases.json 比对，只报告差异，取舍由评审流程决定。"""
+def _expected_branches(data):
+    rules = {r['id']: r for r in data['rules']}
+    return {
+        'xmind': {
+            '待确认事项': [[q['question'], [f"当前按此编写：{q['assumption']}"]] for q in data.get('questions') or []],
+            '本轮不测': [[f"{rules[o['rule']]['ref']} {rules[o['rule']]['text']}", [f"不测原因：{o['reason']}"]]
+                     for o in data.get('outOfScope') or []]},
+        'xlsx': {
+            '待确认事项': [[q['topic'], q['question'], q['assumption'],
+                       '\n'.join({c['id']: c['title'] for c in data['cases']}.get(i, i) for i in q.get('cases') or [])]
+                      for q in data.get('questions') or []],
+            '本轮不测': [[rules[o['rule']]['ref'], rules[o['rule']]['text'], o['reason']]
+                     for o in data.get('outOfScope') or []]}}
+
+
+def _read_xmind(path, data):
     with zipfile.ZipFile(path) as z:
         root = json.loads(z.read('content.json'))[0]['rootTopic']
-    rules = {r['id']: r for r in data['rules']}
-    expected_branches = {
-        '待确认事项': [[q['question'], [f"当前按此编写：{q['assumption']}"]] for q in data.get('questions') or []],
-        '本轮不测': [[f"{rules[o['rule']]['ref']} {rules[o['rule']]['text']}", [f"不测原因：{o['reason']}"]]
-                 for o in data.get('outOfScope') or []]}
-    branches, reviewed, added, duplicates = {}, {}, [], []
+    expected = _expected_branches(data)['xmind']
+    branches, cases = {}, []
     for group in _children(root):
-        if group.get('title') in expected_branches:
+        if group.get('title') in expected:
             branches[group['title']] = _subtree(_children(group))
             continue
         for node in _children(group):
             parts = {SECTIONS[s['title']]: _items(s) for s in _children(node) if s.get('title') in SECTIONS}
             case = {'group': group.get('title', ''), 'title': node.get('title', ''),
                     **{field: parts.get(field, []) for field in SECTIONS.values()}}
-            case_id = next((label for label in node.get('labels') or [] if CASE_ID.match(label)), None)
-            if case_id is None:
-                added.append(case)
-            elif case_id in reviewed:
-                duplicates.append(case_id)
-            else:
-                reviewed[case_id] = case
+            cases.append((next((label for label in node.get('labels') or [] if CASE_ID.match(label)), None), case))
+    return cases, {name: branches.get(name, []) != rows for name, rows in expected.items()}
+
+
+def _cell(value):
+    return '' if value is None else str(value).strip()
+
+
+def _table_cases(rows):
+    """主表的逆操作：按表头取列，场景留空时沿用上一行（合并单元格），编号为空的有效行是新增。"""
+    header = [_cell(v) for v in rows[0]] if rows else []
+    missing = [name for name in ('场景', '用例编号', '用例标题', *SECTIONS) if name not in header]
+    if missing:
+        raise ValueError(f"评审表缺少列：{'、'.join(missing)}")
+    col = {name: header.index(name) for name in header}
+    cases, group = [], ''
+    for row in rows[1:]:
+        cells = [_cell(v) for v in row] + [''] * len(header)
+        if not any(cells[col[name]] for name in ('用例编号', '用例标题', *SECTIONS)):
+            continue
+        group = cells[col['场景']] or group
+        case = {'group': group, 'title': cells[col['用例标题']],
+                **{field: _items({'children': {'attached': [{'title': cells[col[name]]}]}})
+                   for name, field in SECTIONS.items()}}
+        case_id = cells[col['用例编号']]
+        cases.append((case_id if CASE_ID.match(case_id) else None, case))
+    return cases
+
+
+def _read_xlsx(path, data):
+    from openpyxl import load_workbook
+    wb = load_workbook(path, read_only=True, data_only=True)
+    cases = _table_cases(list(wb['用例主表'].iter_rows(values_only=True)))
+    changed = {}
+    for name, expected in _expected_branches(data)['xlsx'].items():
+        rows = []
+        if name in wb.sheetnames:
+            rows = [[_cell(v) for v in row] for row in list(wb[name].iter_rows(values_only=True))[1:]]
+            rows = [row for row in rows if any(row)]
+        changed[name] = rows != [[_cell(v) for v in row] for row in expected]
+    return cases, changed
+
+
+def _read_csv(path, data):
+    with open(path, encoding='utf-8-sig', newline='') as f:
+        return _table_cases(list(csv.reader(f))), {'待确认事项': None, '本轮不测': None}  # CSV 只含主表
+
+
+READERS = {'.xmind': _read_xmind, '.xlsx': _read_xlsx, '.csv': _read_csv}
+
+
+def import_review(path, data):
+    """读回评审交回文件，按用例编号与 cases.json 比对，只报告差异，取舍由评审流程决定。"""
+    reader = READERS.get(Path(path).suffix.lower())
+    if reader is None:
+        raise ValueError(f"不支持的评审文件格式，可用：{'、'.join(READERS)}")
+    cases, changed = reader(path, data)
+    reviewed, added, duplicates = {}, [], []
+    for case_id, case in cases:
+        if case_id is None:
+            added.append(case)
+        elif case_id in reviewed:
+            duplicates.append(case_id)
+        else:
+            reviewed[case_id] = case
     original = {c['id']: c for c in data['cases']}
     modified = {}
     for case_id, case in reviewed.items():
@@ -519,16 +587,14 @@ def import_xmind(path, data):
             'added': added, 'removed': sorted(set(original) - set(reviewed)),
             'unknown': sorted(set(reviewed) - set(original)), 'duplicates': sorted(set(duplicates)),
             'modified': modified,
-            **{key: {'changed': branches.get(name, []) != expected}
-               for key, name, expected in (('questions', '待确认事项', expected_branches['待确认事项']),
-                                           ('outOfScope', '本轮不测', expected_branches['本轮不测']))}}
+            'questions': {'changed': changed['待确认事项']}, 'outOfScope': {'changed': changed['本轮不测']}}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=['lint', 'render', 'import'])
     parser.add_argument('cases')
-    parser.add_argument('--review', help='import 读回的评审交回 XMind')
+    parser.add_argument('--review', help='import 读回的评审交回文件（xmind/xlsx/csv）')
     parser.add_argument('--out', help='render 输出目录，默认与 cases.json 同目录')
     parser.add_argument('--format', choices=list(RENDERERS), default='xlsx', help='评审文件格式，默认 xlsx')
     args = parser.parse_args(argv)
@@ -556,9 +622,10 @@ def main(argv=None):
         return 0
     if args.command == 'import':
         try:
-            report = import_xmind(args.review, data)
-        except (TypeError, OSError, KeyError, IndexError, zipfile.BadZipFile, json.JSONDecodeError) as exc:
-            print(f'ERROR 无法读取评审 XMind {args.review}：{exc}')
+            report = import_review(args.review, data)
+        except (TypeError, ValueError, OSError, KeyError, IndexError, zipfile.BadZipFile,
+                json.JSONDecodeError, UnicodeDecodeError) as exc:
+            print(f'ERROR 无法读取评审文件 {args.review}：{exc}')
             return 1
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
