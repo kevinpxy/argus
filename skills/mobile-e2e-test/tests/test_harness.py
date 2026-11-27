@@ -53,6 +53,7 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual((self.harness / "conftest.py").read_text(), "# customized\n")
         self.assertIn("conftest.py", json.loads(result.stdout)["kept"])
+        self.assertEqual(json.loads(result.stdout)["differsFromTemplate"], ["conftest.py"])
 
     def test_discovery_writes_case_and_automation_ref(self):
         result = run(SCRIPTS / "discover.py", self.run_dir)
@@ -86,6 +87,116 @@ class HarnessTest(unittest.TestCase):
         run("-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_sample.py::test_fails", cwd=self.harness)
         raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
         self.assertEqual(len(raw["runs"]), 2)
+
+    def recording_cases(self, *, start_error=None, stop_error=None, scope="session", fail=False):
+        (self.harness / "tests/conftest.py").write_text(textwrap.dedent(f'''
+            import base64
+            import json
+            from pathlib import Path
+            import pytest
+
+            RUN = Path(__file__).resolve().parents[2]
+            CALLS = RUN / "calls.json"
+
+            class Driver:
+                def command(self, name, error):
+                    calls = json.loads(CALLS.read_text()) if CALLS.exists() else []
+                    calls.append(name)
+                    CALLS.write_text(json.dumps(calls))
+                    if error:
+                        raise RuntimeError(error)
+
+                def start_recording_screen(self):
+                    self.command("start", {start_error!r})
+
+                def stop_recording_screen(self):
+                    self.command("stop", {stop_error!r})
+                    return base64.b64encode(b"video").decode()
+
+                def get_screenshot_as_file(self, path):
+                    Path(path).write_bytes(b"screenshot")
+
+                page_source = "<page/>"
+
+                def get_log(self, kind):
+                    return [{{"message": "device log"}}]
+
+            @pytest.fixture(scope={scope!r})
+            def driver():
+                return Driver()
+
+            @pytest.fixture
+            def target():
+                return {{"platform": "android"}}
+        '''))
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent(f'''
+            import pytest
+
+            @pytest.mark.case("C-1")
+            def test_first(driver):
+                assert True
+
+            @pytest.mark.case("C-2")
+            def test_second(driver, target):
+                assert {not fail!r}, "business failure"
+        '''))
+        result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
+        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
+        tests = raw["runs"][0]["tests"]
+        calls = json.loads((self.run_dir / "calls.json").read_text())
+        self.assertEqual((self.run_dir / "evidence/network/current-case").read_text(), "")
+        return result, tests, calls
+
+    def test_confirmed_recording_unavailability_is_cached_for_the_session(self):
+        messages = (
+            "No screen recordings have been stored on the device so far",
+            "The expected screen record file '/sdcard/recording.mp4' does not exist after 5000ms",
+        )
+        for message in messages:
+            for phase in ("start", "stop"):
+                with self.subTest(message=message, phase=phase):
+                    result, tests, calls = self.recording_cases(**{phase + "_error": message})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual([test["outcome"] for test in tests], ["passed", "passed"])
+                    self.assertEqual(calls, ["start"] if phase == "start" else ["start", "stop"])
+                    for test in tests:
+                        self.assertIn(message, test["evidence"]["videoError"])
+                        self.assertNotIn("video", test["evidence"])
+                    (self.run_dir / "calls.json").unlink()
+                    (self.run_dir / "evidence/appium-results.json").unlink()
+
+    def test_recording_unavailability_does_not_leak_to_a_new_driver(self):
+        result, tests, calls = self.recording_cases(
+            start_error="No screen recordings have been stored on the device so far", scope="function")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["start", "start"])
+
+    def test_unknown_recording_errors_still_fail_and_clear_the_case_marker(self):
+        for phase in ("start", "stop"):
+            with self.subTest(phase=phase):
+                result, tests, calls = self.recording_cases(**{phase + "_error": "session disconnected"})
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual([test["outcome"] for test in tests], ["error", "error"])
+                self.assertTrue(all("session disconnected" in test["error"] for test in tests))
+                self.assertEqual(calls, ["start", "start"] if phase == "start" else ["start", "stop"] * 2)
+                (self.run_dir / "calls.json").unlink()
+                (self.run_dir / "evidence/appium-results.json").unlink()
+
+    def test_business_failure_keeps_its_evidence_when_recording_is_unavailable(self):
+        result, tests, calls = self.recording_cases(
+            stop_error="No screen recordings have been stored on the device so far", fail=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(tests[1]["outcome"], "failed")
+        self.assertIn("business failure", tests[1]["error"])
+        for name in ("screenshot", "page-source", "device"):
+            self.assertTrue((self.run_dir / tests[1]["evidence"][name]).is_file())
+
+    def test_available_recording_is_saved_for_each_case(self):
+        result, tests, calls = self.recording_cases()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(calls, ["start", "stop"] * 2)
+        for test in tests:
+            self.assertEqual((self.run_dir / test["evidence"]["video"]).read_bytes(), b"video")
 
 
 class ResultsTest(unittest.TestCase):

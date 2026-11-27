@@ -15,12 +15,14 @@ FILES = ("conftest.py", "mobile_kit.py", "pytest.ini")
 def scaffold(run_dir):
     harness = run_dir / "harness"
     (harness / "tests").mkdir(parents=True, exist_ok=True, mode=0o700)
-    created, kept = [], []
+    created, kept, differing = [], [], []
     settings = {"argusScripts": str(TEMPLATE.parents[2] / "argus/scripts")}
     for name in FILES:
         target = harness / name
         if target.exists():
             kept.append(name)
+            if target.read_bytes() != (TEMPLATE / name).read_bytes():
+                differing.append(name)
         else:
             shutil.copyfile(TEMPLATE / name, target)
             created.append(name)
@@ -30,7 +32,8 @@ def scaffold(run_dir):
     else:
         config.write_text(json.dumps(settings, indent=2) + "\n")
         created.append(config.name)
-    return {"status": "READY", "harness": str(harness), "created": created, "kept": kept}
+    return {"status": "READY", "harness": str(harness), "created": created, "kept": kept,
+            "differsFromTemplate": differing}
 
 
 if __name__ == "__main__":

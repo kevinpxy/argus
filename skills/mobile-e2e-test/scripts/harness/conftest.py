@@ -9,6 +9,7 @@ import importlib
 import json
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -128,18 +129,36 @@ def case_evidence(request):
     CURRENT_CASE.parent.mkdir(parents=True, exist_ok=True)
     CURRENT_CASE.write_text(case)
     request.node.argus_dir = RUN / "evidence/cases" / case / request.config.argus_started.replace(":", "")
-    session = request.getfixturevalue("driver") if "driver" in request.fixturenames else None
-    if session:
-        session.start_recording_screen()
+    session, recording = None, False
     try:
+        session = request.getfixturevalue("driver") if "driver" in request.fixturenames else None
+        if session is not None and not getattr(session, "_argus_recording_error", None):
+            screen_recording(session, "start_recording_screen")
+            recording = not getattr(session, "_argus_recording_error", None)
         yield
     finally:
-        if session:
-            request.node.argus_dir.mkdir(parents=True, exist_ok=True)
-            video = request.node.argus_dir / "video.mp4"
-            video.write_bytes(base64.b64decode(session.stop_recording_screen()))
-            request.node.argus_video = str(video.relative_to(RUN))
-        CURRENT_CASE.write_text("")
+        try:
+            if recording:
+                content = screen_recording(session, "stop_recording_screen")
+                if content is not None:
+                    request.node.argus_dir.mkdir(parents=True, exist_ok=True)
+                    video = request.node.argus_dir / "video.mp4"
+                    video.write_bytes(base64.b64decode(content))
+                    request.node.argus_video = str(video.relative_to(RUN))
+        finally:
+            request.node.argus_recording_error = getattr(session, "_argus_recording_error", None)
+            CURRENT_CASE.write_text("")
+
+
+def screen_recording(session, command):
+    try:
+        return getattr(session, command)()
+    except Exception as error:
+        message = str(error)
+        if ("No screen recordings have been stored on the device so far" not in message
+                and not re.search(r"The expected screen record file .+ does not exist after \d+ms", message)):
+            raise
+        session._argus_recording_error = message[:1000]
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -165,6 +184,8 @@ def pytest_runtest_makereport(item, call):
             record["evidence"] = {k: os.path.relpath(v, RUN) if not k.endswith("Error") else v for k, v in saved.items()}
     if report.when == "teardown" and getattr(item, "argus_video", None):
         record.setdefault("evidence", {})["video"] = item.argus_video
+    if report.when == "teardown" and getattr(item, "argus_recording_error", None):
+        record.setdefault("evidence", {})["videoError"] = item.argus_recording_error
 
 
 def pytest_sessionfinish(session):

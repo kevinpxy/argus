@@ -4,13 +4,13 @@
 
 ## 搭建与发现
 
-1. 搭建骨架（已有文件保留不动）：
+1. 搭建骨架：
 
    ```text
    python3 <this-skill>/scripts/scaffold.py <runDir>
    ```
 
-   在 `<runDir>/harness/` 下得到 `conftest.py`、`mobile_kit.py`、`pytest.ini`、`harness.json` 和 `tests/`。Python 依赖按 [Appium 安装](appium.md) 装进 run 目录的 venv。
+   生成与保留的文件以脚本输出为准。恢复旧 run 时，按 `differsFromTemplate` 检查会话建立、超时和取证逻辑。设备任务结束后合入缺失的修复，保留自定义的发现与绑定逻辑。按 [Python 依赖](appium.md#安装移动测试依赖) 配置 run 的 venv。
 2. 生成的测试文件放 `harness/tests/`，每个测试恰好一个 `@pytest.mark.case("<caseId>")`；依赖代理、数据库等额外能力时加 `@pytest.mark.needs("network-observe")`。`<runDir>/capabilities.json` 的 `available` 缺少该能力时，用例记为 BLOCKED，原因写进原始输出。
 3. 需要登录的用例使用 `login_as(role, tenant)` fixture；App 的登录步骤写在 `harness/tests/app_login.py` 的 `login(driver, account)`，账号来自 claim 绑定，只在内存中使用。
 4. 用真实 runner 收集并写出 `cases/discovered.txt`：
