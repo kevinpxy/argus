@@ -78,7 +78,12 @@ description: Turns a PRD into human-review test cases (Excel, XMind or CSV) in o
 
 ## 6. 出表并交付
 
-由 argus 调用时取 ensure-run 报告的 `effective.caseFormat`（项目级保存，见 [问答顺序](../setup-argus/references/interaction.md#问答顺序)），直接出表。单独使用时，出表前按 [工具选择](../setup-argus/references/interaction.md#工具选择) 用宿主的选择工具问一次，三选一：
+格式按顺序取第一个可用的：
+
+1. 用户本次请求点名的格式。
+2. 由 argus 调用时取 ensure-run 报告的 `effective.caseFormat`（项目级保存，见 [问答顺序](../setup-argus/references/interaction.md#问答顺序)）。
+3. 修订、重新评审或补充用例时，同一功能已交付过评审表：省略 `--format`，render 沿用出表目录已有的格式。原文件不在当前出表目录时，沿用对话里上次交付的格式，或把 `--out` 指回原出表目录。
+4. 首次单独使用：出表前按 [工具选择](../setup-argus/references/interaction.md#工具选择) 用宿主的选择工具问一次，三选一：
 
 | 选项 | `--format` | 产出「功能名称用例(V版本).<扩展名>」 |
 | --- | --- | --- |
@@ -89,7 +94,9 @@ description: Turns a PRD into human-review test cases (Excel, XMind or CSV) in o
 用户不在或要求直接生成时用 `xlsx`。
 
 ```bash
-python3 <本目录>/scripts/cases_tool.py render <cases.json> --format <xlsx|xmind|csv>
+python3 <本目录>/scripts/cases_tool.py render <cases.json> [--format <xlsx|xmind|csv>]
 ```
+
+render 会按 `cases.json` 重写出表目录里本功能各格式的同名评审表，因此用户交回的修改版另存到 `review/` 子目录或另起文件名，先按 [评审交回](../argus/references/case-review.md#发出与交回) 用 `import` 比对并写回 `cases.json`，再 render。render 打印的 `WARN 旧版本评审文件` 要在交付消息里说明以新文件为准。
 
 render 输出的交付摘要是条数、分组、摸底和文件路径的唯一来源，交付消息照它转述，再补充最需要拍板的 1~2 条待确认事项和评审子 Agent 发现并修复了什么。没有交付摘要就如实报告卡在哪一步。交付评审表即本技能结束；需要执行时，由人工评审通过后再交给执行技能。

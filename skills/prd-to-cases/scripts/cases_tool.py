@@ -4,6 +4,7 @@
 用法：
   python3 cases_tool.py lint   <cases.json>
   python3 cases_tool.py render <cases.json> [--out <目录>] [--format xlsx|xmind|csv]
+  （render 会同步重渲染出表目录里该功能已有的每种格式；不传 --format 时只沿用已有格式，都没有才用 xlsx）
   python3 cases_tool.py import <cases.json> --review <评审交回.xmind|xlsx|csv>
 
 lint 做结构检查，并用 git 核对源码摸底引用的文件确实存在于基线；不判断业务对错，
@@ -296,6 +297,12 @@ def _numbered(items):
 def deliverable_name(data, ext='xlsx'):
     version = str(data.get('version') or '').strip()
     return f"{data['feature']}用例({version}).{ext}" if version else f"{data['feature']}用例.{ext}"
+
+
+def existing_deliverables(out, data):
+    """出表目录里本功能已渲染的评审文件（任意版本），返回 [(格式, 路径)]；另存的交回文件名不匹配，不会被覆盖。"""
+    pattern = re.compile(re.escape(str(data['feature'])) + r'用例(\([^()]*\))?\.(xlsx|xmind|csv)$')
+    return sorted((m.group(2), p) for p in out.iterdir() if p.is_file() and (m := pattern.fullmatch(p.name)))
 
 
 def source_digest(data):
@@ -596,7 +603,8 @@ def main(argv=None):
     parser.add_argument('cases')
     parser.add_argument('--review', help='import 读回的评审交回文件（xmind/xlsx/csv）')
     parser.add_argument('--out', help='render 输出目录，默认与 cases.json 同目录')
-    parser.add_argument('--format', choices=list(RENDERERS), default='xlsx', help='评审文件格式，默认 xlsx')
+    parser.add_argument('--format', choices=list(RENDERERS),
+                        help='评审文件格式；省略时沿用出表目录已有格式，都没有用 xlsx')
     args = parser.parse_args(argv)
 
     cases_path = Path(args.cases)
@@ -632,9 +640,15 @@ def main(argv=None):
 
     out = Path(args.out) if args.out else Path(args.cases).parent
     out.mkdir(parents=True, exist_ok=True)
-    review = out / deliverable_name(data, args.format)
-    RENDERERS[args.format](data, review)
-    print(summary(data, [review, Path(args.cases)]))
+    existing = existing_deliverables(out, data)
+    formats = [fmt for fmt in RENDERERS if fmt == args.format or any(fmt == f for f, _ in existing)] or ['xlsx']
+    reviews = [out / deliverable_name(data, fmt) for fmt in formats]
+    for fmt, review in zip(formats, reviews):
+        RENDERERS[fmt](data, review)
+    for _, old in existing:
+        if old not in reviews:
+            print(f'WARN  旧版本评审文件已由本次渲染取代，交付时说明以新文件为准：{old}')
+    print(summary(data, [*reviews, Path(args.cases)]))
     return 0
 
 

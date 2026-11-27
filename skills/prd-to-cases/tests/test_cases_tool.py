@@ -643,3 +643,52 @@ def test_import_rejects_unknown_format_and_missing_columns(tmp_path, capsys):
     path.write_text('场景,用例标题\n配置开关,x\n', encoding='utf-8-sig')
     assert cases_tool.main(['import', str(src), '--review', str(path)]) == 1
     assert '用例编号' in capsys.readouterr().out
+
+
+def test_render_without_format_reuses_existing_deliverable_format(tmp_path):
+    data = surveyed(tmp_path)
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
+
+    data['cases'][0]['title'] = '评审后修订的标题'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src)]) == 0
+    assert not list(tmp_path.glob('*.xlsx'))
+    assert cases_tool.review_matches(tmp_path / '审批驳回后重新发起用例(V0.3).xmind', data, 'xmind')
+
+
+def test_render_refreshes_every_existing_format_so_deliverables_stay_in_sync(tmp_path, capsys):
+    data = surveyed(tmp_path)
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
+
+    data['cases'][0]['title'] = '评审后修订的标题'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    capsys.readouterr()
+    assert cases_tool.main(['render', str(src), '--format', 'xlsx']) == 0
+    out = capsys.readouterr().out
+    for ext in ('xlsx', 'xmind'):
+        path = tmp_path / f'审批驳回后重新发起用例(V0.3).{ext}'
+        assert cases_tool.review_matches(path, data, ext)
+        assert str(path) in out
+
+
+def test_render_carries_format_across_version_bump_and_flags_old_version(tmp_path, capsys):
+    data = surveyed(tmp_path)
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['render', str(src), '--format', 'xmind']) == 0
+    (tmp_path / 'review').mkdir()
+    (tmp_path / '审批驳回后重新发起用例(V0.3)-评审版.xlsx').write_bytes(b'user file')
+
+    data['version'] = 'V0.4'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    capsys.readouterr()
+    assert cases_tool.main(['render', str(src)]) == 0
+    out = capsys.readouterr().out
+    assert cases_tool.review_matches(tmp_path / '审批驳回后重新发起用例(V0.4).xmind', data, 'xmind')
+    assert not (tmp_path / '审批驳回后重新发起用例(V0.4).xlsx').exists()
+    assert 'WARN' in out and '审批驳回后重新发起用例(V0.3).xmind' in out
+    assert (tmp_path / '审批驳回后重新发起用例(V0.3)-评审版.xlsx').read_bytes() == b'user file'

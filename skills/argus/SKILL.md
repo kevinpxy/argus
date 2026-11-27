@@ -16,7 +16,7 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 
 ## 1. 登记 run
 
-按 [新 run 复用入口](../setup-argus/SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath、冻结的 runConfigPath 和 manifestPath。脚本返回问题时提出选择并暂停等回答。READY 时 manifest 已含 run 身份，projectId 按当前目录自动分配，直接沿用。
+按 [新 run 复用入口](../setup-argus/SKILL.md#2-调用-ensure-run) 调用 `host_config.py ensure-run --stage <阶段>`，取得 runId、仓库外 workspacePath、冻结的 runConfigPath 和 manifestPath。脚本返回问题时提出选择并暂停等回答。READY 时 manifest 已含 run 身份，projectId 按当前目录自动分配，直接沿用。用户点名用例格式时加 `--case-format`；同一需求修订另起关联 run 且没点名时，传上一个 run 的 `caseFormat`，评审表格式保持一致。
 
 在 manifest 补写 `source`：`{"prdHash": <PRD 原始字节 SHA-256>, "revision": <有源码写 origin/main@SHA 或 main@SHA，否则写应用版本>}`。
 
