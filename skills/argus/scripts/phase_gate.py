@@ -183,6 +183,62 @@ def final_status(outcomes):
     return last
 
 
+PRECONDITION_KINDS = {"data", "state"}
+PRECONDITION_SOURCES = {"sql", "api", "fixture"}
+
+
+def precondition_kind_gaps(cases, tasks) -> list[str]:
+    """每条有前置的用例逐条标注 data（依赖特定业务记录）或 state（会话/页面状态）。"""
+    fixtures = {case["caseId"]: case.get("fixtures") or [] for case in cases}
+    gaps = []
+    for task in tasks:
+        kinds = task.get("preconditionKinds", {})
+        if not isinstance(kinds, dict) or not set(kinds) <= set(task.get("caseIds") or []):
+            gaps.append(f"{task.get('taskId')}: preconditionKinds 必须关联本任务用例")
+            continue
+        for cid in task.get("caseIds") or []:
+            count = len(fixtures.get(cid, []))
+            declared = kinds.get(cid, [])
+            if not (isinstance(declared, list) and len(declared) == count
+                    and all(kind in PRECONDITION_KINDS for kind in declared)):
+                gaps.append(f"{cid}: preconditionKinds 须为 {count} 条前置逐条标注 data 或 state")
+    return gaps
+
+
+def _run_file(run_dir, ref) -> bool:
+    try:
+        return isinstance(ref, str) and safe_path(Path(run_dir), ref).is_file()
+    except ValueError:
+        return False
+
+
+def precondition_evidence_gaps(run_dir, tasks, items) -> list[str]:
+    """通过结论依赖的 data 前置必须有真实记录 ID 与证据文件，否则结论与数据无关。"""
+    data = {cid: [i for i, kind in enumerate(kinds) if kind == "data"]
+            for task in tasks for cid, kinds in (task.get("preconditionKinds") or {}).items()}
+    gaps = []
+    for item in items:
+        cid = item.get("caseId") or "<no-id>"
+        if item.get("status") not in ("passed", "flaky") or not data.get(cid):
+            continue
+        receipt = read_json(safe_path(Path(run_dir), f"evidence/preconditions/{cid}.json"))
+        entries = receipt.get("items") if isinstance(receipt, dict) and receipt.get("caseId") == cid else None
+        proven = set()
+        for entry in entries if isinstance(entries, list) else []:
+            refs = entry.get("evidenceRefs") if isinstance(entry, dict) else None
+            ids = entry.get("ids") if isinstance(entry, dict) else None
+            if (entry.get("source") in PRECONDITION_SOURCES
+                    and isinstance(ids, list) and ids and all(isinstance(v, str) and v.strip() for v in ids)
+                    and isinstance(refs, list) and refs
+                    and all(_run_file(run_dir, r) for r in refs)):
+                proven.add(entry.get("index"))
+        missing = [i for i in data[cid] if i not in proven]
+        if missing:
+            gaps.append(f"{cid}: 通过结论缺少前置数据证据（前置序号 {missing}），"
+                        f"补 evidence/preconditions/{cid}.json 或改判 blocked")
+    return gaps
+
+
 def appium_result_gaps(raw, items, required_checks=None) -> list[str]:
     """results.json 的每个 attempt 必须对应 appium-results.json 中同一 caseId 的一条记录（resultHash 一致）。"""
     gaps = appium_raw_gaps(raw)
@@ -670,6 +726,7 @@ class Gate:
                 self.need(isinstance(required, list) and all(isinstance(r, dict) and type(r.get("index")) is int
                           and 0 <= r["index"] < counts.get(cid, 0) for r in required), f"{cid}: 无效断言索引")
                 self.need(required == declared.get(cid, []), f"{cid}: 采集到的移动端断言与脚本计划不一致")
+        self.gaps.extend(precondition_kind_gaps(cases, plan["tasks"]))
         covered = {item.get("caseId") for item in discovered if isinstance(item, dict)}
         uncovered = [item.get("caseId") for item in cases if item.get("caseId") not in covered]
         extra = sorted(covered - {item.get("caseId") for item in cases})
@@ -704,6 +761,12 @@ class Gate:
                 if not attempt.get("resultHash"):
                     missing.append(f"{case_id}: attempt 缺 resultHash")
         self.need(not missing, "执行事实缺口：" + "; ".join(missing[:10]))
+        plan_path = (self.manifest.get("scripts") or {}).get("planRef") or "cases/scripts/plan.json"
+        try:
+            plan = read_json(safe_path(self.run_dir, plan_path)) or {}
+            self.gaps.extend(precondition_evidence_gaps(self.run_dir, plan.get("tasks") or [], items))
+        except ValueError as exc:
+            self.need(False, "前置数据证据校验失败：" + str(exc))
         for platform in sorted(platforms):
             if self.need_file(RAW_OUTPUTS[platform], f"缺少 {platform} runner 原始输出") and platform == "mobile":
                 from lifecycle import validate_published_scripts

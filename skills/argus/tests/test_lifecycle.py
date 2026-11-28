@@ -12,7 +12,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import lifecycle
 from case_contract import execution_cases, review_artifacts
-from phase_gate import Gate
+from phase_gate import Gate, precondition_evidence_gaps, precondition_kind_gaps
 from metrics import summarize
 
 
@@ -420,6 +420,40 @@ class LifecycleTests(unittest.TestCase):
         gate = Gate(self.run)
         gate.scripts()
         self.assertEqual(gate.gaps, [])
+
+    def test_precondition_kinds_must_classify_every_precondition(self):
+        cases = [{"caseId": "C1", "fixtures": ["已登录", "存在归档品牌"]}, {"caseId": "C2", "fixtures": []}]
+        task = {"taskId": "T1", "caseIds": ["C1", "C2"]}
+        for kinds, ok in ((None, False), (["state"], False), (["state", "maybe"], False),
+                          (["state", "data"], True)):
+            if kinds is not None:
+                task["preconditionKinds"] = {"C1": kinds}
+            with self.subTest(kinds=kinds):
+                gaps = precondition_kind_gaps(cases, [task])
+                self.assertEqual(not gaps, ok, gaps)
+        task["preconditionKinds"] = {"C1": ["state", "data"], "C9": ["data"]}
+        self.assertTrue(precondition_kind_gaps(cases, [task]))
+
+    def test_passed_case_with_data_precondition_needs_record_ids(self):
+        tasks = [{"taskId": "T1", "caseIds": ["C1", "C2"],
+                  "preconditionKinds": {"C1": ["state", "data"], "C2": ["state"]}}]
+        items = [{"caseId": "C1", "status": "passed"}, {"caseId": "C2", "status": "passed"},
+                 {"caseId": "C3", "status": "blocked"}]
+        gaps = precondition_evidence_gaps(self.run, tasks, items)
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("C1", gaps[0])
+        self.write("evidence/db/C1-pre.json", {"rows": 2})
+        good = {"source": "sql", "ids": ["B-ARCHIVED", "B-DRAFT"], "evidenceRefs": ["evidence/db/C1-pre.json"]}
+        for item, ok in (({**good, "ids": []}, False), ({**good, "source": "guess"}, False),
+                         ({**good, "evidenceRefs": ["evidence/db/missing.json"]}, False),
+                         ({**good, "index": 0}, False), ({**good, "index": 1}, True)):
+            self.write("evidence/preconditions/C1.json", {"schemaVersion": 1, "caseId": "C1", "items": [item]})
+            with self.subTest(item=item):
+                gaps = precondition_evidence_gaps(self.run, tasks, items)
+                self.assertEqual(not gaps, ok, gaps)
+        items[0]["status"] = "blocked"
+        (self.run / "evidence/preconditions/C1.json").unlink()
+        self.assertEqual(precondition_evidence_gaps(self.run, tasks, items), [])
 
     def test_scripts_gate_blocks_missing_or_extra_discovered_cases(self):
         for tid in ("T1", "T2"):

@@ -13,6 +13,22 @@
 
 **状态词表。** 优先级 P0/P1/P2/P3；suite 为 ui/api/performance/security，缺省 ui。执行状态 passed/failed/error/blocked/skipped/flaky/cancelled：基础设施失败 error，前置缺失 blocked，首次失败重试成功 flaky。passed 需要实际断言通过，截图只是证据；已批准的视觉断言由 vision 角色核验，与业务断言共同决定 passed，vision 不可用或与业务证据冲突时保持未解决。移动端主动观察发现的其他异常按[缺陷归因](../../bug-reporter/SKILL.md#1-分类并复现失败)单列。工具状态 READY/BLOCKED/UNSUPPORTED/SKIPPED，门禁 PASSED/BLOCKED/N/A，三套各用各的。用例没有逐条审查状态，批准只来自人工用例评审门禁。
 
+## 前置数据证据
+
+用例结论依赖特定业务记录时，先取得这些记录的真实 ID 再判定，结论才与数据有关。例如“归档品牌不出现在结果中”：库里没有同名归档品牌，或页面根本不展示归档状态时，检查“归档”字样不出现必然通过。
+
+- **分类。** 脚本计划的 `preconditionKinds` 为每条前置标注 `data`（需要特定记录存在，含其状态、归属或相似度）或 `state`（登录、所在页面、会话等由步骤准备的状态），以 scripts 门禁输出为准。
+- **取证。** 执行该用例前，按平台测试数据规则创建并登记、通过业务 API 读取，或派 SQL agent 按 [数据库核验](mysql.md#1-判断是否查库) 只读查询，取得满足每条 `data` 前置的记录 ID，写入 `evidence/preconditions/<caseId>.json`：
+
+  ```json
+  {"schemaVersion":1,"caseId":"TC-018","items":[
+    {"index":0,"source":"sql","ids":["归档品牌 ID","草稿品牌 ID"],"evidenceRefs":["evidence/db/TC-018-pre.json"]}]}
+  ```
+
+  `index` 是该前置在用例 `fixtures` 中的零基序号，`source` 取 sql/api/fixture，`evidenceRefs` 指向本 run 内的查询回执或接口响应。
+- **断言。** 写法见 [数据条件断言](../skills/script-generation/SKILL.md#数据条件断言)。
+- **取不到。** 记录不存在且无法按授权造数，或配置、权限缺失时，用例记 blocked 并写明缺哪条前置；回执字段与 passed/flaky 的证据要求以 execution 门禁输出为准。
+
 ## 输入冻结与分母
 
 - PRD sourceHash 是源文件原始字节的 SHA-256；多文件 PRD 先建立含路径和各文件哈希的稳定来源清单，sourceHash 为该清单的规范化 JSON 哈希。JSON 摘要统一用 `common.digest`。

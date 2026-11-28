@@ -12,7 +12,7 @@ description: 按批准用例和已验证地图生成、发布测试脚本并绑�
 ## 步骤
 
 1. **确认已评审。** `phase_gate.py <runDir> --phase review` 必须 PASSED。未批准就写脚本，等于对着会被改的用例写。
-2. **写计划。** `cases/scripts/plan.json` 为 `{schemaVersion, runId, approvedCasesHash, tasks:[{taskId, caseIds, specFile, notesFile}]}`。一个任务一个独占文件；共享模块任务 `caseIds=[]`，先发布，消费者用 dependsOn 和 `dependencyHashes` 依赖它。用例再变，`approvedCasesHash` 失配，计划作废。
+2. **写计划。** `cases/scripts/plan.json` 为 `{schemaVersion, runId, approvedCasesHash, tasks:[{taskId, caseIds, specFile, notesFile}]}`。一个任务一个独占文件；共享模块任务 `caseIds=[]`，先发布，消费者用 dependsOn 和 `dependencyHashes` 依赖它。用例再变，`approvedCasesHash` 失配，计划作废。有前置的用例在任务中写 `preconditionKinds`，如 `{"C1":["state","data"]}`，用法见 [数据条件断言](#数据条件断言)。
 3. **等地图。** UI spec 要等 [页面探索](../page-exploration/SKILL.md) 交付该 spec 全部 caseIds 的 PASSED 回执和固定快照。依赖就绪即派发，其他页面继续探索。纯 API 没有页面依赖。
 4. **派发。** 按调度契约领取任务，用 [脚本生成提示词](../../references/agents.md#脚本生成) 派 `script_generation`。worker 输入只含本任务的批准用例、必要契约、依赖和地图证据。未配置预算时每任务默认 10 分钟、复杂组 15 分钟、shell 最多 6 次。缺定位信息找探索协调者；用例本身有误回 prd-to-cases 重新评审。
 5. **收回执并发布。** 每任务写 `cases/scripts/<taskId>/result.json`，含 `runId`、`planHash`、`taskId`、`specFileHash`、`caseIds`、`discoveredTitles`。移动端任务先做[发布前检查](#发布前检查)。完成一个就按生命周期 publish 一个，源 spec 和回执保留。
@@ -39,6 +39,14 @@ description: 按批准用例和已验证地图生成、发布测试脚本并绑�
 协调者逐项核对展示断言。用替身 driver 跑实际测试入口，保持前置状态和操作顺序，只改变被检查的值或位置。正确样本通过、对应反例失败后再发布。同类断言可复用反例，在 `notesFile` 记录入口和结果。
 
 对复用前置状态的脚本，用替身 driver 验证单跑和连续执行。在 `notesFile` 记录命令与结果，确认可复用时省掉重复动作、失效时重建前置状态、验收动作照常执行。真机复测时，用 Appium 命令或网络证据核对实际点击和请求。
+
+## 数据条件断言
+
+协调者按 [前置数据证据](../../references/contracts.md#前置数据证据) 标注前置类型，标为 `data` 的用例这样生成断言：
+
+- 脚本从 `evidence/preconditions/<caseId>.json` 读取记录 ID，与结果中的业务 ID（如卡片 resource-id 中的主键、接口响应的 id）比较：应出现的逐个确认存在，应排除的逐个确认不存在。回执缺失时 runner 报 blocked。
+- 断言要在预期被违反时失败。检查页面从不展示的字样，或前一步已保证为真的 `assert a or b`，在违规时照样通过。
+- 发布前用替身数据跑反例：把应排除的 ID 放进结果，或去掉应出现的 ID，测试都要失败，结果记入 notesFile。
 
 ## 多角色业务链
 
