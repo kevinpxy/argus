@@ -34,7 +34,7 @@ auto 只在已验证能力中选路由，各宿主预装的适配器不同。优
 本地交付由 `local_table.py` 写 `local-publish.json`。在线交付由执行写入的 Agent 保存以下材料，完成状态以 `phase_gate.py <runDir> --phase delivery` 为准。
 
 - 在本 run 的 `publish.json` 记录 `schemaVersion=1`、`runId`、`status=ONLINE_COMPLETED`、去重后的 `bugCount`，以及 `bugTable` 和 `runTable`。每张表记录实际链接 `url`、读回文件在 run 内的相对路径 `readbackRef` 和文件的 SHA-256 `readbackHash`。
-- 读回文件保存 `{runId, rows: [{recordId, values}]}`。从平台读取记录 ID 和字段值。零缺陷的 Bug 表取空数组；汇总表取本次的一行，在行上标明 `runId`，在 `values` 中保留实际读回的整数「测试bug数」。
+- 读回文件保存 `{runId, rows: [{recordId, values}]}`。从平台读取记录 ID 和字段值。对移动端主动观察确认的 Bug，在对应读回行的 `values` 外附上 `fingerprint`，将观察关联到实际记录。零缺陷的 Bug 表取空数组；汇总表取本次的一行，在行上标明 `runId`，在 `values` 中保留实际读回的整数「测试bug数」。
 
 ## 新建、复用、导入
 

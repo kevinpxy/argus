@@ -13,7 +13,7 @@ SCRIPTS = SKILL / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SKILL.parent / "argus/scripts"))
 import results
-from common import digest
+from common import digest, file_hash
 
 SPEC = textwrap.dedent('''
     import pytest
@@ -74,6 +74,20 @@ class HarnessTest(unittest.TestCase):
         discovered = json.loads((self.run_dir / "cases/discovered.txt").read_text())
         self.assertEqual(discovered[0], {"caseId": "C-1", "automationRef": "harness/tests/test_sample.py::test_passes"})
         self.assertEqual([d["caseId"] for d in discovered], ["C-1", "C-2", "C-3"])
+
+    def test_discovery_exports_mobile_check_markers(self):
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent("""
+            import pytest
+
+            @pytest.mark.case("C1")
+            @pytest.mark.mobile_checks((0, "exact_text"))
+            def test_label():
+                assert "a" != "b"
+        """))
+        result = run(SCRIPTS / "discover.py", self.run_dir)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        row, = json.loads((self.run_dir / "cases/discovered.txt").read_text())
+        self.assertEqual(row["requiredChecks"], [{"index": 0, "kind": "exact_text"}])
 
     def test_discovery_blocks_placeholder_stubs_and_uncovered_network_faults(self):
         (self.run_dir / "network-rules.json").write_text(json.dumps({
@@ -148,10 +162,148 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(tests["C-3"]["outcome"], "blocked")
         self.assertEqual(tests["C-3"]["blockedReason"], "missing capability: network-observe")
         self.assertEqual(tests["C-1"]["nodeId"], "tests/test_sample.py::test_passes")
+        self.assertTrue(all(test["uiDriverUsed"] is False for test in tests.values()))
 
         run("-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_sample.py::test_fails", cwd=self.harness)
         raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
         self.assertEqual(len(raw["runs"]), 2)
+
+    def test_targeted_retry_checks_all_published_specs_and_helpers_before_fixtures(self):
+        files = ("test_sample.py", "test_other.py", "app_login.py")
+        (self.harness / "tests/test_other.py").write_text(
+            "import pytest\n@pytest.mark.case('C-4')\ndef test_other():\n    assert True\n")
+        (self.harness / "tests/app_login.py").write_text("def login():\n    return True\n")
+        (self.harness / "tests/conftest.py").write_text(textwrap.dedent('''
+            import pytest
+            from pathlib import Path
+
+            @pytest.fixture(autouse=True)
+            def device_access():
+                Path("device-accessed").touch()
+        '''))
+        plan = {"runId": "R1", "tasks": [{"taskId": str(i), "specFile": name}
+                                           for i, name in enumerate(files)]}
+        scripts = self.run_dir / "cases/scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "plan.json").write_text(json.dumps(plan))
+        (self.run_dir / "manifest.json").write_text(json.dumps({"runId": "R1"}))
+        for task in plan["tasks"]:
+            directory = scripts / task["taskId"]
+            directory.mkdir()
+            receipt = {"state": "Published", "runId": "R1", "planHash": digest(plan), **task,
+                       "specFileHash": file_hash(self.harness / "tests" / task["specFile"])}
+            for name in ("published.json", "result.json"):
+                (directory / name).write_text(json.dumps(receipt))
+        args = ("-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_sample.py::test_passes")
+        result = run(*args, cwd=self.harness)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        accessed = self.harness / "device-accessed"
+        self.assertTrue(accessed.is_file())
+        accessed.unlink()
+        raw = self.run_dir / "evidence/appium-results.json"
+        original_raw = raw.read_bytes()
+        for name in files:
+            with self.subTest(changed=name):
+                path = self.harness / "tests" / name
+                original = path.read_text()
+                path.write_text(original + "\n# changed after publication\n")
+                result = run(*args, cwd=self.harness)
+                self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+                self.assertIn("invalid published spec/module", result.stderr)
+                self.assertFalse(accessed.exists())
+                self.assertEqual(raw.read_bytes(), original_raw)
+                path.write_text(original)
+
+    def test_dynamic_function_driver_use_survives_teardown_and_needs_no_assertion_marker(self):
+        (self.harness / "tests/conftest.py").write_text(textwrap.dedent("""
+            import pytest
+
+            @pytest.fixture
+            def driver():
+                yield object()
+        """))
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent("""
+            import pytest
+
+            @pytest.mark.case("C-DYNAMIC")
+            def test_dynamic(request):
+                assert request.getfixturevalue("driver") is not None
+        """))
+        result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
+        record, = raw["runs"][0]["tests"]
+        self.assertTrue(record["uiDriverUsed"])
+        self.assertTrue(record["evidenceDir"].startswith("evidence/cases/C-DYNAMIC/"))
+        self.assertNotIn("assertionChecks", record)
+
+    def test_required_checks_fail_closed_even_if_checks_are_missing_or_failure_is_caught(self):
+        (self.harness / "tests/conftest.py").write_text(textwrap.dedent('''
+            import pytest
+
+            class Driver:
+                def start_recording_screen(self):
+                    return None
+                def stop_recording_screen(self):
+                    return ""
+                def get_screenshot_as_file(self, path):
+                    return False
+                page_source = "<page/>"
+                def get_log(self, kind):
+                    return []
+                def is_keyboard_shown(self):
+                    return True
+
+            @pytest.fixture
+            def driver():
+                return Driver()
+
+            @pytest.fixture
+            def target():
+                return {"platform": "android"}
+        '''))
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import pytest
+
+            @pytest.mark.case("C-MISSING")
+            @pytest.mark.mobile_checks((0, "exact_text"))
+            def test_missing():
+                assert True
+
+            @pytest.mark.case("C-CAUGHT")
+            @pytest.mark.mobile_checks((0, "exact_text"))
+            def test_caught(mobile_assertions, target):
+                element = type("Element", (), {"text": "请选择"})()
+                try:
+                    mobile_assertions.exact_text(0, element, "请选择项目")
+                except AssertionError:
+                    pytest.skip("later state unavailable")
+
+            @pytest.mark.case("C-EXACT")
+            @pytest.mark.mobile_checks((0, "exact_text"))
+            def test_exact(mobile_assertions, target):
+                element = type("Element", (), {"text": "请选择项目"})()
+                mobile_assertions.exact_text(0, element, "请选择项目")
+
+            @pytest.mark.case("C-UNKNOWN")
+            @pytest.mark.mobile_checks((0, "unobscured"))
+            def test_unknown_keyboard(mobile_assertions, target):
+                mobile_assertions.unobscured(0, [])
+        '''))
+        result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
+        records = {row["caseId"]: row for row in raw["runs"][0]["tests"]}
+        self.assertEqual(records["C-MISSING"]["outcome"], "failed")
+        self.assertEqual(records["C-CAUGHT"]["outcome"], "failed")
+        self.assertEqual(records["C-EXACT"]["outcome"], "passed")
+        self.assertEqual(records["C-UNKNOWN"]["outcome"], "blocked")
+        self.assertFalse(records["C-MISSING"]["uiDriverUsed"])
+        self.assertTrue(all(records[cid]["uiDriverUsed"] for cid in ("C-CAUGHT", "C-EXACT", "C-UNKNOWN")))
+        self.assertIn("page-source", records["C-UNKNOWN"]["evidence"])
+        self.assertFalse(records["C-CAUGHT"]["assertionChecks"][0]["passed"])
+        self.assertEqual(results.convert(raw)[0]["status"], "failed")
+        self.assertNotIn("请选择项目", json.dumps(raw, ensure_ascii=False))
 
     def recording_cases(self, *, start_error=None, stop_error=None, scope="session", fail=False, caps=None,
                         mjpeg=None):

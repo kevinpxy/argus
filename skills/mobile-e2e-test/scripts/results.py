@@ -12,14 +12,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
 from common import digest, write_json_atomic
-from phase_gate import appium_raw_gaps
-
-
-def final_status(outcomes):
-    last = outcomes[-1]
-    if last == "passed" and any(o in ("failed", "error") for o in outcomes):
-        return "flaky"
-    return last
+from phase_gate import appium_raw_gaps, final_status
 
 
 def convert(raw):

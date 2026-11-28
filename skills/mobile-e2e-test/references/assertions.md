@@ -21,6 +21,44 @@ UI 采集到的列表与接口在同一参数下返回的列表逐项对账：
 
 完成条件：输出 `MATCH`；`MISMATCH` 时报告即为失败证据。
 
+## 主动观察用户操作
+
+即使 PRD 只写了业务结果、主断言已通过，也要观察用户完成任务的过程。
+
+1. 从用户原有状态开始，记录意图和动作。脚本需要收起控件、重试或重置才能继续时，先保留绕行前的画面。
+2. 根据刚看到的状态，选一个最能验证疑点的相邻动作。例如用户返回后，刚才的选择应如何呈现？在授权和预算内用可逆操作验证，保存前后证据；需要额外写入或预算耗尽时记下待核点。
+3. 协调者将动作与脱敏画面交给[视觉检查](../../argus/references/agents.md#视觉检查)，结合实际输入和状态变化核实影响。必要时安全复现。按[缺陷归因](../../bug-reporter/SKILL.md#1-分类并复现失败)处理，个人样式偏好单列为建议。
+
+**完成条件。** 设备释放前，协调者在 `evidence/interaction-review.json` 记录所观察的路径和缺口。同一设备、路径和状态可合并记录，逐次查看各自的画面。回执按下例填写，校验以 execution 门禁输出为准。
+
+```json
+{"schemaVersion":1,"reviews":[{
+  "reviewer":"观察者","scope":"设备、路径与状态","attemptHashes":["对应 attempt 的 resultHash"],
+  "actions":["选择地点后查看营业时间并返回"],"observations":["返回后仍显示刚选的地点，见录屏 00:12"],
+  "evidenceRefs":["evidence/cases/C1/本次执行/video.mp4"],"status":"normal","limitations":[],"findings":[]
+}]}
+```
+
+发现疑点时用 `findings`，每条发现填写 `observation`、`evidenceRefs` 和 `status`。待复核记 `pending`；确认后记 `confirmed`，用 `bugFingerprint` 关联[同一缺陷](../../bug-reporter/SKILL.md#2-记录缺陷信息与指纹)。关键过程无法核实时记 `unreviewable`，在 `limitations` 写明缺失的画面或动作。报告沿用待核描述和限制原文。
+
+## 文案、遮挡与对齐
+
+生成脚本时，把已批准预期中需要逐字比较、完整可见或对齐的部分绑定到 `mobile_checks`，序号取批准预期在 `assertions` 数组中的零基索引。一个预期涉及多行、多字段时，每项分别调用同一序号；先执行到被测状态再取值。
+
+```python
+@pytest.mark.case("TC-001")
+@pytest.mark.mobile_checks((0, "exact_text"), (1, "unobscured"), (1, "aligned"))
+def test_form(driver, mobile_assertions):
+    # 在此完成批准用例中的操作，并重新定位当前状态的控件。
+    mobile_assertions.exact_text(0, label, "需求规定的完整文案")
+    mobile_assertions.unobscured(1, [label, input_box], keyboard=keyboard_bounds)
+    mobile_assertions.aligned(1, [label, input_box], edge="center_y", tolerance=2)
+```
+
+- `exact_text` 的期望取批准文案原文，保留标点与空格。
+- `unobscured` 的 `viewport` 取实际内容区，`occluders` 传可能盖住目标的其他控件。验输入后展开时，确认键盘可见后直接点击，观察 App 是否自行收起键盘；键盘仍可见时传实测的 `keyboard`。可滚动选项在滚动到它时核对。矩形 `{x, y, width, height}` 与元素使用同一坐标系。
+- `aligned` 比较同一记录中受影响的标签或值。按设计选择边或中心，`tolerance` 使用 Appium 坐标单位。控件合并、需要核对文字基线或缺少实测边界时，保留触发瞬间的画面交[视觉检查](../../argus/references/agents.md#视觉检查)，机器断言结果以 runner 为准。
+
 ## 视觉规则
 
 有颜色、尺寸、间距等视觉断言时，执行前确定并写进 run：

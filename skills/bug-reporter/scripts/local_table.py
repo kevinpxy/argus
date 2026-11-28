@@ -220,6 +220,13 @@ def validate_receipt(receipt, run_config, local_format=None):
             or receipt.get("status") != "LOCAL_COMPLETED" or receipt.get("format") != selected
             or selected not in {"csv", "xlsx"}):
         raise ValueError("invalid local delivery receipt")
+    if "bugFingerprints" in receipt:
+        fingerprints = receipt["bugFingerprints"]
+        if (not isinstance(fingerprints, list)
+                or any(not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value) for value in fingerprints)
+                or len(set(fingerprints)) != len(fingerprints)
+                or len(fingerprints) != receipt.get("deliveryBugRows")):
+            raise ValueError("invalid delivered bug fingerprints")
     for key, columns, count in (("bugDelivery", BUG_COLUMNS, receipt.get("deliveryBugRows")),
                                  ("summaryDelivery", RUN_COLUMNS, receipt.get("deliveryRunRows"))):
         path = Path(receipt[key])
@@ -403,7 +410,7 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
                 delivery_xlsx(bug_delivery, expected_bugs, [runs[run_id]])
         receipt = {"schemaVersion": 1, "runId": run_id, "status": "LOCAL_COMPLETED", "format": local_format, "onlineStatus": "NOT_CONFIRMED",
                    "bugTable": str(bug_path), "runTable": str(run_path), "bugDelivery": str(bug_delivery), "summaryDelivery": str(summary_delivery), "bugRows": len(existing), "runRows": len(runs),
-                   "deliveryBugRows": len(bugs), "deliveryRunRows": 1,
+                   "deliveryBugRows": len(bugs), "deliveryRunRows": 1, "bugFingerprints": sorted(fingerprints),
                    "deliveryHashes": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [bug_delivery, summary_delivery]},
                    "hashes": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [bug_path, run_path]}}
         validate_receipt(receipt, run_config, local_format)

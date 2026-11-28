@@ -137,7 +137,12 @@ def discover(run_dir, python):
         problems.append("no tests collected")
     _check_stubs(run_dir, collected["tests"], problems)
     _check_network_rules(run_dir, collected["tests"], problems)
-    rows = [{"caseId": row["caseId"], "automationRef": row["automationRef"]} for row in collected["tests"]]
+    rows = []
+    for test in collected["tests"]:
+        row = {"caseId": test["caseId"], "automationRef": test["automationRef"]}
+        if test.get("requiredChecks"):
+            row["requiredChecks"] = test["requiredChecks"]
+        rows.append(row)
     return rows, problems
 
 

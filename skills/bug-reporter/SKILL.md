@@ -7,12 +7,13 @@ description: Publishes test summaries and confirmed bugs to the selected table. 
 
 目标是把确认的产品缺陷和每次测试汇总写进用户选定的在线或本地表格，并读回证明已落表。通用规则在 [共享契约](../argus/references/contracts.md)，文件位置在 [私有工作区](../setup-argus/references/storage.md)，表格列、通道与回退在 [表格通道与回退](references/channels.md)，用到哪条读哪节。
 
-执行后读取本 run 的结果和来源版本。单独登记缺陷时带上失败 attempt 和复现证据。全部通过的 run 从第 3 步开始。配置、表格和恢复记录都在仓库外；本地表格是正式交付选项，与在线同级。
+执行后读取本 run 的结果和来源版本。单独登记缺陷时带上相关 attempt 和复现证据。移动端同时读取 `evidence/interaction-review.json` 中的发现与限制。用例全部通过且无附带发现时，从第 3 步开始。配置、表格和恢复记录都在仓库外；本地表格是正式交付选项，与在线同级。
 
 ## 1. 分类并复现失败
 
 - 复现后按 decision-router 失败归因分类。
 - 产品缺陷建立 Bug。环境/数据/测试问题和 unknown 单独保留，只有产品缺陷进 Bug 表。
+- 附带发现关联观察到它的用例、操作顺序与现场证据。能复现且能说明对用户的具体影响时，写清依据（例如控件承诺的行为与实际结果），即使 PRD 未提及也单独建 Bug。保留原用例结论，缺证据的发现按[报告要求](../argus/references/report.md#reportmd-内容)披露。
 - severity 表示影响，priority 表示安排。
 
 ## 2. 记录缺陷信息与指纹

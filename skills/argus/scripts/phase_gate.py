@@ -23,6 +23,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus/script
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bug-reporter" / "scripts"))
 from publication_config import resolve_publication
 from common import digest, file_hash, safe_path
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mobile-e2e-test/scripts/harness"))
+from mobile_kit import mobile_check_gaps
 from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, case_format, load_cases,
                            norm_text, review_artifact_matches, review_artifacts, summary, verify_survey)
 
@@ -57,10 +59,131 @@ def appium_raw_gaps(raw) -> list[str]:
                 gaps.append(f"runs[{i}] 测试记录缺 caseId/nodeId 或 outcome 无效：{case_id or '<no-id>'}")
             elif test["outcome"] == "blocked" and not test.get("blockedReason"):
                 gaps.append(f"{case_id}: blocked 缺 blockedReason")
+            elif "uiDriverUsed" in test and type(test["uiDriverUsed"]) is not bool:
+                gaps.append(f"{case_id}: uiDriverUsed 必须为 boolean")
+            elif "requiredChecks" in test or "assertionChecks" in test:
+                gaps.extend(f"{case_id}: {gap}" for gap in mobile_check_gaps(test))
     return gaps
 
 
-def appium_result_gaps(raw, items) -> list[str]:
+def interaction_review_gaps(run_dir, raw, *, bug_fingerprints=None, report_text=None):
+    """只核对宿主观察回执；UI 是否异常由观察者结合动作和画面判断。"""
+    attempts = {digest(test): test for run in raw["runs"] for test in run["tests"]
+                if test.get("uiDriverUsed") is True}
+    expected = set(attempts)
+    if not expected:
+        return []
+    ref = "evidence/interaction-review.json"
+    receipt = read_json(run_dir / ref)
+    if not (isinstance(receipt, dict) and receipt.get("schemaVersion") == 1
+            and isinstance(receipt.get("reviews"), list)):
+        return [f"缺少有效 {ref}（新移动 UI attempt 需要宿主主动观察）"]
+    gaps, covered = [], set()
+
+    def text(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def texts(values, *, empty=False):
+        return isinstance(values, list) and (empty or bool(values)) and all(text(v) for v in values)
+
+    def evidence(values, *, empty=False):
+        if not texts(values, empty=empty):
+            return False
+        try:
+            return all(v != ref and safe_path(run_dir, v).is_file() for v in values)
+        except ValueError:
+            return False
+
+    def visual_refs(values):
+        return {v for v in values if safe_path(run_dir, v).suffix.lower()
+                in {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mov", ".webm", ".mkv"}
+                and safe_path(run_dir, v).stat().st_size > 0}
+
+    def belongs_to_attempt(ref, attempt):
+        media = attempt.get("evidence") or {}
+        if not isinstance(media, dict):
+            media = {}
+        if ref in (media.get("video"), media.get("screenshot")):
+            return True
+        directory = attempt.get("evidenceDir")
+        if directory:
+            try:
+                return safe_path(run_dir, ref).is_relative_to(safe_path(run_dir, directory))
+            except ValueError:
+                pass
+        return False
+
+    for i, review in enumerate(receipt["reviews"]):
+        label = f"{ref} reviews[{i}]"
+        if not isinstance(review, dict):
+            gaps.append(f"{label}: 需要对象")
+            continue
+        hashes = review.get("attemptHashes")
+        if not (texts(hashes) and all(HEX64.fullmatch(h) for h in hashes)):
+            gaps.append(f"{label}: attemptHashes 需要 raw attempt digest")
+        else:
+            if len(set(hashes)) != len(hashes) or covered.intersection(hashes):
+                gaps.append(f"{label}: attempt 重复观察")
+            if set(hashes) - expected:
+                gaps.append(f"{label}: attemptHashes 与本轮 UI 原始记录不符")
+            covered.update(hashes)
+        status = review.get("status")
+        if status not in ("normal", "findings", "unreviewable"):
+            gaps.append(f"{label}: status 必须为 normal/findings/unreviewable")
+        if not all(text(review.get(key)) for key in ("reviewer", "scope")):
+            gaps.append(f"{label}: 缺 reviewer 或同一路由/状态的 scope")
+        if not all(texts(review.get(key)) for key in ("actions", "observations")):
+            gaps.append(f"{label}: 缺具体 actions/observations")
+        refs = review.get("evidenceRefs")
+        visuals = set()
+        if not evidence(refs, empty=status == "unreviewable"):
+            gaps.append(f"{label}: evidenceRefs 缺少已有且安全的证据文件")
+        else:
+            visuals = visual_refs(refs)
+            if status in ("normal", "findings") and texts(hashes):
+                for attempt_hash in set(hashes).intersection(expected):
+                    if not any(belongs_to_attempt(v, attempts[attempt_hash]) for v in visuals):
+                        gaps.append(f"{label}: UI attempt 缺关联的非空画面证据：{attempt_hash}")
+        limitations = review.get("limitations")
+        if not texts(limitations, empty=status != "unreviewable"):
+            gaps.append(f"{label}: limitations 无效，unreviewable 必须说明具体限制")
+        elif report_text is not None:
+            for limitation in limitations:
+                if limitation not in report_text:
+                    gaps.append(f"报告未披露观察限制：{limitation}")
+        findings = review.get("findings")
+        if not isinstance(findings, list) or (status == "findings") != bool(findings):
+            gaps.append(f"{label}: findings 与观察状态不一致")
+            continue
+        for finding in findings:
+            if not (isinstance(finding, dict) and finding.get("status") in ("confirmed", "pending")
+                    and text(finding.get("observation")) and evidence(finding.get("evidenceRefs"))):
+                gaps.append(f"{label}: finding 缺 status/observation/已有 evidenceRefs")
+                continue
+            if not visual_refs(finding["evidenceRefs"]).intersection(visuals):
+                gaps.append(f"{label}: finding 缺本组观察的画面证据")
+            if finding["status"] == "confirmed":
+                fingerprint = finding.get("bugFingerprint")
+                if not isinstance(fingerprint, str) or not HEX64.fullmatch(fingerprint):
+                    gaps.append(f"{label}: confirmed finding 缺 bugFingerprint")
+                elif bug_fingerprints is not None and fingerprint not in bug_fingerprints:
+                    gaps.append(f"{label}: confirmed finding 未纳入本 run 缺陷交付：{fingerprint}")
+            elif report_text is not None and finding["observation"] not in report_text:
+                gaps.append(f"报告未披露待确认观察：{finding['observation']}")
+    missing = expected - covered
+    if missing:
+        gaps.append(f"{ref}: 缺少 {len(missing)} 个 UI attempt 的宿主观察")
+    return gaps
+
+
+def final_status(outcomes):
+    last = outcomes[-1]
+    if last == "passed" and any(o in ("failed", "error") for o in outcomes):
+        return "flaky"
+    return last
+
+
+def appium_result_gaps(raw, items, required_checks=None) -> list[str]:
     """results.json 的每个 attempt 必须对应 appium-results.json 中同一 caseId 的一条记录（resultHash 一致）。"""
     gaps = appium_raw_gaps(raw)
     if gaps:
@@ -68,12 +191,21 @@ def appium_result_gaps(raw, items) -> list[str]:
     attempts = {}
     for run in raw["runs"]:
         for test in run["tests"]:
-            attempts.setdefault(test["caseId"], []).append(digest(test))
+            case_id = test["caseId"]
+            if required_checks is not None and test.get("requiredChecks", []) != required_checks.get(case_id, []):
+                gaps.append(f"{case_id}: 真机执行的断言与脚本计划不一致")
+            attempts.setdefault(case_id, []).append(test)
+    for case_id in required_checks or {}:
+        if case_id not in attempts:
+            gaps.append(f"{case_id}: 缺少计划断言的真机执行记录")
     for item in items:
         case_id = item.get("caseId") or "<no-id>"
         hashes = [a.get("resultHash") for a in item.get("attempts") or []]
-        if hashes != attempts.get(case_id, []):
+        raw_tests = attempts.get(case_id, [])
+        if hashes != [digest(test) for test in raw_tests]:
             gaps.append(f"{case_id}: attempts 与 appium-results.json 记录不一致")
+        elif raw_tests and item.get("status") != final_status([test["outcome"] for test in raw_tests]):
+            gaps.append(f"{case_id}: 汇总状态与真机 attempt 结果不一致")
     missing = sorted(set(attempts) - {item.get("caseId") for item in items})
     if missing:
         gaps.append("results.json 缺少原始输出中的用例：" + ", ".join(missing[:8]))
@@ -526,6 +658,18 @@ class Gate:
         refs = {c["caseId"]: c["automationRef"] for c in bound}
         self.need(all(item.get("automationRef") == refs.get(item.get("caseId"))
                       for item in discovered if isinstance(item, dict)), "runner 入口与发布脚本不一致")
+        declared = {r["caseId"]: r.get("requiredChecks", []) for r in discovered if isinstance(r, dict) and "caseId" in r}
+        counts = {c["caseId"]: len(c["assertions"]) for c in cases}
+        for task in plan["tasks"]:
+            checks = task.get("mobileChecks", {})
+            if not self.need(isinstance(checks, dict) and set(checks) <= set(task["caseIds"]),
+                             f"{task.get('taskId')}: mobileChecks 必须关联本任务用例"):
+                continue
+            for cid in task["caseIds"]:
+                required = checks.get(cid, [])
+                self.need(isinstance(required, list) and all(isinstance(r, dict) and type(r.get("index")) is int
+                          and 0 <= r["index"] < counts.get(cid, 0) for r in required), f"{cid}: 无效断言索引")
+                self.need(required == declared.get(cid, []), f"{cid}: 采集到的移动端断言与脚本计划不一致")
         covered = {item.get("caseId") for item in discovered if isinstance(item, dict)}
         uncovered = [item.get("caseId") for item in cases if item.get("caseId") not in covered]
         extra = sorted(covered - {item.get("caseId") for item in cases})
@@ -562,10 +706,21 @@ class Gate:
         self.need(not missing, "执行事实缺口：" + "; ".join(missing[:10]))
         for platform in sorted(platforms):
             if self.need_file(RAW_OUTPUTS[platform], f"缺少 {platform} runner 原始输出") and platform == "mobile":
-                self.gaps.extend(appium_result_gaps(read_json(self.run_dir / RAW_OUTPUTS[platform]), items))
+                from lifecycle import validate_published_scripts
+                try:
+                    plan = validate_published_scripts(self.run_dir)
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    self.need(False, "移动端执行脚本与发布版本不一致：" + str(exc))
+                    continue
+                checks = {cid: required for task in plan.get("tasks", [])
+                          for cid, required in task.get("mobileChecks", {}).items()}
+                raw = read_json(self.run_dir / RAW_OUTPUTS[platform])
+                gaps = appium_result_gaps(raw, items, checks)
+                self.gaps.extend(gaps or interaction_review_gaps(self.run_dir, raw))
 
     # --- 所选交付与读回 ---
     def delivery(self) -> None:
+        self._interaction_review()
         try:
             snapshot = read_json(self.run_dir / "argus-model.json")
             if snapshot["runId"] != (self.manifest or {}).get("runId"):
@@ -589,10 +744,18 @@ class Gate:
                 from local_table import validate_receipt
                 validate_receipt(receipt, self.run_dir / "argus-model.json")
                 self._delivery_bug_count(receipt["deliveryBugRows"])
+                self._interaction_review(bug_fingerprints=set(receipt.get("bugFingerprints", [])))
             if accepted in {"online", "both"}:
                 self._online_delivery(snapshot)
         except (ValueError, KeyError, TypeError, AttributeError, OSError, ImportError, BadZipFile) as exc:
             self.need(False, "交付未完成：" + str(exc))
+
+    def _interaction_review(self, *, bug_fingerprints=None, report_text=None) -> None:
+        raw = read_json(self.run_dir / RAW_OUTPUTS["mobile"])
+        if raw is None and not (self.run_dir / "evidence/interaction-review.json").exists():
+            return
+        self.gaps.extend(appium_raw_gaps(raw) or interaction_review_gaps(
+            self.run_dir, raw, bug_fingerprints=bug_fingerprints, report_text=report_text))
 
     def _delivery_bug_count(self, count) -> None:
         results = read_json(self.run_dir / "results.json")
@@ -627,6 +790,10 @@ class Gate:
                             and row["values"] for row in data["rows"])
                     and len({row["recordId"] for row in data["rows"]}) == count):
                 raise ValueError(f"{key} 读回缺少本 run 的实际记录（预期 {count} 行）")
+            if key == "bugTable":
+                fingerprints = {row["fingerprint"] for row in data["rows"]
+                                if isinstance(row.get("fingerprint"), str) and HEX64.fullmatch(row["fingerprint"])}
+                self._interaction_review(bug_fingerprints=fingerprints)
             if key == "runTable" and data["rows"][0].get("runId") != snapshot["runId"]:
                 raise ValueError("测试汇总读回记录不属于本 run")
             if key == "runTable" and data["rows"][0]["values"].get("测试bug数") != receipt["bugCount"]:
@@ -640,6 +807,7 @@ class Gate:
         report = self.run_dir / "report.md"
         if self.need(report.is_file(), "缺少 report.md"):
             text = report.read_text(encoding="utf-8", errors="ignore")
+            self._interaction_review(report_text=text)
             for token in ("计划", "执行", "通过", "门禁", "耗时"):
                 self.need(token in text, f"report.md 缺少「{token}」信息")
 

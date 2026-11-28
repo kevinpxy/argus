@@ -210,8 +210,22 @@ def published_hash(run, plan, task):
             and receipt.get("specFile") == task["specFile"]
             and receipt.get("specFileHash") == target_hash
             and read(run, f"cases/scripts/{task['taskId']}/result.json").get("specFileHash") == target_hash,
-            "invalid published spec/module")
+            f"invalid published spec/module: {task['specFile']}")
     return target_hash
+
+
+def validate_published_scripts(run):
+    manifest = read(run, "manifest.json") if (run / "manifest.json").is_file() else {}
+    plan_ref = (manifest.get("scripts") or {}).get("planRef")
+    if not plan_ref and not (run / "cases/scripts/plan.json").exists():
+        require(not (run / "cases/execution-cases.json").exists(), "missing script plan for bound cases")
+        return {}
+    plan = read(run, plan_ref or "cases/scripts/plan.json")
+    require(plan.get("runId") and plan["runId"] == manifest.get("runId"), "stale script plan")
+    require(isinstance(plan.get("tasks"), list) and plan["tasks"], "empty script plan")
+    for task in plan["tasks"]:
+        published_hash(run, plan, task)
+    return plan
 
 
 def event(run, operation, task, started, status, **details):

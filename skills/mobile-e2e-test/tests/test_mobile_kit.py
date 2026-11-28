@@ -44,6 +44,68 @@ class LocateTest(unittest.TestCase):
             mobile_kit.locate(FakeDriver({}), {"css": "x"}, timeout=0)
 
 
+class MobileAssertionsTest(unittest.TestCase):
+    def element(self, text="", x=10, y=10, width=50, height=20, displayed=True):
+        return type("Element", (), {"text": text, "rect": {"x": x, "y": y, "width": width, "height": height},
+                                    "is_displayed": lambda self: displayed})()
+
+    def assertions(self, keyboard=False):
+        driver = type("Driver", (), {"is_keyboard_shown": lambda self: keyboard,
+                                    "get_window_rect": lambda self: {"x": 0, "y": 0, "width": 400, "height": 800}})()
+        return mobile_kit.MobileAssertions(driver)
+
+    def test_exact_text_checks_literals_without_normalization_or_raw_customer_text(self):
+        checks = self.assertions()
+        checks.exact_text(0, self.element("确认"), "确认")
+        for actual in ("确认 ", "确定", "确\n认"):
+            with self.subTest(actual=actual), self.assertRaises(AssertionError):
+                checks.exact_text(0, self.element(actual), "确认")
+        for actual in ("--", "—"):
+            with self.subTest(actual=actual), self.assertRaises(AssertionError):
+                checks.exact_text(0, self.element(actual), "-")
+        self.assertNotIn("确认", str(checks.checks))
+        self.assertTrue(checks.checks[0]["passed"])
+        self.assertTrue(all(not check["passed"] for check in checks.checks[1:]))
+
+    def test_unobscured_fails_clipping_keyboard_overlay_and_hidden_targets(self):
+        checks = self.assertions(keyboard=True)
+        keyboard = {"x": 0, "y": 500, "width": 400, "height": 300}
+        checks.unobscured(0, [self.element(y=480)], keyboard=keyboard)
+        for targets, overlays in (([self.element(y=490)], ()), ([self.element(y=790)], ()),
+                                  ([self.element(displayed=False)], ()),
+                                  ([self.element()], ({"x": 20, "y": 10, "width": 10, "height": 10},))):
+            with self.subTest(targets=targets), self.assertRaises(AssertionError):
+                checks.unobscured(0, targets, keyboard=keyboard, occluders=overlays)
+        with self.assertRaisesRegex(LookupError, "keyboard bounds unavailable"):
+            checks.unobscured(0, [self.element()])
+
+    def test_alignment_requires_each_row_and_explicit_finite_tolerance(self):
+        checks = self.assertions()
+        checks.aligned(0, [self.element(), self.element(y=12)], tolerance=2)
+        with self.assertRaises(AssertionError):
+            checks.aligned(0, [self.element(), self.element(y=13)], tolerance=2)
+        for value in (-1, float("nan"), float("inf")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                checks.aligned(0, [self.element(), self.element()], tolerance=value)
+        with self.assertRaises(ValueError):
+            checks.aligned(0, [self.element()])
+
+    def test_evidence_verdict_is_recomputed_and_all_repeated_checks_must_pass(self):
+        checks = self.assertions()
+        check = checks.exact_text(0, self.element("one"), "one")
+        record = {"outcome": "passed", "requiredChecks": [{"index": 0, "kind": "exact_text"}],
+                  "assertionChecks": [check]}
+        self.assertEqual(mobile_kit.mobile_check_gaps(record), [])
+        self.assertTrue(mobile_kit.mobile_check_gaps({**record, "assertionChecks": []}))
+        self.assertEqual(mobile_kit.mobile_check_gaps({**record, "assertionChecks": [check, check]}), [])
+        forged = {**check, "actualHash": "0" * 64, "passed": True}
+        self.assertTrue(mobile_kit.mobile_check_gaps({**record, "assertionChecks": [forged]}))
+        self.assertEqual(mobile_kit.mobile_check_gaps({"outcome": "passed"}), [])
+        malformed = {"index": 0, "kind": "aligned", "rects": ["invalid"], "passed": True}
+        self.assertTrue(mobile_kit.mobile_check_gaps({"outcome": "passed",
+            "requiredChecks": [{"index": 0, "kind": "aligned"}], "assertionChecks": [malformed]}))
+
+
 class EdgeInputTest(unittest.TestCase):
     def test_edge_inputs_cover_whitespace_newline_length_and_special(self):
         values = mobile_kit.edge_inputs("abc", max_length=5)

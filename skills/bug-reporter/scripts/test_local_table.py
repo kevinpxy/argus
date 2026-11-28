@@ -39,6 +39,7 @@ class DeliveryNamesTest(unittest.TestCase):
                 config.write_text(json.dumps(selected))
                 receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
                 self.assertEqual(receipt["status"], "LOCAL_COMPLETED")
+                self.assertEqual(receipt["bugFingerprints"], [data["bugs"][0]["fingerprint"]])
                 validate_receipt(receipt, config)
                 files = list((config.parent / "delivery").iterdir())
                 self.assertEqual(len(files), 1 if local_format == "xlsx" else 2)

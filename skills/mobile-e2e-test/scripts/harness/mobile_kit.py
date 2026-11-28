@@ -4,6 +4,8 @@ Driver-facing helpers take an Appium driver; pure helpers (locate strategy order
 capabilities, list collection) are unit-tested without a device.
 """
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import math
 from contextlib import contextmanager, ExitStack
 import subprocess
 from threading import Event
@@ -46,6 +48,126 @@ def locate(driver, spec, timeout=10.0, interval=0.5):
         if time.monotonic() >= deadline:
             raise LookupError("not found by " + ", ".join(name for name, _, _ in order))
         time.sleep(interval)
+
+
+CHECK_KINDS = {"exact_text", "unobscured", "aligned"}
+
+
+def required_checks(item):
+    checks = [entry for mark in item.iter_markers("mobile_checks") for entry in mark.args]
+    if any(not isinstance(entry, (tuple, list)) or len(entry) != 2
+           or type(entry[0]) is not int or entry[0] < 0
+           or not isinstance(entry[1], str) or entry[1] not in CHECK_KINDS for entry in checks):
+        raise ValueError("mobile_checks needs (assertion index, check kind) pairs")
+    rows = [{"index": index, "kind": kind} for index, kind in checks]
+    if len({(row["index"], row["kind"]) for row in rows}) != len(rows):
+        raise ValueError("duplicate mobile_checks requirement")
+    return rows
+
+
+def _rect(value):
+    rect = value if isinstance(value, dict) else getattr(value, "rect", None)
+    if (not isinstance(rect, dict) or any(type(rect.get(k)) not in (int, float)
+            or not math.isfinite(rect[k]) for k in ("x", "y", "width", "height"))
+            or rect["width"] <= 0 or rect["height"] <= 0):
+        raise ValueError("bounds must contain finite x/y and positive width/height")
+    return {k: rect[k] for k in ("x", "y", "width", "height")}
+
+
+def check_passed(check):
+    """Recompute the verdict from recorded observations, including at the execution gate."""
+    kind = check["kind"]
+    if kind == "exact_text":
+        for key in ("actualHash", "expectedHash"):
+            if len(check[key]) != 64 or any(c not in "0123456789abcdef" for c in check[key]):
+                raise ValueError("invalid literal hash")
+        return check["actualHash"] == check["expectedHash"]
+    rects = [_rect(rect) for rect in check["rects"]]
+    if kind == "unobscured":
+        if not rects or len(check["displayed"]) != len(rects) or any(type(v) is not bool for v in check["displayed"]):
+            raise ValueError("unobscured needs displayed flags for every target")
+        view = _rect(check["viewport"])
+        overlays = [_rect(rect) for rect in check["occluders"]]
+        return all(check["displayed"]) and all(
+            rect["x"] >= view["x"] and rect["y"] >= view["y"]
+            and rect["x"] + rect["width"] <= view["x"] + view["width"]
+            and rect["y"] + rect["height"] <= view["y"] + view["height"]
+            and not any(rect["x"] < overlay["x"] + overlay["width"]
+                        and rect["x"] + rect["width"] > overlay["x"]
+                        and rect["y"] < overlay["y"] + overlay["height"]
+                        and rect["y"] + rect["height"] > overlay["y"] for overlay in overlays)
+            for rect in rects)
+    if kind == "aligned":
+        edge, tolerance = check["edge"], check["tolerance"]
+        if len(rects) < 2 or edge not in ("left", "right", "top", "bottom", "center_x", "center_y"):
+            raise ValueError("aligned needs at least two elements and a valid edge")
+        if type(tolerance) not in (int, float) or not math.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("alignment tolerance must be finite and nonnegative")
+        axis, size = ("x", "width") if edge in ("left", "right", "center_x") else ("y", "height")
+        factor = 0.5 if edge.startswith("center_") else 1 if edge in ("right", "bottom") else 0
+        positions = [rect[axis] + factor * rect[size] for rect in rects]
+        return max(positions) - min(positions) <= tolerance
+    raise ValueError("unknown mobile check kind")
+
+
+def mobile_check_gaps(record):
+    """Legacy records stay valid; declared checks must prove every passed attempt."""
+    requirements, checks = record.get("requiredChecks", []), record.get("assertionChecks", [])
+    if not isinstance(requirements, list) or not isinstance(checks, list):
+        return ["invalid mobile assertion evidence"]
+    try:
+        required = {(row["index"], row["kind"]) for row in requirements}
+        if len(required) != len(requirements) or any(type(index) is not int or index < 0 or kind not in CHECK_KINDS
+                                                     for index, kind in required):
+            raise ValueError("invalid required checks")
+        observed = set()
+        for check in checks:
+            key = (check["index"], check["kind"])
+            if type(check["index"]) is not int or key not in required or type(check.get("passed")) is not bool:
+                raise ValueError("unbound mobile check")
+            passed = check_passed(check)
+            if passed != check["passed"] or not passed and record["outcome"] not in ("failed", "error"):
+                raise ValueError("mobile check verdict disagrees with observations")
+            observed.add(key)
+        if record["outcome"] == "passed" and required != observed:
+            raise ValueError("missing required mobile checks")
+    except (KeyError, TypeError, ValueError) as error:
+        return [str(error)]
+    return []
+
+
+class MobileAssertions:
+    def __init__(self, driver, unavailable=None):
+        self.driver, self.unavailable, self.checks = driver, unavailable, []
+
+    def _record(self, index, kind, **observation):
+        check = {"index": index, "kind": kind, **observation}
+        check["passed"] = check_passed(check)
+        self.checks.append(check)
+        if not check["passed"]:
+            raise AssertionError(f"mobile assertion {index}: {kind} failed")
+        return check
+
+    def exact_text(self, index, element, expected):
+        # Keep customer text out of raw results; preserve literal equality without normalization.
+        hash_text = lambda value: hashlib.sha256(value.encode("utf-8")).hexdigest()
+        return self._record(index, "exact_text", actualHash=hash_text(element.text), expectedHash=hash_text(expected))
+
+    def unobscured(self, index, elements, *, viewport=None, occluders=(), keyboard=None):
+        if self.driver.is_keyboard_shown() and keyboard is None:
+            message = "keyboard bounds unavailable; cannot prove unobscured targets"
+            if self.unavailable:
+                self.unavailable(message)
+            raise LookupError(message)
+        elements = list(elements)
+        overlays = list(occluders) + ([keyboard] if keyboard is not None else [])
+        return self._record(index, "unobscured", rects=[_rect(e) for e in elements],
+                            displayed=[e.is_displayed() for e in elements],
+                            viewport=_rect(viewport if viewport is not None else self.driver.get_window_rect()),
+                            occluders=[_rect(e) for e in overlays])
+
+    def aligned(self, index, elements, *, edge="center_y", tolerance=2):
+        return self._record(index, "aligned", rects=[_rect(e) for e in elements], edge=edge, tolerance=tolerance)
 
 
 def edge_inputs(base, max_length):

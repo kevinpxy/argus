@@ -65,7 +65,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 - 执行正常、异常/权限和跨页面用例。
 - 按 [测试数据](references/fixtures.md) 准备、隔离、登记和回滚数据。
 - 按 [列表对账](references/assertions.md#列表对账) 核对列表；存在 `<runDir>/network-rules.json` 时按 [启动与运行](references/harness.md#启动与运行) 同启同停代理，规则与恢复细节见 [网络](references/network.md)。
-- 先断言真实 UI 行为，再通过接口核验最终业务状态，异步结果等到终态。
+- 执行每条真机 UI 路径时按[主动观察用户操作](references/assertions.md#主动观察用户操作)查看真实操作过程。已批准的精确展示要求按[文案、遮挡与对齐](references/assertions.md#文案遮挡与对齐)断言。再通过接口核验最终业务状态，异步结果等到终态。
 - 每条用例执行前判断验收标准是否需要 MySQL。需要时由主代理派发单独的 SQL agent，并按 [数据库核验规则](../argus/references/mysql.md) 合并其回执；业务 runner 只做业务断言。不需要时不建立数据库连接。
 
 ## 6. 保存 attempt 证据
@@ -73,7 +73,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 - 保存每次 attempt、首次失败、脱敏后的断言、截图、设备与 Appium 日志、page source，以及可用时的录屏。Playwright trace 不适用。
 - runner 原始输出保存在 `evidence/appium-results.json`，由 execution 门禁校验。目录结构和转换为 `results.json` 的方式见 [执行骨架](references/harness.md#证据)。
 - 缺证据记为 `evidence_missing`；判定通过需要业务状态断言，截图只作佐证。先失败后重试通过的用例仍记为 flaky。
-- 需要检查具体截图时，准备清晰的原图或裁剪图，按 [视觉检查提示词](../argus/references/agents.md#视觉检查) 交给冻结的 `vision` 子代理；业务状态断言仍然必需。
+- 设备释放前按[主动观察用户操作](references/assertions.md#主动观察用户操作)收齐本轮回执。
 
 ## 7. 复现失败并清理资源
 

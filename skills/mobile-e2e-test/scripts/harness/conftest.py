@@ -56,17 +56,30 @@ def pytest_configure(config):
 
 
 def pytest_collection_modifyitems(session, config, items):
+    if not config.getoption("discover_out"):
+        argus_scripts()
+        from lifecycle import validate_published_scripts
+        try:
+            validate_published_scripts(RUN)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            raise pytest.UsageError("published scripts changed: " + str(error)) from error
     rows, problems = [], []
     for item in items:
         marks = list(item.iter_markers("case"))
         if len(marks) != 1 or len(marks[0].args) != 1:
             problems.append(f"{item.nodeid}: needs exactly one @pytest.mark.case(caseId)")
             continue
+        try:
+            checks = mobile_kit.required_checks(item)
+        except ValueError as error:
+            problems.append(f"{item.nodeid}: {error}")
+            continue
         needs = sorted({c for mark in item.iter_markers("needs") for c in mark.args})
         rows.append({
             "caseId": marks[0].args[0],
             "automationRef": "harness/" + item.nodeid,
             "needs": needs,
+            "requiredChecks": checks,
             "file": str(item.path),
             "qualname": getattr(getattr(item, "function", None), "__qualname__",
                                 getattr(item, "originalname", item.name)),
@@ -139,6 +152,17 @@ def login_as(driver, accounts):
 
 
 @pytest.fixture
+def mobile_assertions(request, driver):
+    def unavailable(message):
+        request.node.argus_blocked = message
+        pytest.skip(message)
+
+    assertions = mobile_kit.MobileAssertions(driver, unavailable)
+    request.node.argus_assertions = assertions
+    return assertions
+
+
+@pytest.fixture
 def network_summary(request):
     """Read the redacted per-case proxy summary recorded by netproxy.py."""
     case = request.node.get_closest_marker("case").args[0]
@@ -154,9 +178,11 @@ def case_evidence(request):
     CURRENT_CASE.parent.mkdir(parents=True, exist_ok=True)
     CURRENT_CASE.write_text(case)
     request.node.argus_dir = RUN / "evidence/cases" / case / request.config.argus_started.replace(":", "")
+    request.node.argus_ui_driver_used = False
     session, recording, mjpeg = None, False, None
     try:
         session = request.getfixturevalue("driver") if "driver" in request.fixturenames else None
+        request.node.argus_ui_driver_used = session is not None
         caps = getattr(session, "capabilities", {})
         port = caps.get("mjpegServerPort", caps.get("appium:mjpegServerPort"))
         if str(caps.get("platformName", "")).lower() == "android" and port:
@@ -252,19 +278,39 @@ def pytest_runtest_makereport(item, call):
     record = item.config.argus_tests.setdefault(item.nodeid, {
         "caseId": item.get_closest_marker("case").args[0], "nodeId": item.nodeid,
         "startedAt": now(), "outcome": "passed", "durationMs": 0})
+    driver_fixture = getattr(item._request, "_fixture_defs", {}).get("driver")
+    cached = getattr(driver_fixture, "cached_result", None)
+    record["uiDriverUsed"] = (record.get("uiDriverUsed", False) or getattr(item, "argus_ui_driver_used", False)
+                              or bool(cached and cached[0] is not None))
+    if record["uiDriverUsed"] and hasattr(item, "argus_dir"):
+        record["evidenceDir"] = str(item.argus_dir.relative_to(RUN))
+    required = mobile_kit.required_checks(item)
+    assertions = getattr(item, "argus_assertions", None)
+    if required or (assertions and assertions.checks):
+        record["requiredChecks"] = required
+        record["assertionChecks"] = assertions.checks if assertions else []
+        observed_failure = any(check.get("passed") is False for check in record["assertionChecks"])
+        if report.when == "call" and (report.passed or observed_failure and report.skipped):
+            problems = mobile_kit.mobile_check_gaps(record)
+            if problems:
+                report.outcome = "failed"
+                report.longrepr = "; ".join(problems)
+                record.setdefault("error", report.longrepr)
     record["durationMs"] += int(report.duration * 1000)
-    if report.skipped:
+    if report.skipped and record["outcome"] not in ("failed", "error"):
         blocked = getattr(item, "argus_blocked", None)
         record.update(outcome="blocked" if blocked else "skipped")
         if blocked:
             record["blockedReason"] = blocked
     elif report.failed:
-        record["outcome"] = "failed" if report.when == "call" else "error"
+        if record["outcome"] not in ("failed", "error"):
+            record["outcome"] = "failed" if report.when == "call" else "error"
         if call.excinfo:
             record.setdefault("error", f"{call.excinfo.typename}: {call.excinfo.value}"[:1000])
+    if report.when == "call" and (report.failed or report.skipped):
         session = item.funcargs.get("driver") if hasattr(item, "funcargs") else None
-        if session and report.when == "call":
-            platform = item.funcargs["target"]["platform"]
+        if session:
+            platform = item.funcargs.get("target", {}).get("platform") or str(session.capabilities["platformName"]).lower()
             saved = mobile_kit.save_failure_evidence(session, item.argus_dir, platform)
             record["evidence"] = {k: os.path.relpath(v, RUN) if not k.endswith("Error") else v for k, v in saved.items()}
     if report.when == "teardown" and getattr(item, "argus_video", None):

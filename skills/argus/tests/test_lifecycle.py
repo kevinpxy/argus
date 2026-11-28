@@ -162,6 +162,30 @@ class LifecycleTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
                 lifecycle.publication_inputs(self.run, "T1")
 
+    def test_mobile_execution_gate_checks_published_specs_and_shared_helpers(self):
+        self.shared_modules()
+        for task in self.plan["tasks"]:
+            lifecycle.publish(self.run, task["taskId"])
+        self.manifest.update(platforms=["mobile"], execution={"retries": 0})
+        self.write("manifest.json", self.manifest)
+        tests = [{"caseId": f"C{i}", "nodeId": f"test_{i}", "outcome": "passed"} for i in (1, 2)]
+        self.write("evidence/appium-results.json", {"schemaVersion": 1,
+                   "runs": [{"startedAt": "2026-11-27T09:00:00+00:00", "tests": tests}]})
+        self.write("results.json", {"results": [{"caseId": test["caseId"], "status": "passed",
+                   "attempts": [{"resultHash": lifecycle.digest(test)}]} for test in tests]})
+        gate = Gate(self.run)
+        gate.execution()
+        self.assertFalse(gate.gaps, gate.gaps)
+        for task in self.plan["tasks"]:
+            with self.subTest(changed=task["taskId"]):
+                path = self.run / "harness/tests" / task["specFile"]
+                original = path.read_bytes()
+                path.write_bytes(original + b"// modified\n")
+                gate = Gate(self.run)
+                gate.execution()
+                self.assertTrue(any("invalid published spec/module" in gap for gap in gate.gaps), gate.gaps)
+                path.write_bytes(original)
+
     def test_transitive_shared_module_change_blocks_consumers(self):
         self.shared_modules()
         self.plan["tasks"][0]["dependsOn"] = ["LOCATOR"]
@@ -371,6 +395,31 @@ class LifecycleTests(unittest.TestCase):
         gate = Gate(self.run)
         gate.scripts()
         self.assertTrue(gate.gaps)
+
+    def test_mobile_plan_detects_missing_checks_in_collected_script(self):
+        required = [{"index": 0, "kind": "aligned"}]
+        self.plan["tasks"][0]["mobileChecks"] = {"C1": required}
+        self.write("cases/scripts/plan.json", self.plan)
+        for tid in ("T1", "T2"):
+            path = f"cases/scripts/{tid}/result.json"
+            receipt = lifecycle.read(self.run, path)
+            self.write(path, {**receipt, "planHash": lifecycle.digest(self.plan)})
+            lifecycle.publish(self.run, tid)
+        bound = lifecycle.execution_cases(self.run)
+        self.write("cases/execution-cases.json", bound)
+        self.manifest.update(timing={"review": {"approvedAt": "2026-11-06T10:00:00+08:00"}},
+                             scripts={"generatedAfter": "2026-11-06T10:01:00+08:00"})
+        self.write("manifest.json", self.manifest)
+        rows = [{"caseId": c["caseId"], "automationRef": c["automationRef"]} for c in bound]
+        self.write("cases/discovered.txt", rows)
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertEqual(gate.gaps, ["C1: 采集到的移动端断言与脚本计划不一致"])
+        rows[0]["requiredChecks"] = required
+        self.write("cases/discovered.txt", rows)
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertEqual(gate.gaps, [])
 
     def test_scripts_gate_blocks_missing_or_extra_discovered_cases(self):
         for tid in ("T1", "T2"):

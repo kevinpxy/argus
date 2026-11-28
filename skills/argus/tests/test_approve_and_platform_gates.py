@@ -147,6 +147,14 @@ class PlatformGateTest(unittest.TestCase):
         self.manifest(["desktop"], target={})
         self.assertIn("manifest.platforms", gaps(self.run, "target")[0])
 
+    def test_mobile_execution_rejects_lost_check_and_changed_outcome(self):
+        test = {"caseId": "C1", "nodeId": "test_a", "outcome": "failed"}
+        raw = {"schemaVersion": 1, "runs": [{"startedAt": "t", "tests": [test]}]}
+        items = [{"caseId": "C1", "status": "passed", "attempts": [{"resultHash": phase_gate.digest(test)}]}]
+        required = {"C1": [{"index": 0, "kind": "exact_text"}]}
+        self.assertEqual(phase_gate.appium_result_gaps(raw, items, required), [
+            "C1: 真机执行的断言与脚本计划不一致", "C1: 汇总状态与真机 attempt 结果不一致"])
+
     def test_execution_requires_raw_output_per_platform(self):
         record = {"caseId": "C1", "nodeId": "tests/test_a.py::test_c1", "outcome": "passed"}
         write(self.run / "results.json", [{"caseId": "C1", "status": "passed",
@@ -173,6 +181,123 @@ class PlatformGateTest(unittest.TestCase):
         web_gaps = gaps(self.run, "execution")
         self.assertEqual(len(web_gaps), 1)
         self.assertIn("缺少 web runner 原始输出", web_gaps[0])
+
+
+class InteractionReviewGateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.run = Path(self.tmp.name)
+        self.tests = [{"caseId": "C1", "nodeId": "test_a", "outcome": "passed", "uiDriverUsed": True},
+                      {"caseId": "C2", "nodeId": "test_b", "outcome": "skipped", "uiDriverUsed": True},
+                      {"caseId": "API", "nodeId": "test_api", "outcome": "passed", "uiDriverUsed": False},
+                      {"caseId": "legacy", "nodeId": "test_old", "outcome": "passed"}]
+        self.raw = {"schemaVersion": 1, "runs": [{"startedAt": "t", "tests": self.tests}]}
+        self.media = []
+        for test in self.tests[:2]:
+            test["evidenceDir"] = f"evidence/cases/{test['caseId']}/t"
+            ref = test["evidenceDir"] + "/video.mp4"
+            path = self.run / ref
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"existing video")
+            test["evidence"] = {"video": ref}
+            self.media.append(ref)
+        write(self.run / "evidence/appium-results.json", self.raw)
+        self.review = {"reviewer": "host-agent", "scope": "客户搜索页/展开筛选", "status": "normal",
+                       "attemptHashes": [phase_gate.digest(t) for t in self.tests[:2]],
+                       "actions": ["展开筛选并输入客户名称"], "observations": ["输入和筛选操作完成"],
+                       "evidenceRefs": self.media[:], "limitations": [], "findings": []}
+
+    def review_gaps(self, **kwargs):
+        write(self.run / "evidence/interaction-review.json", {"schemaVersion": 1, "reviews": [self.review]})
+        return phase_gate.interaction_review_gaps(self.run, self.raw, **kwargs)
+
+    def test_execution_requires_new_ui_attempt_reviews_independent_of_assertions_or_outcome(self):
+        write(self.run / "manifest.json", {"runId": "r1", "platforms": ["mobile"], "execution": {"retries": 0}})
+        write(self.run / "results.json", [{"caseId": t["caseId"], "status": t["outcome"],
+                                          "attempts": [{"resultHash": phase_gate.digest(t)}]} for t in self.tests])
+        self.assertIn("宿主主动观察", " ".join(gaps(self.run, "execution")))
+        self.assertEqual(self.review_gaps(), [])
+        self.assertEqual(gaps(self.run, "execution"), [])
+
+    def test_legacy_and_api_attempts_do_not_require_replay(self):
+        self.raw["runs"][0]["tests"] = self.tests[2:]
+        self.assertEqual(phase_gate.interaction_review_gaps(self.run, self.raw), [])
+        self.tests[2]["uiDriverUsed"] = "false"
+        self.assertIn("uiDriverUsed", " ".join(phase_gate.appium_raw_gaps(self.raw)))
+
+    def test_review_is_bound_to_digest_and_covers_every_attempt_once(self):
+        self.assertEqual(self.review_gaps(), [])
+        self.tests[0]["durationMs"] = 8
+        self.assertIn("原始记录不符", " ".join(self.review_gaps()))
+        self.assertIn("缺少 1 个 UI attempt", " ".join(self.review_gaps()))
+        self.review["attemptHashes"] = [phase_gate.digest(t) for t in self.tests[:2]] * 2
+        self.assertIn("重复观察", " ".join(self.review_gaps()))
+
+    def test_observations_need_actions_safe_existing_evidence_and_explicit_limits(self):
+        for field, value in (("reviewer", ""), ("scope", ""), ("actions", []), ("observations", []),
+                             ("evidenceRefs", ["../outside.png"]), ("evidenceRefs", ["evidence/missing.png"])):
+            with self.subTest(field=field, value=value):
+                original = self.review[field]
+                self.review[field] = value
+                self.assertTrue(self.review_gaps())
+                self.review[field] = original
+        self.review.update(status="unreviewable", evidenceRefs=[])
+        self.assertIn("limitations", " ".join(self.review_gaps()))
+        self.review["limitations"] = ["录屏不可用，无法观察输入后的页面"]
+        self.assertEqual(self.review_gaps(), [])
+        self.assertIn("观察限制", " ".join(self.review_gaps(report_text="通过")))
+        self.assertEqual(self.review_gaps(report_text=self.review["limitations"][0]), [])
+
+    def test_normal_reviews_need_nonempty_visual_evidence_for_each_attempt(self):
+        self.review["evidenceRefs"] = ["evidence/appium-results.json"]
+        self.assertEqual(sum("非空画面证据" in gap for gap in self.review_gaps()), 2)
+        self.review["evidenceRefs"] = self.media[:1]
+        self.assertEqual(sum("非空画面证据" in gap for gap in self.review_gaps()), 1)
+        self.review["evidenceRefs"] = self.media[:]
+        (self.run / self.media[0]).write_bytes(b"")
+        self.assertEqual(sum("非空画面证据" in gap for gap in self.review_gaps()), 1)
+        screenshot = self.run / self.tests[0]["evidenceDir"] / "host.png"
+        screenshot.write_bytes(b"host screenshot")
+        self.review["evidenceRefs"][0] = str(screenshot.relative_to(self.run))
+        self.assertEqual(self.review_gaps(), [])
+
+    def test_online_delivery_matches_confirmed_finding_to_its_readback_row(self):
+        fingerprint = "c" * 64
+        self.review.update(status="findings", findings=[{
+            "status": "confirmed", "observation": "取消修改仍保存内容",
+            "evidenceRefs": self.media[:1], "bugFingerprint": fingerprint}])
+        self.assertEqual(self.review_gaps(), [])
+        write(self.run / "manifest.json", {"runId": "r1"})
+        write(self.run / "argus-model.json", {"runId": "r1", "config": {"delivery": {"mode": "online"}}})
+        for stored in ("d" * 64, fingerprint):
+            receipt = {"schemaVersion": 1, "runId": "r1", "status": "ONLINE_COMPLETED", "bugCount": 1}
+            for table, row in (("bugTable", {"recordId": "bug1", "fingerprint": stored, "values": {"标题": "取消"}}),
+                               ("runTable", {"recordId": "run1", "runId": "r1", "values": {"测试bug数": 1}})):
+                ref = f"evidence/{table}.json"
+                write(self.run / ref, {"runId": "r1", "rows": [row]})
+                receipt[table] = {"url": "https://example.test/table", "readbackRef": ref,
+                                  "readbackHash": phase_gate.file_hash(self.run / ref)}
+            write(self.run / "publish.json", receipt)
+            result = gaps(self.run, "delivery")
+            if stored == fingerprint:
+                self.assertEqual(result, [])
+            else:
+                self.assertIn("未纳入本 run 缺陷交付", " ".join(result))
+
+    def test_confirmed_findings_reach_delivery_and_pending_remains_visible(self):
+        confirmed = {"status": "confirmed", "observation": "操作后内容丢失",
+                     "evidenceRefs": self.media[:1], "bugFingerprint": "b" * 64}
+        pending = {"status": "pending", "observation": "第二个状态需要人工确认",
+                   "evidenceRefs": self.media[1:]}
+        self.review.update(status="findings", findings=[confirmed, pending])
+        self.assertEqual(self.review_gaps(), [])
+        self.assertIn("未纳入本 run 缺陷交付", " ".join(self.review_gaps(bug_fingerprints=set())))
+        self.assertEqual(self.review_gaps(bug_fingerprints={confirmed["bugFingerprint"]}), [])
+        self.assertIn("待确认观察", " ".join(self.review_gaps(report_text="通过")))
+        self.assertEqual(self.review_gaps(report_text=pending["observation"]), [])
+        del confirmed["bugFingerprint"]
+        self.assertIn("bugFingerprint", " ".join(self.review_gaps()))
 
 
 if __name__ == "__main__":
