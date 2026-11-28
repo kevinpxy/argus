@@ -154,7 +154,7 @@ if __name__ == "__main__":
         print("BLOCKED: unreadable mobile private config; inspect locally", file=sys.stderr)
         raise SystemExit(2)
     if found:
-        print("BLOCKED: fill or fix these fields locally", file=sys.stderr)
+        print("BLOCKED: ask the user to provide or fill these fields locally (app repos are read-only; APK/IPA must be user-provided)", file=sys.stderr)
         print("\n".join("- " + item for item in found), file=sys.stderr)
         raise SystemExit(2)
     print("mobile config valid")

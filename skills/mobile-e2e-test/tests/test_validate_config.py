@@ -79,6 +79,8 @@ class ValidateConfigTest(unittest.TestCase):
         result = subprocess.run([sys.executable, "-B", str(SCRIPTS / "validate_config.py"), str(self.path)],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
+        self.assertIn("ask the user to provide or fill these fields locally", result.stderr)
+        self.assertIn("APK/IPA must be user-provided", result.stderr)
         self.assertIn("targets[0].appPath: file not found", result.stderr)
         self.assertNotIn(str(self.root), result.stderr)
         self.issues(self.config())

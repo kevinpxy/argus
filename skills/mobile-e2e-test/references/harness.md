@@ -37,7 +37,7 @@ python3 <this-skill>/scripts/probe.py <projectDir>/mobile-private.json <runDir> 
 
 ## App 安装与重置
 
-- 探测报「未安装」或「版本不一致」时，向用户列出设备、App 和 `appPath`，取得同意后安装（Android `adb -s <id> install -r <apk>`；iOS `xcrun devicectl device install app --device <udid> <app>`），再重新探测。
+- 探测报「缺包」「未安装」或「版本不一致」时，缺包或版本不符按 [安装包路径](private-config.md#探测与补齐) 请用户提供新包；已有匹配 `appPath` 时列出设备、App 和路径，取得同意后安装（Android `adb -s <id> install -r <apk>`；iOS `xcrun devicectl device install app --device <udid> <app>`），再重新探测。
 - 默认 `noReset`，保留 App 数据与登录态，由用例自己登录或登出。清数据、卸载和 `fullReset` 每次单独征得同意。
 - 用例需要干净登录态时，在用例内通过 App 界面登出，或用 `mobile_kit.restart` 冷启动。
 

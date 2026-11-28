@@ -76,7 +76,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 - 按 [页面探索与失败诊断](../argus/references/page-diagnostics.md) 选择证据、限制修复并记录用量。顺序是原始错误、前置数据、调用链、服务日志，最后才是必要视觉分析。
 - 复现后按 decision-router 失败归因分类，产品/测试/环境/数据/flaky/unknown 分开；未知根因是待证实假设。
-- 只在已有修复授权下修改产品。
+- 被测项目保持只读，不修改产品代码；发现产品缺陷时只交付证据与 Bug 记录，由用户修复后复测。
 
 ## 8. 清理资源并检查执行门禁
 

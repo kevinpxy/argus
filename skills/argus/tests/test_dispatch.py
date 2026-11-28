@@ -114,6 +114,11 @@ class DispatchTests(unittest.TestCase):
                     self.assertEqual(card["role"], role)
                     self.assertEqual(card["modelParameter"], binding["model"])
                     self.assertEqual(card["effortParameter"], binding["effort"])
+                    self.assertEqual(card["permissions"], {
+                        "targetRepo": "read-only",
+                        "allowAppBuild": False,
+                        "writeScope": str(Path(tmp).resolve()),
+                    })
                     if role == "case_review":
                         self.assertEqual(card.get("forkTurns"), "none")
                     else:

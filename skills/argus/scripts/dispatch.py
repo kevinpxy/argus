@@ -210,6 +210,11 @@ def main():
         print(json.dumps({"status": "BLOCKED", "reason": str(exc)}, ensure_ascii=False))
         return 2
     card["configRevision"] = revision
+    card["permissions"] = {
+        "targetRepo": "read-only",
+        "allowAppBuild": False,
+        "writeScope": str(args.config.resolve().parent),
+    }
     if rejection:
         card["adjustmentRejection"] = rejection
     print(json.dumps(card, ensure_ascii=False))

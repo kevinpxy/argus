@@ -166,11 +166,15 @@ def _nsc_trusts_user_ca(xml_tree, debuggable):
     if debug_only:
         return False, (
             "networkSecurityConfig only trusts user CAs inside debug-overrides, "
-            "but android:debuggable is false; use a debuggable/test APK or pass --system-ca"
+            "but android:debuggable is false; ask the user to provide a debuggable/user-CA-trusting test APK "
+            "(do not edit, prebuild, build, or repackage the app), pass --system-ca on a rooted device, "
+            "or pass --allow-missing-proxy if the user declines"
         )
     return False, (
         "networkSecurityConfig does not grant user CA trust (<certificates src=\"user\"/>); "
-        "HTTPS interception via user CA will fail unless the test APK trusts user CAs or --system-ca is used"
+        "HTTPS interception via user CA will fail. Ask the user to provide a test APK that trusts user CAs "
+        "(do not edit, prebuild, build, or repackage the app), pass --system-ca on a rooted device, "
+        "or pass --allow-missing-proxy if the user declines"
     )
 
 
@@ -209,7 +213,9 @@ def inspect_android_apk_tls(apk_path, service_url, shell, aapt):
         result["reason"] = (
             f"Android targetSdkVersion={sdk or '>=24'} APK has no networkSecurityConfig; "
             "Android 7+ ignores user-installed CA certificates by default for HTTPS. "
-            "Use a test APK with network_security_config trusting user CAs or pass --system-ca on a rooted device"
+            "Ask the user to provide a test APK with network_security_config trusting user CAs "
+            "(do not edit, prebuild, build, or repackage the app), pass --system-ca on a rooted device, "
+            "or pass --allow-missing-proxy if the user declines"
         )
         return result
     xml_path = _resolve_nsc_path(apk_path, nsc_ref, shell, aapt)
@@ -477,14 +483,14 @@ def probe(private, shell, authorized, aapt, *, run_dir=None, require_proxy=False
     for target in private["targets"]:
         reasons = []
         if not Path(target["appPath"]).exists():
-            reasons.append("appPath not found")
+            reasons.append("appPath not found; ask the user to provide a local APK/IPA (app repos are read-only, never build or package)")
             installed = expected = None
         elif target["platform"] == "android":
             installed, expected = android(target, shell, aapt, reasons)
         else:
             installed, expected = ios(target, shell, reasons)
         online = not any(r.startswith(("device not", "simulator not")) for r in reasons)
-        if online and installed is None and "appPath not found" not in reasons:
+        if online and installed is None and not any(r.startswith("appPath not found") for r in reasons):
             reasons.append("app not installed; installing needs user consent")
         if installed and expected and installed != expected:
             reasons.append(f"installed version {installed[0]} ({installed[1]}) differs from appPath "
@@ -505,6 +511,28 @@ def probe(private, shell, authorized, aapt, *, run_dir=None, require_proxy=False
     evidence = {"schemaVersion": 1, "probedAt": datetime.now(timezone.utc).isoformat(),
                 "targets": targets, "network": network}
     return evidence, {"hostSlots": ["local"], "mobile": routes}
+
+
+READ_ONLY_BOUNDARY = {
+    "targetRepo": "read-only",
+    "allowAppBuild": False,
+    "packageSource": "user-provided-only",
+}
+
+
+def collect_user_actions(targets, network):
+    actions = []
+    target_reasons = [r for t in targets for r in t.get("reasons", [])]
+    if any(r.startswith("appPath not found") or "package differs from appId" in r or "appPath version unreadable" in r
+           for r in target_reasons):
+        actions.append("ask the user to provide a valid local APK/IPA path (app repos are read-only; never edit, prebuild, build, or repackage)")
+    if any("app not installed" in r or "differs from appPath" in r for r in target_reasons):
+        actions.append("ask the user to confirm installing the user-provided appPath or provide a matching APK/IPA")
+    if any("device use not authorized" in r for r in target_reasons):
+        actions.append("ask the user to authorize the target device")
+    if network.get("status") in ("NEEDS_PROXY", "BLOCKED"):
+        actions.append("ask the user to resolve proxy/CA prerequisites (provide a user-CA-trusting test APK, confirm --system-ca on a rooted device, or confirm --allow-missing-proxy; never edit or rebuild the app)")
+    return actions
 
 
 def main(argv=None, shell=shell_run, aapt=FIND, which=shutil.which, lan_ip=suggest_lan_ip, free_port=suggest_free_port):
@@ -536,7 +564,10 @@ def main(argv=None, shell=shell_run, aapt=FIND, which=shutil.which, lan_ip=sugge
         "inventory": "evidence/mobile-inventory.json",
         "targets": [{k: t[k] for k in ("deviceId", "status", "reasons")} for t in evidence["targets"]],
         "network": {k: network[k] for k in ("status", "cases", "reasons", "mitmdump", "suggestedProxy") if k in network},
+        "readOnlyBoundary": READ_ONLY_BOUNDARY,
     }
+    if not ready:
+        output["userActionRequired"] = collect_user_actions(evidence["targets"], network)
     print(json.dumps(output, ensure_ascii=False))
     return 0 if ready else 2
 

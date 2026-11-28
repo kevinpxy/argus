@@ -237,6 +237,37 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(probe.inspect_android_apk_tls(self.apk, "http://api.example.test", base_shell, "aapt2")["trustsUserCa"],
                          "not_needed")
 
+    def test_blocked_probe_emits_read_only_boundary_and_user_action_without_building(self):
+        import io
+        from contextlib import redirect_stdout
+
+        run = self.root / "run-missing"
+        run.mkdir()
+        self.android["appPath"] = str(self.root / "missing.apk")
+        config = self.root / "mobile-private-missing.json"
+        config.write_text(json.dumps(self.private))
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = probe.main([str(config), str(run), "--authorize", "A1"], shell=self.shell(), aapt="aapt2")
+        self.assertEqual(code, 2)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(payload["readOnlyBoundary"], {
+            "targetRepo": "read-only",
+            "allowAppBuild": False,
+            "packageSource": "user-provided-only",
+        })
+        self.assertTrue(any("never build or package" in r for r in payload["targets"][0]["reasons"]))
+        self.assertTrue(any("ask the user to provide a valid local APK/IPA path" in a for a in payload["userActionRequired"]))
+
+    def test_apk_tls_block_instructs_asking_user_never_rebuilding(self):
+        shell = FakeShell({
+            ("aapt2", "dump", "xmltree", str(self.apk), "--file", "AndroidManifest.xml"): (0, MANIFEST_NO_NSC),
+        })
+        res = probe.inspect_android_apk_tls(self.apk, "https://api.example.test", shell, "aapt2")
+        self.assertFalse(res["trustsUserCa"])
+        self.assertIn("Ask the user to provide a test APK", res["reason"])
+        self.assertIn("do not edit, prebuild, build, or repackage", res["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

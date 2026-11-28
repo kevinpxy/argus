@@ -5,16 +5,16 @@ description: Executes supplied cases or an Argus baseline on authorized local An
 
 # Mobile E2E
 
-目标是让范围内每条已批准用例在授权的本地真机上留下真实的业务状态断言和可追溯证据，同时不改动任何 App 仓库。模拟器和云真机不在本版本范围内。通用规则在 [Argus 契约](../argus/references/contracts.md)，文件位置在 [私有存储规则](../setup-argus/references/storage.md)，平台选择在 [平台路由](../decision-router/references/platform-routing.md)，用到哪节读哪节。
+目标是让范围内每条已批准用例在授权的本地真机上留下真实的业务状态断言和可追溯证据，同时对 App 仓库只读、安装包由用户提供。模拟器和云真机不在本版本范围内。通用规则在 [Argus 契约](../argus/references/contracts.md)，文件位置在 [私有存储规则](../setup-argus/references/storage.md)，平台选择在 [平台路由](../decision-router/references/platform-routing.md)，用到哪节读哪节。
 
-输入是已批准用例、授权设备矩阵、App 安装包、服务目标、预算和 `workspacePath`。人工批准后才开始执行。
+输入是已批准用例、授权设备矩阵、用户提供的 App 安装包、服务目标、预算和 `workspacePath`。人工批准后才开始执行。
 
 ## 1. 确定 App 与测试范围
 
 直接调用时按 [工作流组合](../argus/references/workflows.md) 补齐前置：已验证的 run 直接复用，外部提供的用例经 [外部用例接入](../prd-to-cases/references/existing-cases.md) 规范化并按需完成 setup。设计和人工评审先于探索与脚本生成，发现结果发布先于执行；完整 PRD 工作流保持不变。只请求探针时按 [页面探针](#页面探针) 的较窄边界执行。
 
 - 确定授权的 App，阅读 PRD 和已有业务规则。源码和项目路径可选；没有仓库时，设备与 App 证据即可。
-- 脚本、依赖和输出放在私有 run 目录；App 仓库只读。
+- 脚本、依赖和输出只写仓库外私有 run 目录；App 仓库只读、供包与缺项询问边界见 [文件与状态](../argus/references/contracts.md#文件与状态)。
 
 ## 2. 填写并校验私有配置
 
@@ -78,7 +78,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 ## 7. 复现失败并清理资源
 
 - 复现失败并归类为产品、环境、数据、测试、flaky 或未知。证据选择、修复上限和运行指标按 [页面探索与失败诊断](../argus/references/page-diagnostics.md)。
-- 修改产品代码需要单独授权。
+- 需要改代码或新测试包时只记录缺陷/缺口，等用户提供新包后复测。
 - 只清理已登记的资源并回读清理结果，关闭 Appium/WDA 会话，释放设备。恢复执行时先检查遗留资源再操作。
 
 ## 8. 核对结果与交付

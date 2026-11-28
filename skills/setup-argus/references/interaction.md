@@ -1,6 +1,6 @@
 # 结构化设置问答
 
-本文是 Argus 阻塞问答的唯一规则来源。问题由 `host_config.py ensure-run` 给出；Agent 用宿主的真实问答工具提问并等待回答，用户只选选项或用自然语言回答，JSON、问题 ID 和 CLI 参数由 Agent 处理。doctor 只读，不提问。
+本文是 Argus 阻塞问答的唯一规则来源。`host_config.py ensure-run` 返回的设置问题，以及测试中缺失必需信息或产物时，均用宿主的真实问答工具向用户询问并等待提供；用户只选选项或用自然语言回答，JSON、问题 ID 和 CLI 参数由 Agent 处理。doctor 只读，不提问。
 
 ## 问题去重与恢复
 
