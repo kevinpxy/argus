@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from bug_questions import DEFINITIONS as BUG_QUESTIONS, next_questions as next_bug_questions
+from bug_questions import DEFINITIONS as BUG_QUESTIONS, format_choice, format_settled, next_questions as next_bug_questions
 from config_schema import CASE_FORMATS, ConfigError, ROLE_PURPOSES, agent_settings, load_json, merge, write_json
 from publication_config import publication_configured, resolve_publication
 from discovery import host_agent_slots
@@ -221,7 +221,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         else:
             guides.append({"id": key, "guide": option["guide"]})
     if stage in BUG_STAGES and "mode" not in project_entry.get("delivery", {}):
-        if "localFormat" in project_entry.get("bugPublisher", {}):
+        if format_settled(project_entry.get("bugPublisher", {})):
             pending["local_format"] = project_entry["bugPublisher"]["localFormat"]
         bug = next_bug_questions({"schemaVersion": 1, "suggestedTableName": f"{project_id} Bug 记录",
                                   "answers": {k: v for k, v in pending.items() if k in BUG_QUESTIONS}})
@@ -234,11 +234,11 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         publisher = project_entry.get("bugPublisher", {})
         if (project_entry["delivery"]["mode"] in {"local", "both"}
                 or publisher.get("tableAction") == "import"
-                or project_entry["delivery"].get("onFailure") == "local") and "localFormat" not in publisher:
+                or project_entry["delivery"].get("onFailure") == "local") and not format_settled(publisher):
             definition = {"id": "local_format", **BUG_QUESTIONS["local_format"]}
             if "local_format" in pending:
                 option = choose(definition, pending["local_format"])
-                patches["project"] = merge(patches["project"], {"bugPublisher": {"localFormat": option["value"]}})
+                patches["project"] = merge(patches["project"], {"bugPublisher": format_choice(option["value"])})
                 consumed.add("local_format")
             else:
                 questions.append(asked(definition))

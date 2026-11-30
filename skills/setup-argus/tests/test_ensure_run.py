@@ -141,7 +141,7 @@ class EnsureRunTests(unittest.TestCase):
         manifest = json.loads(Path(execute["manifestPath"]).read_text())
         self.assertEqual(manifest["publication"]["bugPublisher"]["localFormat"], "xlsx")
         saved = json.loads(self.config.read_text())
-        saved["projects"]["app"]["bugPublisher"]["localFormat"] = "csv"
+        saved["projects"]["app"]["bugPublisher"].update(localFormat="csv", csvConfirmed=True)
         self.config.write_text(json.dumps(saved))
         _, again = self.run_ensure("--stage", "publish")
         self.assertEqual(json.loads(Path(again["manifestPath"]).read_text())["publication"], manifest["publication"])
@@ -203,6 +203,30 @@ class EnsureRunTests(unittest.TestCase):
                 code, report = self.run_ensure("--stage", "publish", "--config-only")
                 self.assertEqual(report["status"], "CONFIGURED", report)
                 self.assertEqual(self.config.read_bytes(), before)
+
+    def test_legacy_csv_format_is_asked_again_until_confirmed(self):
+        self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        for delivery, extra in (({"mode": "local"}, {}), (None, {"bug_destination": "local"})):
+            for label, expected in (("CSV", {"localFormat": "csv", "csvConfirmed": True}),
+                                    ("Excel（推荐）", {"localFormat": "xlsx"})):
+                with self.subTest(delivery=delivery, label=label):
+                    saved = json.loads(self.config.read_text())
+                    entry = saved["projects"]["app"]
+                    entry.pop("delivery", None)
+                    if delivery:
+                        entry["delivery"] = delivery
+                    entry["bugPublisher"] = {"localFormat": "csv", **({"method": "local"} if delivery else {})}
+                    self.config.write_text(json.dumps(saved))
+                    _, report = self.run_ensure("--stage", "publish", "--config-only", "--answers", json.dumps(extra))
+                    self.assertEqual(self.ids(report), ["local_format"], report)
+                    _, report = self.run_ensure("--stage", "publish", "--config-only", "--answers",
+                                                json.dumps({"local_format": label}))
+                    self.assertEqual(report["status"], "CONFIGURED", report)
+                    stored = json.loads(self.config.read_text())["projects"]["app"]["bugPublisher"]
+                    self.assertEqual({k: stored.get(k) for k in ("localFormat", "csvConfirmed") if k in stored},
+                                     expected)
+                    _, report = self.run_ensure("--stage", "publish", "--config-only")
+                    self.assertEqual(report["status"], "CONFIGURED", report)
 
     def test_config_only_saves_settings_without_creating_run(self):
         answers = json.dumps({"model_mapping": "inherit", "human_case_review": "yes", "parallel_enabled": "no",

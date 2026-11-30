@@ -65,6 +65,8 @@ def project_settings(data):
         raise ConfigError("invalid bug table method or action")
     if "localFormat" in publisher and publisher["localFormat"] not in ("xlsx", "csv"):
         raise ConfigError("bugPublisher.localFormat must be one of xlsx, csv")
+    if publisher.get("csvConfirmed", True) is not True:
+        raise ConfigError("bugPublisher.csvConfirmed must be true when present")
     if publisher.get("method") == "local" and delivery.get("mode", "online") in {"online", "both"}:
         raise ConfigError("local-only publisher cannot complete online delivery")
     return data

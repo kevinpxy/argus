@@ -10,6 +10,15 @@ from config_schema import ConfigError
 DEFINITIONS = json.loads((Path(__file__).resolve().parents[1] / "references/bug-questions.json").read_text())["questions"]
 
 
+def format_settled(publisher):
+    """旧版问答把 CSV 排在首位，未经当前问答确认的 csv 视为待重选。"""
+    return publisher.get("localFormat") == "xlsx" or publisher.get("csvConfirmed") is True
+
+
+def format_choice(value):
+    return {"localFormat": value, "csvConfirmed": True} if value == "csv" else {"localFormat": value}
+
+
 def is_url(value):
     if not isinstance(value, str):
         return False
@@ -75,7 +84,7 @@ def next_questions(state):
             publisher["evidencePolicy"] = choice("evidence_policy")
     if (destination in {"local", "both"} or publisher.get("tableAction") == "import"
             or overrides["delivery"].get("onFailure") == "local"):
-        publisher["localFormat"] = choice("local_format")
+        publisher.update(format_choice(choice("local_format")))
         if destination == "local":
             publisher.update(provider="local", method="local", tableAction="create", enabled=True)
     if pending:
