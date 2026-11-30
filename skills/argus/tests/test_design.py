@@ -85,6 +85,12 @@ class DesignGateTest(unittest.TestCase):
         write_cases(self.run)
         self.assertEqual(self.design_gaps(), [])
 
+    def test_vague_wording_rule_does_not_block_already_reviewed_cases(self):
+        doc = json.loads(json.dumps(DOC))
+        doc["cases"][0]["expected"] = ["页面样式符合设计稿"]
+        write_cases(self.run, doc)
+        self.assertEqual(self.design_gaps(), [])
+
     def test_review_file_follows_frozen_case_format(self):
         (self.run / "argus-model.json").write_text(json.dumps({"config": {"caseFormat": "xmind"}}))
         write_cases(self.run)
@@ -192,19 +198,40 @@ class DesignGateTest(unittest.TestCase):
 
         ev = self.run / "evidence/case-review-round-1.json"
         ev.parent.mkdir(parents=True, exist_ok=True)
-        ev.write_text(json.dumps({"issues": [{"caseId": "C-FV-1", "suggestion": "细化标题"}]}, ensure_ascii=False))
+        ev.write_text(json.dumps({"findings": [
+            {"id": "F1", "type": "含糊", "cases": ["C-FV-1"], "issue": "标题未写结论", "suggestion": "细化标题"},
+            {"id": "F2", "type": "遗漏", "cases": [], "issue": "缺退款失败分支", "suggestion": "新增用例"},
+        ]}, ensure_ascii=False))
+        dispositions = self.run / "evidence/case-review-dispositions.json"
+
+        def record(entries):
+            dispositions.write_text(json.dumps({"dispositions": entries}, ensure_ascii=False), encoding="utf-8")
+            return subprocess.run(
+                [sys.executable, str(SCRIPTS / "lifecycle.py"), str(self.run), "case-review",
+                 "--agent-id", "/root/case_review", "--evidence", str(ev), "--dispositions", str(dispositions)],
+                capture_output=True, text=True,
+            )
+
+        rejected = {"finding": "F2", "action": "rejected", "reason": "PRD 2.1 明确失败分支本期不做"}
+        for entries, reason in (
+            ([rejected], "F1"),
+            ([{"finding": "F1", "action": "fixed", "cases": ["C-FV-1"]}, rejected], "C-FV-1"),
+            ([{"finding": "F1", "action": "rejected", "reason": " "}, rejected], "reason"),
+            ([{"finding": "F1", "action": "question", "topic": "不存在"}, rejected], "topic"),
+        ):
+            with self.subTest(reason=reason):
+                result = record(entries)
+                self.assertEqual(result.returncode, 2, result.stdout)
+                self.assertIn(reason, json.loads(result.stdout)["reason"])
+
         revised = json.loads(json.dumps(DOC))
         revised["cases"][0]["title"] = "正向-重试与回调并发仅退一次"
         (self.run / "cases/cases.json").write_text(json.dumps(revised, ensure_ascii=False), encoding="utf-8")
         after_hash = phase_gate.file_hash(self.run / "cases/cases.json")
         self.assertNotEqual(before_hash, after_hash)
 
-        rec = subprocess.run(
-            [sys.executable, str(SCRIPTS / "lifecycle.py"), str(self.run), "case-review",
-             "--agent-id", "/root/case_review", "--evidence", str(ev),
-             "--disposition", "C-FV-1：已采纳并细化标题"],
-            capture_output=True, text=True, check=True,
-        )
+        rec = record([{"finding": "F1", "action": "fixed", "cases": ["C-FV-1"]}, rejected])
+        self.assertEqual(rec.returncode, 0, rec.stdout)
         summary = json.loads(rec.stdout)
         self.assertEqual(summary["status"], "PASSED")
         self.assertEqual(summary["casesHashBeforeReview"], before_hash)

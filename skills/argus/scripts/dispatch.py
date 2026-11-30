@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_roles import ROLE_PURPOSES
-from case_contract import CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASES, load_cases
+from case_contract import CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASE_REVIEW_SNAPSHOT, CASES, load_cases, require_judgeable
 from common import file_hash, safe_path, write_json_atomic
 
 INHERIT = {"inherit-parent", "auto", "host.default"}
@@ -150,10 +150,11 @@ def lock_case_review_baseline(run_dir, run_id, refresh=False):
         if (run_dir / "manifest.json").is_file():
             raise ValueError(f"{CASES} 不存在，请先写用例并通过 lint 再派发 case_review")
         return None
-    load_cases(run_dir)
+    require_judgeable(load_cases(run_dir))
     current_hash = file_hash(cases_path)
     baseline_path = safe_path(run_dir, CASE_REVIEW_BASELINE)
     receipt_path = safe_path(run_dir, CASE_REVIEW_RECEIPT)
+    snapshot_path = safe_path(run_dir, CASE_REVIEW_SNAPSHOT)
     existing = None
     if baseline_path.is_file():
         try:
@@ -165,6 +166,7 @@ def lock_case_review_baseline(run_dir, run_id, refresh=False):
         and existing.get("schemaVersion") == 1
         and existing.get("role") == "case_review"
         and bool(re.fullmatch(r"[0-9a-f]{64}", str(existing.get("casesHashBeforeReview") or "")))
+        and snapshot_path.is_file() and file_hash(snapshot_path) == existing["casesHashBeforeReview"]
     )
     should_write = refresh or not valid_existing
     if not should_write and receipt_path.is_file():
@@ -176,6 +178,9 @@ def lock_case_review_baseline(run_dir, run_id, refresh=False):
             should_write = True
     if not should_write:
         return existing
+    # 快照供 case-review 逐条核对“已修改”的处置确实改动了对应用例
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_bytes(cases_path.read_bytes())
     baseline = {
         "schemaVersion": 1,
         "runId": run_id,

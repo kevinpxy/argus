@@ -117,7 +117,7 @@ def inspect_run(run_dir: Path) -> dict:
         else:
             cmd = (
                 f"完成独立评审并修订 cases.json 后，运行 python3 <argus>/scripts/lifecycle.py {run_dir} case-review "
-                f"--agent-id <子代理ID> --evidence <评审意见路径> --disposition <处置结论> 生成 {CASE_REVIEW_RECEIPT}"
+                f"--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成 {CASE_REVIEW_RECEIPT}"
             )
         return step(
             "case_review",

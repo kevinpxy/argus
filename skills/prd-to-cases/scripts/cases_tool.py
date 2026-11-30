@@ -39,6 +39,10 @@ DEV_TERMS = re.compile(
     r'|\b\w+\.(?:java|kt|ts|tsx|js|vue|py|go|xml|sql)\b'
     r'|\borigin/|\b[a-z]+(?::[a-z-]+){2,}\b|\b[A-Za-z]+=\d'
     r'|源码|联调|后端|枚举|请求参数')
+# 引用外部标准或笼统判断词时评审员无法直判，须写出具体核对对象与通过条件
+VAGUE = re.compile(r'符合.{0,10}(?:稿|规范|规则|设计|要求|标准)|按.{0,12}(?:规则|规范|稿)(?:展示|显示|处理)'
+                   r'|(?:显示|展示|结果|数据|功能)(?:正确|正常)|与.{0,8}(?:响应|接口|后端)(?:一致|相符)')
+QUOTED = re.compile(r'「[^」]*」|“[^”]*”|"[^"]*"')
 LIMITS = {'question': 60, 'assumption': 40, 'title': 24, 'expected': 40}
 
 
@@ -59,6 +63,18 @@ def _norm(text):
 
 def _strings(value):
     return isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)
+
+
+def vague_expected(data):
+    """编写与评审修订时的措辞门禁；已审批 run 的下游读取不重跑，避免新规则回溯阻断。"""
+    errors = []
+    for i, case in enumerate(data.get('cases') or []):
+        for text in (case.get('expected') or []) if isinstance(case, dict) else []:
+            hit = VAGUE.search(QUOTED.sub('', text)) if isinstance(text, str) else None
+            if hit:
+                errors.append(f"cases[{i}]({case.get('id')}): 预期「{text}」中「{hit.group(0)}」无法直判；"
+                              '写出具体核对对象与通过条件')
+    return errors
 
 
 def lint(data):
@@ -618,6 +634,8 @@ def main(argv=None):
         return 1
     errors, warnings = lint(data)
     errors = errors or verify_survey(data)
+    if args.command == 'lint':
+        errors += vague_expected(data)
     for w in warnings:
         print(f'WARN  {w}')
     for e in errors:

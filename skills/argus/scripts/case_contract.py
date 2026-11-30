@@ -4,11 +4,12 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
-from cases_tool import _norm as norm_text, deliverable_name, lint, review_matches, summary, verify_survey  # noqa: E402
+from cases_tool import _norm as norm_text, deliverable_name, lint, review_matches, summary, vague_expected, verify_survey  # noqa: E402
 
 CASES = 'cases/cases.json'
 CASE_REVIEW_BASELINE = 'evidence/case-review-baseline.json'
 CASE_REVIEW_RECEIPT = 'evidence/case-review-receipt.json'
+CASE_REVIEW_SNAPSHOT = 'evidence/case-review-baseline-cases.json'
 
 
 DEFENSIVE_EXPECTATION_RE = re.compile(
@@ -69,6 +70,13 @@ def load_cases(run_dir):
     if errors:
         raise ValueError(CASES + ' 未通过 lint：' + '; '.join(errors[:5]))
     return doc
+
+
+def require_judgeable(doc):
+    """派发评审与记录修订时核对预期措辞；已审批用例的下游读取只走 load_cases。"""
+    errors = vague_expected(doc)
+    if errors:
+        raise ValueError(CASES + ' 预期无法直判：' + '; '.join(errors[:5]))
 
 
 def case_format(run_dir):

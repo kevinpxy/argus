@@ -174,6 +174,8 @@ class DispatchTests(unittest.TestCase):
             self.assertEqual(card["casesHashBeforeReview"], h1)
             baseline = json.loads((run_dir / "evidence/case-review-baseline.json").read_text(encoding="utf-8"))
             self.assertEqual(baseline["casesHashBeforeReview"], h1)
+            pre_review = run_dir / "evidence/case-review-baseline-cases.json"
+            self.assertEqual(hashlib.sha256(pre_review.read_bytes()).hexdigest(), h1)
 
             # Mid-review edit must not clobber the locked pre-review hash on accidental re-dispatch
             doc["cases"][0]["title"] = "正向-修订后的标题"
@@ -189,6 +191,7 @@ class DispatchTests(unittest.TestCase):
                                        capture_output=True, text=True)
             self.assertEqual(refreshed.returncode, 0, refreshed.stdout)
             self.assertEqual(json.loads(refreshed.stdout)["casesHashBeforeReview"], h2)
+            self.assertEqual(hashlib.sha256(pre_review.read_bytes()).hexdigest(), h2)
 
             # After a completed round's receipt exists, editing cases again automatically starts a fresh baseline
             (run_dir / "evidence/case-review-receipt.json").write_text(

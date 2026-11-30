@@ -318,7 +318,7 @@ def case_review_gaps(run_dir: Path, manifest: dict | None = None) -> list[str]:
     if not receipt_path.is_file():
         gaps.append(
             f"缺少 {CASE_REVIEW_RECEIPT}（修订后运行 lifecycle.py <runDir> case-review "
-            "--agent-id <子代理ID> --evidence <评审意见路径> --disposition <处置结论> 生成回执）"
+            "--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成回执）"
         )
         return gaps
     try:

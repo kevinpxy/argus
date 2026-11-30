@@ -97,6 +97,25 @@ def test_evasive_expected_is_rejected():
     assert any('回避判定' in e for e in errors)
 
 
+@pytest.mark.parametrize('expected', [
+    '长名称按当前APP端超出文案规则展示，不遮挡其他字段',
+    '首次态和结果态符合品牌查重稿',
+    '计数和卡片与本次响应一致',
+    '列表数据显示正确',
+])
+def test_expected_referring_to_external_standard_is_rejected(expected):
+    data = copy.deepcopy(VALID)
+    data['cases'][1]['expected'] = [expected]
+    assert lint(data)[0] == []
+    assert any('无法直判' in e for e in cases_tool.vague_expected(data))
+
+
+def test_quoted_ui_text_is_not_mistaken_for_vague_expected():
+    data = copy.deepcopy(VALID)
+    data['cases'][1]['expected'] = ['提示「显示正常」，第二页首条相似度不高于第一页末条']
+    assert cases_tool.vague_expected(data) == []
+
+
 def test_code_symbols_in_questions_are_rejected():
     for text in ['仅查 BrandServiceImpl 的结果', 'checkBrandNameDuplicate 返回浮点', 'LEAD_STATUSES 仅含待处理',
                  'lead_main 无审批字段', 'Web 字典 data.ts 文案不同', 'origin/main 尚无接口',
@@ -230,6 +249,15 @@ def test_lint_command_rejects_unverifiable_survey(tmp_path, capsys):
     src.write_text(json.dumps(VALID, ensure_ascii=False), encoding='utf-8')
     assert cases_tool.main(['lint', str(src)]) == 1
     assert '找不到基线提交' in capsys.readouterr().out
+
+
+def test_lint_command_rejects_vague_expected(tmp_path, capsys):
+    data = copy.deepcopy(VALID)
+    data['cases'][1]['expected'] = ['首次态和结果态符合品牌查重稿']
+    src = tmp_path / 'cases.json'
+    src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+    assert cases_tool.main(['lint', str(src)]) == 1
+    assert '无法直判' in capsys.readouterr().out
 
 
 def test_lint_reports_missing_file_without_traceback(tmp_path, capsys):

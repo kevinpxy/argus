@@ -14,8 +14,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (digest, file_hash, path_names, publish_bytes, require, safe_path, unique,
                     write_json_atomic)
-from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASES,
-                           execution_cases as convert, load_cases, review_artifacts)
+from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASE_REVIEW_SNAPSHOT, CASES,
+                           execution_cases as convert, load_cases, require_judgeable, review_artifacts)
 
 
 @contextmanager
@@ -316,13 +316,69 @@ def normalize_run_rel(run, ref, label):
     return raw
 
 
-def record_case_review(run, agent_id, evidence_ref, dispositions, review_model=None):
+FINDING_TYPES = {"遗漏", "重复", "凑数", "含糊", "口径", "冗长", "脱节"}
+
+
+def _json_file(run, ref, field):
+    rel = normalize_run_rel(run, ref, field)
+    path = safe_path(run, rel)
+    require(path.is_file(), f"missing {field} file: {rel}")
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"{field} file is not JSON: {rel} ({exc})") from exc
+
+
+def check_dispositions(run, findings_doc, dispositions_doc):
+    """逐条核对评审意见都有处置：fixed 须真改了用例，rejected 须写理由，question 须落进 questions。"""
+    findings = findings_doc.get("findings") if isinstance(findings_doc, dict) else None
+    require(isinstance(findings, list),
+            'review evidence must be JSON {"findings": [{"id","type","cases","issue","suggestion"}]}; no issue = []')
+    ids = []
+    for f in findings:
+        require(isinstance(f, dict) and str(f.get("id") or "").strip(), "each finding needs an id")
+        require(f.get("type") in FINDING_TYPES, f"finding {f['id']}: type must be one of {sorted(FINDING_TYPES)}")
+        ids.append(str(f["id"]).strip())
+    require(len(ids) == len(set(ids)), "finding ids must be unique")
+    entries = dispositions_doc.get("dispositions") if isinstance(dispositions_doc, dict) else None
+    require(isinstance(entries, list), 'dispositions file must be JSON {"dispositions": [...]}')
+    by_id = {}
+    for d in entries:
+        require(isinstance(d, dict) and str(d.get("finding") or "").strip() in ids,
+                f"disposition {d!r} must reference a finding id in {ids}")
+        require(d["finding"] not in by_id, f"finding {d['finding']} disposed twice")
+        by_id[d["finding"]] = d
+    missing = [i for i in ids if i not in by_id]
+    require(not missing, f"findings without disposition: {', '.join(missing)}")
+    snapshot = json.loads(safe_path(run, CASE_REVIEW_SNAPSHOT).read_text(encoding="utf-8"))
+    current = json.loads(safe_path(run, CASES).read_text(encoding="utf-8"))
+    before = {c.get("id"): c for c in snapshot.get("cases", [])}
+    after = {c.get("id"): c for c in current.get("cases", [])}
+    topics = {str(q.get("topic") or "").strip() for q in current.get("questions", []) if isinstance(q, dict)}
+    for fid, d in by_id.items():
+        action = d.get("action")
+        if action == "fixed":
+            cases = d.get("cases")
+            require(isinstance(cases, list) and bool(cases), f"finding {fid}: fixed needs the changed case ids")
+            same = [c for c in cases if before.get(c) == after.get(c)]
+            require(not same, f"finding {fid}: marked fixed but {', '.join(map(str, same))} unchanged since review")
+        elif action == "rejected":
+            require(bool(str(d.get("reason") or "").strip()), f"finding {fid}: rejected needs a reason")
+        elif action == "question":
+            require(str(d.get("topic") or "").strip() in topics,
+                    f"finding {fid}: question topic {d.get('topic')!r} not found in cases.json questions")
+        else:
+            raise ValueError(f"finding {fid}: action must be fixed / rejected / question")
+    return [by_id[i] for i in ids]
+
+
+def record_case_review(run, agent_id, evidence_ref, dispositions_ref, review_model=None):
     """Record evidence/case-review-receipt.json from the locked pre-review baseline and current files."""
     with locked(run):
         manifest = read(run, "manifest.json")
         cases_path = safe_path(run, CASES)
         require(cases_path.is_file(), f"missing {CASES}")
-        load_cases(run)
+        require_judgeable(load_cases(run))
         baseline_path = safe_path(run, CASE_REVIEW_BASELINE)
         require(baseline_path.is_file(),
                 f"missing {CASE_REVIEW_BASELINE} (run dispatch.py <runConfigPath> case_review before spawning review)")
@@ -333,6 +389,9 @@ def record_case_review(run, agent_id, evidence_ref, dispositions, review_model=N
         require(bool(re.fullmatch(r"[0-9a-f]{64}", before_hash)), f"invalid casesHashBeforeReview in {CASE_REVIEW_BASELINE}")
         if manifest.get("runId") and baseline.get("runId"):
             require(baseline["runId"] == manifest["runId"], f"{CASE_REVIEW_BASELINE} runId mismatch")
+        snapshot_path = safe_path(run, CASE_REVIEW_SNAPSHOT)
+        require(snapshot_path.is_file() and file_hash(snapshot_path) == before_hash,
+                f"missing or stale {CASE_REVIEW_SNAPSHOT} (rerun dispatch.py <runConfigPath> case_review --refresh-baseline)")
         clean_agent = str(agent_id or "").strip()
         require(bool(clean_agent) and clean_agent.lower() not in {"self", "main", "parent"},
                 "agent_id must name an isolated case_review subagent")
@@ -344,9 +403,12 @@ def record_case_review(run, agent_id, evidence_ref, dispositions, review_model=N
                 f"invalid or missing review evidence file: {ev_rel}")
         require(bool(ev_path.read_text(encoding="utf-8", errors="ignore").strip()),
                 f"review evidence file is empty: {ev_rel}")
-        items = [str(item).strip() for item in (dispositions or []) if str(item).strip()]
-        require(bool(items), "disposition is required")
-        disposition = items[0] if len(items) == 1 else items
+        try:
+            findings_doc = json.loads(ev_path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise ValueError(f"review evidence must be JSON: {ev_rel} ({exc})") from exc
+        dispositions_doc = _json_file(run, dispositions_ref, "dispositions")
+        disposition = check_dispositions(run, findings_doc, dispositions_doc) or "评审意见为无"
         after_hash = file_hash(cases_path)
         ev_hash = file_hash(ev_path)
         receipt = {
@@ -391,7 +453,7 @@ def main():
     parser.add_argument("--round", type=int, default=1, help="approve: 评审轮次")
     parser.add_argument("--agent-id", help="case-review: 独立评审子代理标识")
     parser.add_argument("--evidence", help="case-review: run 内保存的评审意见文件路径")
-    parser.add_argument("--disposition", action="append", help="case-review: 评审意见处置结论（可重复传入）")
+    parser.add_argument("--dispositions", help="case-review: run 内逐条处置评审意见的 JSON 文件")
     parser.add_argument("--review-model", help="case-review: 独立评审实际使用的模型标识（可选）")
     args = parser.parse_args()
     try:
@@ -400,9 +462,9 @@ def main():
                     "approve requires --raw --actor --recorded-at --source-ref")
             result = approve(args.run, args.raw, args.actor, args.recorded_at, args.source_ref, args.round)
         elif args.operation == "case-review":
-            require(bool(args.agent_id) and bool(args.evidence) and bool(args.disposition),
-                    "case-review requires --agent-id --evidence --disposition")
-            result = record_case_review(args.run, args.agent_id, args.evidence, args.disposition, args.review_model)
+            require(bool(args.agent_id) and bool(args.evidence) and bool(args.dispositions),
+                    "case-review requires --agent-id --evidence --dispositions")
+            result = record_case_review(args.run, args.agent_id, args.evidence, args.dispositions, args.review_model)
         elif args.operation == "bind":
             with locked(args.run):
                 cases = execution_cases(args.run)
