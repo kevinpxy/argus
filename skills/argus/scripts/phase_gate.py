@@ -201,11 +201,17 @@ def failed_case_report_gaps(items, text) -> list[str]:
 PRECONDITION_KINDS = {"data", "state"}
 PRECONDITION_SOURCES = {"ui", "api", "fixture", "sql"}
 PRECONDITION_PLATFORMS = {"web", "mobile"}
-# state 只给明显的会话/页面状态；提到特定记录或两者都不像时，标 data 或在 stateReasons 写理由
-DATA_PRECONDITION = re.compile(r"存在|命中|记录|负责|归属|审批")
+# state 只给会话/页面状态；明确依赖业务记录的前置必须标 data，不能用 stateReasons 绕过
+DATA_PRECONDITION = re.compile(r"存在|命中|记录|负责|归属|审批|各有\s*\d+\s*条|库中|权限外")
+STRONG_DATA_PRECONDITION = re.compile(r"负责|归属|各有\s*\d+\s*条|命中\s*\d+\s*条|存在.{0,12}\d+\s*条|库中|权限外")
 STATE_PRECONDITION = re.compile(r"登录|打开|进入|页面|首次|尚未|未搜索|输入框|视口|网络|接口|慢响应|弱网|超时|异常|"
                                 r"相似度为|阈值为|名称为|为空")
 PRECONDITION_ANNOTATION = "argus-precondition"
+SCRIPT_DEFECT_DIAGNOSIS = re.compile(
+    r"脚本未滚完|未滚完列表|没有滚完|只看首屏|脚本只读取|只读取当前可见|未翻页|"
+    r"定位器?过宽|定位器?(?:错误|失效|匹配多个)|等待(?:条件)?(?:提前|不足)|观察窗口短于|"
+    r"(?:分类|归因)\s*[:：]\s*(?:测试脚本|脚本问题|脚本缺陷)"
+)
 
 
 def precondition_kind_gaps(cases, tasks) -> list[str]:
@@ -226,11 +232,50 @@ def precondition_kind_gaps(cases, tasks) -> list[str]:
                 continue
             reasons = (task.get("stateReasons") or {}).get(cid) or {}
             for index, (text, kind) in enumerate(zip(fixtures.get(cid, []), declared)):
+                if kind != "state":
+                    continue
+                s = str(text)
+                has_data = bool(DATA_PRECONDITION.search(s))
+                has_state = bool(STATE_PRECONDITION.search(s))
+                must_be_data = bool(STRONG_DATA_PRECONDITION.search(s)) or (has_data and not has_state)
+                if must_be_data:
+                    gaps.append(f"{cid}: 前置 {index}「{text}」依赖特定业务记录，须标 data（不能用 stateReasons 改标 state）；"
+                                f"请造数或只读查库写 evidence/preconditions/{cid}.json，缺数据记 blocked")
+                    continue
                 reason = reasons.get(str(index)) if isinstance(reasons, dict) else None
-                plain_state = STATE_PRECONDITION.search(str(text)) and not DATA_PRECONDITION.search(str(text))
-                if kind == "state" and not plain_state and not (isinstance(reason, str) and reason.strip()):
+                plain_state = has_state and not has_data
+                if not plain_state and not (isinstance(reason, str) and reason.strip()):
                     gaps.append(f"{cid}: 前置 {index}「{text}」不像单纯的会话/页面状态，标 data；"
                                 f"确属状态时在 stateReasons.{cid}.\"{index}\" 写明理由")
+    return gaps
+
+
+def unrepaired_script_defect_gaps(run_dir: Path, manifest: dict | None, items: list[dict]) -> list[str]:
+    """诊断明确指向脚本或观察不足且仍有修复预算时，须先修脚本、重新 publish 并定向重跑，不能直接标待复现结束。"""
+    budget = ((manifest or {}).get("budgets") or {}).get("scriptRepairPerCase", 1)
+    if not isinstance(budget, int) or budget <= 0:
+        return []
+    gaps = []
+    for item in items:
+        if item.get("status") != "failed":
+            continue
+        attempts = item.get("attempts") or []
+        if len(attempts) >= 2:
+            continue
+        ref = item.get("diagnosisRef")
+        if not isinstance(ref, str) or not ref.strip():
+            continue
+        try:
+            path = safe_path(run_dir, ref)
+            if not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except (OSError, ValueError):
+            continue
+        if SCRIPT_DEFECT_DIAGNOSIS.search(text):
+            cid = item.get("caseId") or "<no-id>"
+            gaps.append(f"{cid}: 诊断指向脚本或观察不足但未修复重跑（当前仅 {len(attempts)} 次 attempt，"
+                        f"scriptRepairPerCase={budget}）；retries=0 只禁 runner 自动重跑，请修正脚本、重新 publish 并定向重跑")
     return gaps
 
 
@@ -852,6 +897,7 @@ class Gate:
                 if not attempt.get("resultHash"):
                     missing.append(f"{case_id}: attempt 缺 resultHash")
         self.need(not missing, "执行事实缺口：" + "; ".join(missing[:10]))
+        self.gaps.extend(unrepaired_script_defect_gaps(self.run_dir, self.manifest, items))
         plan_path = (self.manifest.get("scripts") or {}).get("planRef") or "cases/scripts/plan.json"
         plan = {}
         try:

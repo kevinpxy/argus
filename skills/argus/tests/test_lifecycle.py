@@ -13,7 +13,8 @@ sys.path.insert(0, str(SCRIPTS))
 import lifecycle
 from case_contract import execution_cases, review_artifacts
 from phase_gate import (Gate, consumed_preconditions, precondition_consumption_gaps,
-                        precondition_evidence_gaps, precondition_kind_gaps)
+                        precondition_evidence_gaps, precondition_kind_gaps,
+                        unrepaired_script_defect_gaps)
 from metrics import summarize
 
 
@@ -459,14 +460,22 @@ class LifecycleTests(unittest.TestCase):
 
     def test_state_precondition_must_read_as_session_or_page_state(self):
         task = {"taskId": "T1", "caseIds": ["C1"]}
+        boilerplate = "脚本在已登录租户里当场搜索准备页面，不使用预先登记的记录 ID。"
         for text, kind, reason, ok in (
                 ("存在品牌相似度达到阈值的已转化线索", "state", None, False),
+                ("存在品牌相似度达到阈值的已转化线索", "state", boilerplate, False),
                 ("名称 A 命中 23 条品牌记录", "state", None, False),
+                ("名称 A 命中 23 条品牌记录", "state", boilerplate, False),
                 ("销售乙负责的正常品牌", "state", None, False),
+                ("销售乙负责的正常品牌", "state", boilerplate, False),
+                ("已登录账号甲；销售乙负责的正常品牌在甲的品牌列表中不可见", "state", boilerplate, False),
+                ("「肯德基」在未分配、跟进中、无效、已作废各有1条相似度达到85%的线索", "state", boilerplate, False),
                 ("搜索结果至少包含一张完整信息卡片", "state", None, False),
                 ("存在品牌相似度达到阈值的已转化线索", "data", None, True),
+                ("「肯德基」在未分配、跟进中、无效、已作废各有1条相似度达到85%的线索", "data", None, True),
                 ("品牌查重页已打开", "state", None, True),
                 ("测试视口为390×844", "state", None, True),
+                ("已登录并进入审批页面", "state", "仅验证进入审批列表页，不依赖具体审批单", True),
                 ("搜索结果至少包含一张完整信息卡片", "state", "  ", False),
                 ("搜索结果至少包含一张完整信息卡片", "state", "由步骤 1 搜索准备，结论不依赖具体记录", True)):
             task["preconditionKinds"] = {"C1": [kind]}
@@ -474,6 +483,44 @@ class LifecycleTests(unittest.TestCase):
             with self.subTest(text=text, kind=kind, reason=reason):
                 gaps = precondition_kind_gaps([{"caseId": "C1", "fixtures": [text]}], [task])
                 self.assertEqual(not gaps, ok, gaps)
+
+    def test_unrepaired_script_defect_blocks_execution_gate(self):
+        for name, diag, attempts, budget, ok in (
+                ("unscrolled", "# TC-022 诊断\n- 分类：待复现\n- 结论：脚本未滚完列表。", [{"resultHash": "h1"}], 1, False),
+                ("visible_only", "# TC-019 诊断\n- 结论：脚本只读取当前可见卡片，没有滚完 28 条。", [{"resultHash": "h1"}], 1, False),
+                ("locator_wide", "# TC-023 诊断\n- 分类：测试脚本\n- 结论：定位过宽", [{"resultHash": "h1"}], 1, False),
+                ("product_bug", "# TC-010 诊断\n- 分类：产品缺陷\n- 结论：超过 100 字符未截断", [{"resultHash": "h1"}], 1, True),
+                ("scrolled_full", "# TC-022 诊断\n- 结论：脚本已滚完列表，仍未找到线索库记录", [{"resultHash": "h1"}], 1, True),
+                ("already_repaired", "# TC-022 诊断\n- 结论：脚本未滚完列表。", [{"resultHash": "h1"}, {"resultHash": "h2"}], 1, True),
+                ("zero_budget", "# TC-022 诊断\n- 结论：脚本未滚完列表。", [{"resultHash": "h1"}], 0, True)):
+            ref = f"evidence/diagnosis/{name}.md"
+            path = self.run / ref
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(diag, encoding="utf-8")
+            items = [{"caseId": "TC-022", "status": "failed", "attempts": attempts, "diagnosisRef": ref}]
+            manifest = {"budgets": {"scriptRepairPerCase": budget}}
+            with self.subTest(name=name):
+                gaps = unrepaired_script_defect_gaps(self.run, manifest, items)
+                self.assertEqual(not gaps, ok, gaps)
+        for task in self.plan["tasks"]:
+            lifecycle.publish(self.run, task["taskId"])
+        self.manifest.update(platforms=["mobile"], execution={"retries": 0}, budgets={"scriptRepairPerCase": 1})
+        self.write("manifest.json", self.manifest)
+        tests = [{"caseId": "C1", "nodeId": "test_1", "outcome": "failed"},
+                 {"caseId": "C2", "nodeId": "test_2", "outcome": "passed"}]
+        self.write("evidence/appium-results.json", {"schemaVersion": 1,
+                   "runs": [{"startedAt": "2026-11-30T08:43:01+00:00", "tests": tests}]})
+        diag_path = self.run / "evidence/diagnosis/C1-1.md"
+        diag_path.parent.mkdir(parents=True, exist_ok=True)
+        diag_path.write_text("- 分类：待复现\n- 结论：脚本未滚完列表。\n", encoding="utf-8")
+        self.write("results.json", {"results": [
+            {"caseId": "C1", "status": "failed", "diagnosisRef": "evidence/diagnosis/C1-1.md",
+             "attempts": [{"resultHash": lifecycle.digest(tests[0])}]},
+            {"caseId": "C2", "status": "passed", "attempts": [{"resultHash": lifecycle.digest(tests[1])}]},
+        ]})
+        gate = Gate(self.run)
+        gate.execution()
+        self.assertTrue(any("未修复重跑" in gap and "C1" in gap for gap in gate.gaps), gate.gaps)
 
     def test_passed_data_case_must_read_current_precondition_receipt(self):
         tasks = [{"taskId": "T1", "caseIds": ["C1", "C2"],
