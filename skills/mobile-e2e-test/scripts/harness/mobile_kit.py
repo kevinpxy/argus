@@ -6,6 +6,7 @@ capabilities, list collection) are unit-tested without a device.
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import math
+import re
 from contextlib import contextmanager, ExitStack
 import subprocess
 from threading import Event
@@ -291,6 +292,34 @@ def _keep_server_awake(command, stop):
         stop.wait(1)
 
 
+def _suppress_heads_up(shell, cleanup):
+    """Temporarily disable Android heads-up notification banners during a session and restore on exit."""
+    try:
+        previous = subprocess.check_output(
+            [*shell, "settings", "get", "global", "heads_up_notifications_enabled"],
+            text=True, timeout=5,
+        ).strip()
+        if previous == "0":
+            return
+        subprocess.run(
+            [*shell, "settings", "put", "global", "heads_up_notifications_enabled", "0"],
+            check=True, timeout=5, capture_output=True,
+        )
+    except (subprocess.SubprocessError, OSError):
+        return
+
+    def restore():
+        cmd = ([*shell, "settings", "delete", "global", "heads_up_notifications_enabled"]
+               if previous in ("", "null")
+               else [*shell, "settings", "put", "global", "heads_up_notifications_enabled", previous])
+        try:
+            subprocess.run(cmd, timeout=5, capture_output=True)
+        except (subprocess.SubprocessError, OSError):
+            pass
+
+    cleanup.callback(restore)
+
+
 @contextmanager
 def open_session(server_url, caps):
     from appium import webdriver
@@ -305,6 +334,7 @@ def open_session(server_url, caps):
                 def read(*args):
                     return subprocess.check_output([*shell, *args], text=True, timeout=5).strip()
 
+                _suppress_heads_up(shell, cleanup)
                 if (read("getprop", "sys.hans.enable") == "true"
                         and "set-foreground-service-delegate" in read("am", "help")):
                     user = read("am", "get-current-user")
@@ -373,6 +403,43 @@ def read_toast(driver, timeout=3.0):
             return found[0].text
         time.sleep(0.2)
     return None
+
+
+def foreground_app(driver, platform, expected=None, page_source=None):
+    """Return active app identity on failure so foreground hijacks (e.g. notification -> browser) are explicit."""
+    caps = getattr(driver, "capabilities", None) or {}
+    if expected is None:
+        keys = ("appPackage", "appium:appPackage") if platform == "android" else ("bundleId", "appium:bundleId")
+        expected = next((caps.get(k) for k in keys if caps.get(k)), None)
+    actual = None
+    if platform == "android":
+        try:
+            actual = getattr(driver, "current_package", None)
+        except Exception:
+            actual = None
+        if not isinstance(actual, str) or not actual.strip():
+            xml = page_source
+            if xml is None:
+                try:
+                    xml = driver.page_source
+                except Exception:
+                    xml = None
+            match = re.search(r'\bpackage="([^"]+)"', xml or "")
+            actual = match.group(1) if match else None
+    elif platform == "ios":
+        try:
+            info = driver.execute_script("mobile: activeAppInfo")
+            if isinstance(info, dict):
+                actual = info.get("bundleId")
+        except Exception:
+            actual = None
+    if not isinstance(actual, str) or not actual.strip():
+        return None
+    actual = actual.strip()
+    result = {"actual": actual}
+    if expected:
+        result.update(expected=expected, matches=actual == expected)
+    return result
 
 
 def save_failure_evidence(driver, directory, platform):

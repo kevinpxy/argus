@@ -175,10 +175,28 @@ class NetproxyTest(unittest.TestCase):
         self.addCleanup(netproxy.stop, self.run_dir, check_tcp=lambda *_: False)
         self.assertEqual((code, started["status"]), (0, "STARTED"), started)
         self.assertEqual(started["logRef"], netproxy.LOG)
-        self.assertIn(f"argus_run={self.run_dir.resolve()}", log_path.read_text())
+        self.assertEqual(started["allowHosts"], ["api.example.test"])
+        log_text = log_path.read_text()
+        self.assertIn(f"argus_run={self.run_dir.resolve()}", log_text)
+        self.assertIn("--allow-hosts (?i)^api\\.example\\.test(:\\d+)?$", log_text)
 
         code, reused = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump()), timeout=5, check_tcp=lambda *_: True)
         self.assertEqual((code, reused["status"]), (0, "REUSED"))
+        self.assertEqual(reused["allowHosts"], ["api.example.test"])
+
+        # Updating rule hosts restarts the run-owned proxy with the new allow-hosts scope.
+        updated = dict(RULES, observe=RULES["observe"] + [{"name": "auth", "host": "sso.example.test", "path": "/login"}])
+        (self.run_dir / "network-rules.json").write_text(json.dumps(updated))
+        old_pid = json.loads((self.run_dir / netproxy.STATE).read_text())["pid"]
+        tcp_state = {"calls": 0}
+        def restart_tcp(h, p):
+            tcp_state["calls"] += 1
+            return tcp_state["calls"] == 1 or "sso\\.example\\.test" in log_path.read_text()
+        code, restarted = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump()), timeout=5, check_tcp=restart_tcp)
+        self.assertEqual((code, restarted["status"]), (0, "STARTED"), restarted)
+        self.assertEqual(restarted["allowHosts"], ["api.example.test", "sso.example.test"])
+        self.assertFalse(netproxy._pid_alive(old_pid))
+        self.assertIn("--allow-hosts (?i)^sso\\.example\\.test(:\\d+)?$", log_path.read_text())
 
         pid = json.loads((self.run_dir / netproxy.STATE).read_text())["pid"]
         code, stopped = netproxy.stop(self.run_dir, check_tcp=lambda *_: False)
@@ -193,6 +211,16 @@ class NetproxyTest(unittest.TestCase):
         self.assertEqual((code, crashed["status"]), (2, "BLOCKED"))
         self.assertEqual(crashed["logRef"], netproxy.LOG)
         self.assertIn("startup failed", log_path.read_text())
+
+    def test_allow_host_patterns_match_only_rule_hosts(self):
+        import re
+        rules = dict(RULES, faults=[{"match": {"host": "fault.example.test", "path": "/x"}, "cases": ["C-1"], "status": 503}])
+        patterns = [re.compile(p) for p in netproxy.allow_host_patterns(rules)]
+        matches = lambda target: any(p.search(target) for p in patterns)
+        for allowed in ("api.example.test", "api.example.test:443", "API.EXAMPLE.TEST:8443", "fault.example.test:443"):
+            self.assertTrue(matches(allowed), allowed)
+        for ignored in ("heytapmobi.com:443", "evil-api.example.test:443", "api.example.test.evil.com:443"):
+            self.assertFalse(matches(ignored), ignored)
 
 
 if __name__ == "__main__":

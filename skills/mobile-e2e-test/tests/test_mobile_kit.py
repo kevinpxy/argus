@@ -27,6 +27,37 @@ class ServerKeepaliveTest(unittest.TestCase):
         self.assertEqual([call.args[0] for call in run.call_args_list],
                          [["delegate", "start"], ["delegate", "stop"]])
 
+    def test_suppress_heads_up_disables_and_restores_previous_value(self):
+        from contextlib import ExitStack
+        shell = ["adb", "-s", "dev1", "shell"]
+        for previous, expected_restore in (
+            ("1", [*shell, "settings", "put", "global", "heads_up_notifications_enabled", "1"]),
+            ("null", [*shell, "settings", "delete", "global", "heads_up_notifications_enabled"]),
+        ):
+            with self.subTest(previous=previous):
+                calls = []
+                with (patch.object(mobile_kit.subprocess, "check_output", return_value=previous + "\n"),
+                      patch.object(mobile_kit.subprocess, "run", side_effect=lambda cmd, **kw: calls.append(cmd))):
+                    with ExitStack() as cleanup:
+                        mobile_kit._suppress_heads_up(shell, cleanup)
+                        self.assertEqual(calls, [[*shell, "settings", "put", "global", "heads_up_notifications_enabled", "0"]])
+                self.assertEqual(calls[1], expected_restore)
+
+    def test_suppress_heads_up_skips_when_already_disabled_or_adb_fails(self):
+        from contextlib import ExitStack
+        shell = ["adb", "-s", "dev1", "shell"]
+        with (patch.object(mobile_kit.subprocess, "check_output", return_value="0\n"),
+              patch.object(mobile_kit.subprocess, "run") as run):
+            with ExitStack() as cleanup:
+                mobile_kit._suppress_heads_up(shell, cleanup)
+        run.assert_not_called()
+
+        with (patch.object(mobile_kit.subprocess, "check_output", side_effect=OSError("adb missing")),
+              patch.object(mobile_kit.subprocess, "run") as run):
+            with ExitStack() as cleanup:
+                mobile_kit._suppress_heads_up(shell, cleanup)
+        run.assert_not_called()
+
 
 class LocateTest(unittest.TestCase):
     def test_prefers_accessibility_then_id_then_xpath(self):
@@ -267,6 +298,32 @@ class LifecycleAndEvidenceTest(unittest.TestCase):
             self.assertEqual(saved["screenshotError"], "RuntimeError")
             self.assertEqual(Path(saved["device"]).read_text(), "logcat line")
             self.assertEqual(Path(saved["page-source"]).read_text(), "<hierarchy/>")
+
+    def test_foreground_app_reports_package_mismatch_and_falls_back_to_page_source(self):
+        hijacked = type("D", (), {
+            "capabilities": {"appium:appPackage": "cn.yunfunsuite.sales"},
+            "current_package": "com.heytap.browser",
+        })()
+        self.assertEqual(
+            mobile_kit.foreground_app(hijacked, "android"),
+            {"actual": "com.heytap.browser", "expected": "cn.yunfunsuite.sales", "matches": False},
+        )
+        fallback = type("D", (), {"capabilities": {}})()
+        xml = '<hierarchy><android.widget.FrameLayout package="com.heytap.browser" /></hierarchy>'
+        self.assertEqual(
+            mobile_kit.foreground_app(fallback, "android", expected="cn.yunfunsuite.sales", page_source=xml),
+            {"actual": "com.heytap.browser", "expected": "cn.yunfunsuite.sales", "matches": False},
+        )
+        ios_driver = type("D", (), {
+            "capabilities": {"appium:bundleId": "com.example.app"},
+            "execute_script": lambda self, cmd: {"bundleId": "com.example.app"} if cmd == "mobile: activeAppInfo" else {},
+        })()
+        self.assertEqual(
+            mobile_kit.foreground_app(ios_driver, "ios"),
+            {"actual": "com.example.app", "expected": "com.example.app", "matches": True},
+        )
+        minimal = type("D", (), {"capabilities": {}, "page_source": "<page/>"})()
+        self.assertIsNone(mobile_kit.foreground_app(minimal, "android"))
 
 
 if __name__ == "__main__":

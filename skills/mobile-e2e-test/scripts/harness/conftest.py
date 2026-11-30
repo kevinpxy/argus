@@ -335,9 +335,19 @@ def pytest_runtest_makereport(item, call):
     if report.when == "call" and (report.failed or report.skipped):
         session = item.funcargs.get("driver") if hasattr(item, "funcargs") else None
         if session:
-            platform = item.funcargs.get("target", {}).get("platform") or str(session.capabilities["platformName"]).lower()
+            target_cfg = item.funcargs.get("target") or {}
+            platform = target_cfg.get("platform") or str(session.capabilities["platformName"]).lower()
             saved = mobile_kit.save_failure_evidence(session, item.argus_dir, platform)
             record["evidence"] = {k: os.path.relpath(v, RUN) if not k.endswith("Error") else v for k, v in saved.items()}
+            page_source = None
+            if "page-source" in saved:
+                try:
+                    page_source = Path(saved["page-source"]).read_text(encoding="utf-8")
+                except OSError:
+                    page_source = None
+            fg = mobile_kit.foreground_app(session, platform, expected=target_cfg.get("appId"), page_source=page_source)
+            if fg:
+                record["foregroundApp"] = fg
     if report.when == "teardown" and getattr(item, "argus_video", None):
         record.setdefault("evidence", {})["video"] = item.argus_video
     if report.when == "teardown" and getattr(item, "argus_recording_error", None):

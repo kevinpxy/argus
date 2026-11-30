@@ -335,6 +335,51 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(results.convert(raw)[0]["status"], "failed")
         self.assertNotIn("请选择项目", json.dumps(raw, ensure_ascii=False))
 
+    def test_failed_ui_case_records_foreground_app_mismatch(self):
+        (self.harness / "tests/conftest.py").write_text(textwrap.dedent('''
+            import pytest
+            from pathlib import Path
+
+            class Driver:
+                capabilities = {"platformName": "Android", "appium:appPackage": "cn.yunfunsuite.sales"}
+                current_package = "com.heytap.browser"
+                page_source = '<hierarchy><android.widget.FrameLayout package="com.heytap.browser"/></hierarchy>'
+                def start_recording_screen(self):
+                    return None
+                def stop_recording_screen(self):
+                    return ""
+                def get_screenshot_as_file(self, path):
+                    Path(path).write_bytes(b"png")
+                def get_log(self, kind):
+                    return []
+
+            @pytest.fixture
+            def driver():
+                return Driver()
+
+            @pytest.fixture
+            def target():
+                return {"platform": "android", "appId": "cn.yunfunsuite.sales"}
+        '''))
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import pytest
+
+            @pytest.mark.case("C-HIJACK")
+            def test_hijacked(driver, target):
+                assert False, "Search did not settle"
+        '''))
+        result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
+        record, = raw["runs"][0]["tests"]
+        self.assertEqual(record["foregroundApp"], {
+            "actual": "com.heytap.browser",
+            "expected": "cn.yunfunsuite.sales",
+            "matches": False,
+        })
+        converted = results.convert(raw)
+        self.assertEqual(converted[0]["status"], "failed")
+
     def recording_cases(self, *, start_error=None, stop_error=None, scope="session", fail=False, caps=None,
                         mjpeg=None):
         (self.harness / "tests/conftest.py").write_text(textwrap.dedent(f'''

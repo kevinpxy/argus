@@ -70,7 +70,7 @@ Web 沿用 `phase_gate.py --phase target` 的目标来源和证据要求；移�
 
 **保留证据。** 失败时保留每次原始 runner 输出、首次失败及平台规定的完整证据，按现有脱敏和留存规则处理。建立诊断摘要，关联 caseId、matrixId、attempt、失败步骤、原始错误、定位器、前置状态、相关页面节点或片段、截图及对应时间段日志/trace 的证据引用，缺失项标 `evidence_missing`。先读摘要和相关片段，证据不足时再按需读原始文件。摘要只是索引，原始证据和断言结果保持原样。
 
-**先查环境再查脚本。** 先检查设备、会话、服务、数据和错误发生步骤，再定位页面或断言。环境、数据和产品失败保持脚本不变。语义歧义按 [decision-router 失败归因](../../decision-router/SKILL.md#失败归因) 判断，证据不足时补针对性证据，仍不明确记 unknown，不逐元素猜测。分类不替代复现或业务断言。指纹、唯一性、预算比较这类确定性判断不调用模型；模型调用、失败及退避都计 aiDecision，usage/成本不可得写 unknown。
+**先查环境再查脚本。** 先检查设备、会话、服务、数据和错误发生步骤，再定位页面或断言。移动端失败先联查 `foregroundApp`、`page-source.xml` 包名、录屏与 `device.log`；确认为系统通知或外部应用抢占前台时，按瞬时环境干扰恢复目标应用并定向重跑，以重跑结果判定。环境、数据和产品失败保持脚本不变。语义歧义按 [decision-router 失败归因](../../decision-router/SKILL.md#失败归因) 判断，证据不足时补针对性证据，仍不明确记 unknown，不逐元素猜测。分类不替代复现或业务断言。指纹、唯一性、预算比较这类确定性判断不调用模型；模型调用、失败及退避都计 aiDecision，usage/成本不可得写 unknown。
 
 **确定性错误用 recover。** 脚本只在证据充分时给出恢复动作：定位错误需 correctState=true 且 locatorChanged=true 才走 local-exploration；导航/超时需 transientState=true 且 safeToRepeat=true 才 restore-state；断言失败、应用错误、Appium session 故障一律 report，走原诊断流程。超时本身不证明定位器失效。会话故障恢复后全部元素句柄失效，重验当前必要候选，非幂等业务动作只执行一次。任何恢复先消耗预算、保留首次失败，最终状态以 `results.py` 输出为准。
 

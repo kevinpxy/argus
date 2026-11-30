@@ -205,13 +205,23 @@ def _signal_group(pid, sig):
             continue
 
 
+def rule_hosts(rules):
+    hosts = {item["host"] for item in rules.get("observe", []) if item.get("host")}
+    hosts.update(item["match"]["host"] for item in rules.get("faults", []) if item.get("match", {}).get("host"))
+    return sorted(hosts)
+
+
+def allow_host_patterns(rules):
+    return [rf"(?i)^{re.escape(host)}(:\d+)?$" for host in rule_hosts(rules)]
+
+
 def start(config_path, run_dir, binary="mitmdump", timeout=30.0, check_tcp=tcp_reachable):
     run_dir = Path(run_dir).resolve()
     rules_path = run_dir / "network-rules.json"
     if not rules_path.is_file():
         return 2, {"status": "BLOCKED", "reason": "missing network-rules.json; generate rules before starting proxy"}
     try:
-        load_rules(rules_path)
+        rules = load_rules(rules_path)
     except (OSError, ValueError) as exc:
         return 2, {"status": "BLOCKED", "reason": f"invalid network-rules.json: {exc}"}
     private = json.loads(Path(config_path).read_text())
@@ -219,13 +229,18 @@ def start(config_path, run_dir, binary="mitmdump", timeout=30.0, check_tcp=tcp_r
     if not isinstance(proxy, dict) or not proxy.get("host") or not proxy.get("port"):
         return 2, {"status": "BLOCKED", "reason": "proxy not configured in mobile-private.json"}
     host, port = proxy["host"], int(proxy["port"])
+    allow_hosts = rule_hosts(rules)
     state_path = run_dir / STATE
     if state_path.is_file():
         state = json.loads(state_path.read_text())
         if (_pid_alive(state.get("pid", -1)) and state.get("host") == host and state.get("port") == port
                 and check_tcp(host, port)):
-            return 0, {"status": "REUSED", "host": host, "port": port, "logRef": state.get("logRef", LOG)}
-        state_path.unlink(missing_ok=True)
+            if state.get("allowHosts") == allow_hosts:
+                return 0, {"status": "REUSED", "host": host, "port": port, "allowHosts": allow_hosts,
+                           "logRef": state.get("logRef", LOG)}
+            stop(run_dir, check_tcp=check_tcp)
+        else:
+            state_path.unlink(missing_ok=True)
     if check_tcp(host, port):
         return 2, {"status": "BLOCKED", "reason": f"proxy port {host}:{port} already in use by another process"}
     resolved = shutil.which(binary) or (binary if Path(binary).is_file() else None)
@@ -233,12 +248,12 @@ def start(config_path, run_dir, binary="mitmdump", timeout=30.0, check_tcp=tcp_r
         return 2, {"status": "BLOCKED", "reason": "mitmdump not found; install mitmproxy with user consent (references/appium.md)"}
     log = run_dir / LOG
     log.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [resolved, "-s", str(Path(__file__).resolve()), "--listen-host", host, "--listen-port", str(port),
+           "--set", f"argus_run={run_dir}"]
+    for pattern in allow_host_patterns(rules):
+        cmd.extend(["--allow-hosts", pattern])
     with log.open("ab") as output:
-        process = subprocess.Popen(
-            [resolved, "-s", str(Path(__file__).resolve()), "--listen-host", host, "--listen-port", str(port),
-             "--set", f"argus_run={run_dir}"],
-            stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
-        )
+        process = subprocess.Popen(cmd, stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline and process.poll() is None and not check_tcp(host, port):
         time.sleep(0.2)
@@ -253,9 +268,9 @@ def start(config_path, run_dir, binary="mitmdump", timeout=30.0, check_tcp=tcp_r
         return 2, {"status": "BLOCKED", "reason": "mitmdump did not become ready", "logRef": LOG}
     write_json_atomic(state_path, {
         "pid": process.pid, "host": host, "port": port, "runDir": str(run_dir),
-        "logRef": LOG, "startedAt": datetime.now(timezone.utc).isoformat(),
+        "allowHosts": allow_hosts, "logRef": LOG, "startedAt": datetime.now(timezone.utc).isoformat(),
     })
-    return 0, {"status": "STARTED", "host": host, "port": port, "logRef": LOG}
+    return 0, {"status": "STARTED", "host": host, "port": port, "allowHosts": allow_hosts, "logRef": LOG}
 
 
 def stop(run_dir, check_tcp=tcp_reachable):
