@@ -173,6 +173,19 @@ def mobile_assertions(request, driver):
 
 
 @pytest.fixture
+def precondition_ids(request):
+    """Record IDs per fixture index from evidence/preconditions/<caseId>.json; a missing receipt blocks the case."""
+    case = request.node.get_closest_marker("case").args[0]
+    path = RUN / "evidence/preconditions" / f"{case}.json"
+    if not path.is_file():
+        request.node.argus_blocked = f"missing precondition evidence: {path.relative_to(RUN)}"
+        pytest.skip(request.node.argus_blocked)
+    content = path.read_bytes()
+    request.node.argus_precondition_hash = hashlib.sha256(content).hexdigest()
+    return {item["index"]: item["ids"] for item in json.loads(content).get("items", [])}
+
+
+@pytest.fixture
 def network_summary(request):
     """Read the redacted per-case proxy summary recorded by netproxy.py."""
     case = request.node.get_closest_marker("case").args[0]
@@ -292,6 +305,8 @@ def pytest_runtest_makereport(item, call):
     cached = getattr(driver_fixture, "cached_result", None)
     record["uiDriverUsed"] = (record.get("uiDriverUsed", False) or getattr(item, "argus_ui_driver_used", False)
                               or bool(cached and cached[0] is not None))
+    if hasattr(item, "argus_precondition_hash"):
+        record["preconditionHash"] = item.argus_precondition_hash
     if record["uiDriverUsed"] and hasattr(item, "argus_dir"):
         record["evidenceDir"] = str(item.argus_dir.relative_to(RUN))
     required = mobile_kit.required_checks(item)

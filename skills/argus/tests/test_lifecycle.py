@@ -12,7 +12,8 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import lifecycle
 from case_contract import execution_cases, review_artifacts
-from phase_gate import Gate, precondition_evidence_gaps, precondition_kind_gaps
+from phase_gate import (Gate, consumed_preconditions, precondition_consumption_gaps,
+                        precondition_evidence_gaps, precondition_kind_gaps)
 from metrics import summarize
 
 
@@ -185,6 +186,28 @@ class LifecycleTests(unittest.TestCase):
                 gate.execution()
                 self.assertTrue(any("invalid published spec/module" in gap for gap in gate.gaps), gate.gaps)
                 path.write_bytes(original)
+
+    def test_unpublished_source_edit_blocks_execution_and_report(self):
+        for task in self.plan["tasks"]:
+            lifecycle.publish(self.run, task["taskId"])
+        self.manifest.update(platforms=["mobile"], execution={"retries": 0})
+        self.write("manifest.json", self.manifest)
+        tests = [{"caseId": f"C{i}", "nodeId": f"test_{i}", "outcome": "passed"} for i in (1, 2)]
+        self.write("evidence/appium-results.json", {"schemaVersion": 1,
+                   "runs": [{"startedAt": "2026-11-27T09:00:00+00:00", "tests": tests}]})
+        self.write("results.json", {"results": [{"caseId": test["caseId"], "status": "passed",
+                   "attempts": [{"resultHash": lifecycle.digest(test)}]} for test in tests]})
+        gate = Gate(self.run)
+        gate.execution()
+        self.assertFalse(gate.gaps, gate.gaps)
+        (self.run / "cases/scripts/T1/1.spec.ts").write_text("// fixed but not published\n")
+        with self.assertRaisesRegex(ValueError, "unpublished spec edits: 1.spec.ts"):
+            lifecycle.validate_published_scripts(self.run)
+        for phase in ("execution", "report"):
+            gate = Gate(self.run)
+            getattr(gate, phase)()
+            with self.subTest(phase=phase):
+                self.assertTrue(any("发布后被修改" in gap and "1.spec.ts" in gap for gap in gate.gaps), gate.gaps)
 
     def test_transitive_shared_module_change_blocks_consumers(self):
         self.shared_modules()
@@ -433,6 +456,50 @@ class LifecycleTests(unittest.TestCase):
                 self.assertEqual(not gaps, ok, gaps)
         task["preconditionKinds"] = {"C1": ["state", "data"], "C9": ["data"]}
         self.assertTrue(precondition_kind_gaps(cases, [task]))
+
+    def test_state_precondition_must_read_as_session_or_page_state(self):
+        task = {"taskId": "T1", "caseIds": ["C1"]}
+        for text, kind, reason, ok in (
+                ("存在品牌相似度达到阈值的已转化线索", "state", None, False),
+                ("名称 A 命中 23 条品牌记录", "state", None, False),
+                ("销售乙负责的正常品牌", "state", None, False),
+                ("搜索结果至少包含一张完整信息卡片", "state", None, False),
+                ("存在品牌相似度达到阈值的已转化线索", "data", None, True),
+                ("品牌查重页已打开", "state", None, True),
+                ("测试视口为390×844", "state", None, True),
+                ("搜索结果至少包含一张完整信息卡片", "state", "  ", False),
+                ("搜索结果至少包含一张完整信息卡片", "state", "由步骤 1 搜索准备，结论不依赖具体记录", True)):
+            task["preconditionKinds"] = {"C1": [kind]}
+            task["stateReasons"] = {"C1": {"0": reason}} if reason is not None else {}
+            with self.subTest(text=text, kind=kind, reason=reason):
+                gaps = precondition_kind_gaps([{"caseId": "C1", "fixtures": [text]}], [task])
+                self.assertEqual(not gaps, ok, gaps)
+
+    def test_passed_data_case_must_read_current_precondition_receipt(self):
+        tasks = [{"taskId": "T1", "caseIds": ["C1", "C2"],
+                  "preconditionKinds": {"C1": ["data"], "C2": ["state"]}}]
+        items = [{"caseId": "C1", "status": "passed"}, {"caseId": "C2", "status": "passed"}]
+        self.write("evidence/preconditions/C1.json", {"schemaVersion": 1, "caseId": "C1", "items": []})
+        current = lifecycle.file_hash(self.run / "evidence/preconditions/C1.json")
+        note = {"type": "argus-precondition", "description": f"C1:{current}"}
+        for name, raw, ok in (
+                ("mobile none", {"mobile": {"runs": [{"tests": [{"caseId": "C1", "outcome": "passed"}]}]}}, False),
+                ("mobile stale", {"mobile": {"runs": [{"tests": [
+                    {"caseId": "C1", "outcome": "passed", "preconditionHash": "0" * 64}]}]}}, False),
+                ("mobile failed", {"mobile": {"runs": [{"tests": [
+                    {"caseId": "C1", "outcome": "failed", "preconditionHash": current}]}]}}, False),
+                ("mobile current", {"mobile": {"runs": [{"tests": [
+                    {"caseId": "C1", "outcome": "passed", "preconditionHash": current}]}]}}, True),
+                ("web failed", {"web": {"suites": [{"specs": [{"tests": [
+                    {"annotations": [note], "results": [{"status": "failed"}]}]}]}]}}, False),
+                ("web test annotation", {"web": {"suites": [{"suites": [{"specs": [{"tests": [
+                    {"annotations": [note], "results": [{"status": "passed"}]}]}]}]}]}}, True),
+                ("web result annotation", {"web": {"suites": [{"specs": [{"tests": [
+                    {"results": [{"status": "passed", "annotations": [note]}]}]}]}]}}, True)):
+            with self.subTest(name):
+                gaps = precondition_consumption_gaps(self.run, tasks, items, consumed_preconditions(raw))
+                self.assertEqual(not gaps, ok, gaps)
+                self.assertTrue(all("C1" in gap for gap in gaps))
 
     def test_passed_case_with_data_precondition_needs_record_ids(self):
         tasks = [{"taskId": "T1", "caseIds": ["C1", "C2"],

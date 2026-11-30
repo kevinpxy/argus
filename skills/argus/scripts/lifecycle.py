@@ -214,6 +214,17 @@ def published_hash(run, plan, task):
     return target_hash
 
 
+def unpublished_specs(run, plan):
+    """源 spec 在发布后又被改过：runner 执行的仍是旧发布版本。"""
+    stale = []
+    for task in plan.get("tasks") or []:
+        folder = f"cases/scripts/{task['taskId']}/"
+        source = safe_path(run, folder + task["specFile"])
+        if source.is_file() and file_hash(source) != read(run, folder + "result.json").get("specFileHash"):
+            stale.append(task["specFile"])
+    return stale
+
+
 def validate_published_scripts(run):
     manifest = read(run, "manifest.json") if (run / "manifest.json").is_file() else {}
     plan_ref = (manifest.get("scripts") or {}).get("planRef")
@@ -225,6 +236,8 @@ def validate_published_scripts(run):
     require(isinstance(plan.get("tasks"), list) and plan["tasks"], "empty script plan")
     for task in plan["tasks"]:
         published_hash(run, plan, task)
+    stale = unpublished_specs(run, plan)
+    require(not stale, "unpublished spec edits: " + ", ".join(stale))
     return plan
 
 

@@ -200,6 +200,11 @@ def failed_case_report_gaps(items, text) -> list[str]:
 
 PRECONDITION_KINDS = {"data", "state"}
 PRECONDITION_SOURCES = {"sql", "api", "fixture"}
+# state 只给明显的会话/页面状态；提到特定记录或两者都不像时，标 data 或在 stateReasons 写理由
+DATA_PRECONDITION = re.compile(r"存在|命中|记录|负责|归属|审批")
+STATE_PRECONDITION = re.compile(r"登录|打开|进入|页面|首次|尚未|未搜索|输入框|视口|网络|接口|慢响应|弱网|超时|异常|"
+                                r"相似度为|阈值为|名称为|为空")
+PRECONDITION_ANNOTATION = "argus-precondition"
 
 
 def precondition_kind_gaps(cases, tasks) -> list[str]:
@@ -217,6 +222,14 @@ def precondition_kind_gaps(cases, tasks) -> list[str]:
             if not (isinstance(declared, list) and len(declared) == count
                     and all(kind in PRECONDITION_KINDS for kind in declared)):
                 gaps.append(f"{cid}: preconditionKinds 须为 {count} 条前置逐条标注 data 或 state")
+                continue
+            reasons = (task.get("stateReasons") or {}).get(cid) or {}
+            for index, (text, kind) in enumerate(zip(fixtures.get(cid, []), declared)):
+                reason = reasons.get(str(index)) if isinstance(reasons, dict) else None
+                plain_state = STATE_PRECONDITION.search(str(text)) and not DATA_PRECONDITION.search(str(text))
+                if kind == "state" and not plain_state and not (isinstance(reason, str) and reason.strip()):
+                    gaps.append(f"{cid}: 前置 {index}「{text}」不像单纯的会话/页面状态，标 data；"
+                                f"确属状态时在 stateReasons.{cid}.\"{index}\" 写明理由")
     return gaps
 
 
@@ -251,6 +264,48 @@ def precondition_evidence_gaps(run_dir, tasks, items) -> list[str]:
         if missing:
             gaps.append(f"{cid}: 通过结论缺少前置数据证据（前置序号 {missing}），"
                         f"补 evidence/preconditions/{cid}.json 或改判 blocked")
+    return gaps
+
+
+def consumed_preconditions(raw_outputs) -> dict[str, set[str]]:
+    """从 runner 原始输出收集通过的执行读到的前置回执哈希：Appium 记录字段，Playwright 记 annotation。"""
+    consumed: dict[str, set[str]] = {}
+    mobile = raw_outputs.get("mobile")
+    for run in mobile.get("runs") or [] if isinstance(mobile, dict) else []:
+        for test in run.get("tests") or []:
+            if test.get("outcome") == "passed" and test.get("preconditionHash"):
+                consumed.setdefault(test.get("caseId"), set()).add(test["preconditionHash"])
+
+    def walk(node):
+        if isinstance(node, list):
+            for child in node:
+                walk(child)
+        elif isinstance(node, dict):
+            results = node.get("results")
+            if isinstance(results, list) and any(isinstance(r, dict) and r.get("status") == "passed" for r in results):
+                notes = list(node.get("annotations") or [])
+                notes += [a for r in results if isinstance(r, dict) for a in r.get("annotations") or []]
+                for note in notes:
+                    if isinstance(note, dict) and note.get("type") == PRECONDITION_ANNOTATION:
+                        cid, _, digest_ = str(note.get("description", "")).rpartition(":")
+                        consumed.setdefault(cid, set()).add(digest_)
+            for child in node.values():
+                walk(child)
+
+    walk(raw_outputs.get("web"))
+    return consumed
+
+
+def precondition_consumption_gaps(run_dir, tasks, items, consumed) -> list[str]:
+    """通过的 data 用例必须读取过当前前置回执，否则断言与记录 ID 无关。"""
+    data = {cid for task in tasks for cid, kinds in (task.get("preconditionKinds") or {}).items() if "data" in kinds}
+    gaps = []
+    for item in items:
+        cid = item.get("caseId")
+        receipt = Path(run_dir) / f"evidence/preconditions/{cid}.json"
+        if cid in data and item.get("status") in ("passed", "flaky") and receipt.is_file():
+            if file_hash(receipt) not in consumed.get(cid, set()):
+                gaps.append(f"{cid}: 通过的执行未读取当前前置记录 ID（脚本用 precondition_ids 取 ID 比对后重跑）")
     return gaps
 
 
@@ -778,13 +833,18 @@ class Gate:
                     missing.append(f"{case_id}: attempt 缺 resultHash")
         self.need(not missing, "执行事实缺口：" + "; ".join(missing[:10]))
         plan_path = (self.manifest.get("scripts") or {}).get("planRef") or "cases/scripts/plan.json"
+        plan = {}
         try:
             plan = read_json(safe_path(self.run_dir, plan_path)) or {}
             self.gaps.extend(precondition_evidence_gaps(self.run_dir, plan.get("tasks") or [], items))
         except ValueError as exc:
             self.need(False, "前置数据证据校验失败：" + str(exc))
+        self._unpublished_scripts()
+        raw_outputs = {}
         for platform in sorted(platforms):
-            if self.need_file(RAW_OUTPUTS[platform], f"缺少 {platform} runner 原始输出") and platform == "mobile":
+            if self.need_file(RAW_OUTPUTS[platform], f"缺少 {platform} runner 原始输出"):
+                raw_outputs[platform] = read_json(self.run_dir / RAW_OUTPUTS[platform])
+            if platform == "mobile" and platform in raw_outputs:
                 from lifecycle import validate_published_scripts
                 try:
                     plan = validate_published_scripts(self.run_dir)
@@ -793,9 +853,12 @@ class Gate:
                     continue
                 checks = {cid: required for task in plan.get("tasks", [])
                           for cid, required in task.get("mobileChecks", {}).items()}
-                raw = read_json(self.run_dir / RAW_OUTPUTS[platform])
+                raw = raw_outputs[platform]
                 gaps = appium_result_gaps(raw, items, checks)
                 self.gaps.extend(gaps or interaction_review_gaps(self.run_dir, raw))
+        if raw_outputs:
+            self.gaps.extend(precondition_consumption_gaps(
+                self.run_dir, plan.get("tasks") or [], items, consumed_preconditions(raw_outputs)))
 
     # --- 所选交付与读回 ---
     def delivery(self) -> None:
@@ -892,6 +955,18 @@ class Gate:
             results = read_json(self.run_dir / "results.json")
             items = results if isinstance(results, list) else (results or {}).get("results") or []
             self.gaps.extend(failed_case_report_gaps(items, text))
+        self._unpublished_scripts()
+
+    def _unpublished_scripts(self) -> None:
+        from lifecycle import unpublished_specs
+        plan_path = ((self.manifest or {}).get("scripts") or {}).get("planRef") or "cases/scripts/plan.json"
+        try:
+            plan = read_json(safe_path(self.run_dir, plan_path))
+            stale = unpublished_specs(self.run_dir, plan) if isinstance(plan, dict) else []
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            stale = [f"<无法核对：{exc}>"]
+        self.need(not stale, "脚本源在发布后被修改，本轮结果未包含这些修改：" + ", ".join(stale)
+                  + "；发布并重跑后才能报告为已修正")
 
 
 PHASES = {

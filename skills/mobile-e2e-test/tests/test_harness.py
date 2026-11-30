@@ -141,6 +141,30 @@ class HarnessTest(unittest.TestCase):
         result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_precondition_ids_fixture_records_receipt_or_blocks(self):
+        receipt = self.run_dir / "evidence/preconditions/C-DATA.json"
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text(json.dumps({"schemaVersion": 1, "caseId": "C-DATA",
+                                       "items": [{"index": 0, "source": "sql", "ids": ["L-CONVERTED"]}]}))
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import pytest
+
+            @pytest.mark.case("C-DATA")
+            def test_reads_ids(precondition_ids):
+                assert precondition_ids == {0: ["L-CONVERTED"]}
+
+            @pytest.mark.case("C-NONE")
+            def test_missing_receipt(precondition_ids):
+                pass
+        '''))
+        run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
+        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
+        tests = {t["caseId"]: t for t in raw["runs"][0]["tests"]}
+        self.assertEqual(tests["C-DATA"]["outcome"], "passed")
+        self.assertEqual(tests["C-DATA"]["preconditionHash"], file_hash(receipt))
+        self.assertEqual(tests["C-NONE"]["outcome"], "blocked")
+        self.assertIn("evidence/preconditions/C-NONE.json", tests["C-NONE"]["blockedReason"])
+
     def test_discovery_blocks_missing_or_duplicate_case_markers(self):
         (self.harness / "tests/test_extra.py").write_text(
             "import pytest\n\ndef test_unmarked():\n    pass\n\n"
