@@ -12,7 +12,9 @@ description: Publishes test summaries and confirmed bugs to the selected table. 
 ## 1. 分类并复现失败
 
 - 复现后按 decision-router 失败归因分类。
-- 产品缺陷建立 Bug。环境/数据/测试问题和 unknown 单独保留，只有产品缺陷进 Bug 表。
+- 产品缺陷建立 Bug。环境/数据问题和 unknown 单独保留，只有产品缺陷进 Bug 表。
+- 测试脚本问题按[重试纪律](../argus/references/gates.md#重试纪律第-5-阶段每次失败后)修复并重跑，按重跑结果记状态；修复额度用完仍是脚本问题时记 error 并写明原因。
+- 每条最终失败的用例定一个归因：产品缺陷关联 bugId，环境/数据/待复现写一句复测要点（现象与卡在哪一步），供测试人员人工复测。
 - 附带发现关联观察到它的用例、操作顺序与现场证据。能复现且能说明对用户的具体影响时，写清依据（例如控件承诺的行为与实际结果），即使 PRD 未提及也单独建 Bug。保留原用例结论，缺证据的发现按[报告要求](../argus/references/report.md#reportmd-内容)披露。
 - severity 表示影响，priority 表示安排。
 

@@ -186,6 +186,18 @@ def final_status(tests):
     return last
 
 
+ATTRIBUTION_WORDS = ("产品缺陷", "环境问题", "数据问题", "待复现")
+
+
+def failed_case_report_gaps(items, text) -> list[str]:
+    """每条最终失败的用例在 report.md 中须有一行同时写出用例编号与归因，供人工复测。"""
+    lines = text.splitlines()
+    failed = [item.get("caseId") or "<no-id>" for item in items if item.get("status") == "failed"]
+    missing = [cid for cid in failed
+               if not any(cid in line and any(w in line for w in ATTRIBUTION_WORDS) for line in lines)]
+    return ["report.md 未写明失败用例归因：" + "、".join(missing)] if missing else []
+
+
 PRECONDITION_KINDS = {"data", "state"}
 PRECONDITION_SOURCES = {"sql", "api", "fixture"}
 
@@ -877,6 +889,9 @@ class Gate:
             self._interaction_review(report_text=text)
             for token in ("计划", "执行", "通过", "门禁", "耗时"):
                 self.need(token in text, f"report.md 缺少「{token}」信息")
+            results = read_json(self.run_dir / "results.json")
+            items = results if isinstance(results, list) else (results or {}).get("results") or []
+            self.gaps.extend(failed_case_report_gaps(items, text))
 
 
 PHASES = {

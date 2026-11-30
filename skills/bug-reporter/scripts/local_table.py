@@ -30,6 +30,8 @@ RUN_COLUMNS = {"featureOverview": "测试功能概述", "caseCount": "用例数"
 UNEXECUTED = {"blocked", "skipped", "cancelled", "error"}
 STATUS_LABELS = {"failed": "失败", "flaky": "不稳定", "blocked": "阻塞", "skipped": "跳过",
                  "cancelled": "取消", "error": "执行出错"}
+# 失败用例的最终归因；脚本问题（test）须修复重跑，不能作为失败交付。
+ATTRIBUTION_LABELS = {"product": "产品缺陷", "environment": "环境问题", "data": "数据问题", "unknown": "待复现"}
 
 
 def cell(value):
@@ -411,6 +413,17 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
     if datetime.fromisoformat(summary["executedAt"]).tzinfo is None:
         raise ValueError("execution time must include a timezone")
     bugs = data["bugs"]
+    for item in incomplete:
+        attribution = item.get("attribution")
+        if item["status"] == "failed" and attribution not in ATTRIBUTION_LABELS:
+            raise ValueError(f'{item["caseId"]}: failed case needs attribution product/environment/data/unknown; '
+                             "script-only failures must be fixed and rerun")
+        if attribution == "product":
+            if not any(bug.get("bugId") == item.get("bugId") and item["caseId"] in bug.get("caseIds", []) for bug in bugs):
+                raise ValueError(f'{item["caseId"]}: product attribution needs a bugId of this run linked to the case')
+        elif not isinstance(item.get("reason"), str) or not item["reason"].strip():
+            raise ValueError(f'{item["caseId"]}: needs a reason for manual retest'
+                             + (" (attribution)" if item["status"] == "failed" else ""))
     fingerprints = set()
     for bug in bugs:
         required = {"schemaVersion", "bugId", "fingerprint", "runId", "caseIds", "title", "severity", "status", "reproduction", "expected", "actual", "evidence", "analysis"}
@@ -463,10 +476,19 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
             else:
                 item["bugId"] = cell(bug["bugId"])
             existing[bug["fingerprint"]] = item
+        final_ids = {bug["bugId"]: existing[bug["fingerprint"]]["bugId"] for bug in bugs}
+
+        def incomplete_label(item):
+            label = STATUS_LABELS.get(item["status"], item["status"])
+            if item.get("attribution") == "product":
+                return f'{item["caseId"]}（{label}·产品缺陷 {final_ids[item["bugId"]]}）'
+            if item.get("attribution"):
+                label += "·" + ATTRIBUTION_LABELS[item["attribution"]]
+            return f'{item["caseId"]}（{label}：{item["reason"].strip()}）'
         runs[run_id] = {"runId": run_id, "featureOverview": cell(summary["featureOverview"]),
                         "caseCount": str(planned), "coverage": ratio(executed, planned),
                         "passRate": ratio(passed, executed), "bugCount": str(len(bugs)),
-                        "incompleteCases": cell("\n".join(f'{item["caseId"]}（{STATUS_LABELS.get(item["status"], item["status"])}）' for item in incomplete) or "无"),
+                        "incompleteCases": cell("\n".join(map(incomplete_label, incomplete)) or "无"),
                         "executor": cell(summary["executor"]), "executedAt": cell(summary["executedAt"]),
                         "summary": summary}
         write_bugs(bug_path, metadata_path, existing)

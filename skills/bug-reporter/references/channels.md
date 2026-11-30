@@ -52,7 +52,7 @@ auto 只在已验证能力中选路由，各宿主预装的适配器不同。优
 - 用例数是本次范围内计划执行的唯一用例数。已执行数由脚本按未通过用例的状态校验（blocked、skipped、cancelled、error 不计）；所有必需矩阵都 passed 才算通过，重试不重复计数。
 - 覆盖率显示“已执行用例数 / 用例数 (百分比)”，通过率显示“通过用例数 / 已执行用例数 (百分比)”，如 `9 / 10 (90%)`；分母为 0 时显示 `0 / 0 (N/A)`。
 - 测试bug数是本次运行确认的唯一产品缺陷数，按指纹去重，只计本 run，没有写 0。
-- 未执行或失败的用例列出所有未通过用例 ID 及中文状态，如 `TC-023（阻塞）`，中文名取 `scripts/local_table.py` 的 `STATUS_LABELS`；没有写“无”。
+- 未执行或失败的用例列出所有未通过用例 ID、中文状态与原因，失败另带归因，如 `TC-101（失败·产品缺陷 BUG-001）`、`TC-102（失败·待复现：修正等待后重跑两次，接口 200 但画面仍为失败页）`、`TC-103（阻塞：测试账号无查重权限）`；中文名取 `scripts/local_table.py` 的 `STATUS_LABELS` 与 `ATTRIBUTION_LABELS`；没有写“无”。
 - 字段类型：用例数和测试bug数为整数列，两项比率为文本列，未执行或失败的用例为多行文本列，执行人为平台单人选择器（本次实际执行身份），执行时间为日期时间列（本次运行完成时间）。
 
 create：确认平台、授权空间和功能名称，按上述列头、顺序及字段类型创建 Bug 明细/测试汇总两表；保存真实链接，首条写入后读回列头、顺序、字段类型、选项、比率数值与内容。
@@ -77,7 +77,7 @@ import：先生成 CSV/Excel。可用浏览器且有权限时完成导入并核�
 python3 <本Skill>/scripts/local_table.py --run-config <runConfigPath> --input <私有输入.json> --delivery-date <YYYYMMDD> --feature-name <功能名称>
 ```
 
-输入含 schemaVersion=1、runId、bugs（共享 Bug 契约数组，零缺陷传空数组）、summary。summary 保留 status、scope、coverage、p0、counts、cleanup、limitations，并提供 featureOverview、caseCount、executedCount、passedCount、incompleteCases（每项含 caseId、status）、executor、executedAt（带时区的 ISO 时间）。三个计数来自冻结用例与最终运行结果。计数关系、表头、去重、锁、BOM、公式注入防护和读回由脚本检查，报错时按信息修正输入；表头被改动时脚本保留原表并报告，迁移另行核对数据。
+输入含 schemaVersion=1、runId、bugs（共享 Bug 契约数组，零缺陷传空数组）、summary。summary 保留 status、scope、coverage、p0、counts、cleanup、limitations，并提供 featureOverview、caseCount、executedCount、passedCount、incompleteCases（每项含 caseId、status；failed 另含 attribution=product/environment/data/unknown，product 带本 run 关联该用例的 bugId，其余项带 reason）、executor、executedAt（带时区的 ISO 时间）。三个计数来自冻结用例与最终运行结果。计数关系、表头、去重、锁、BOM、公式注入防护和读回由脚本检查，报错时按信息修正输入；表头被改动时脚本保留原表并报告，迁移另行核对数据。
 
 - 累计数据在本机项目目录 tables/bugs.csv、tables/runs.csv，私有索引在同目录 bugs.meta.json、runs.meta.json。跨 run 同指纹更新原行，保留创建时间和人工优先级。
 - 按 `bugPublisher.localFormat` 交付一种格式。CSV 的 Bug 明细和汇总各一份；Excel 使用 openpyxl，两个工作表在同一份工作簿。本地文件按[报告命名规则](../../argus/references/report.md#命名)命名。交付路径取 `local-publish.json` 的 `bugDelivery` 和 `summaryDelivery`。

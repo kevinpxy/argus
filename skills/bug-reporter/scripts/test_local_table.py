@@ -102,8 +102,10 @@ class DeliveryNamesTest(unittest.TestCase):
             config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
                 "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
                 "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}}))
-            incomplete = [{"caseId": "TC-2", "status": "flaky"}, {"caseId": "TC-3", "status": "failed"},
-                          {"caseId": "TC-4", "status": "blocked"}, {"caseId": "TC-5", "status": "error"}]
+            incomplete = [{"caseId": "TC-2", "status": "flaky", "reason": "同脚本重跑结果不一致"},
+                          {"caseId": "TC-3", "status": "failed", "attribution": "unknown", "reason": "接口 200 但画面仍为失败页"},
+                          {"caseId": "TC-4", "status": "blocked", "reason": "缺少品牌数据"},
+                          {"caseId": "TC-5", "status": "error", "reason": "设备断连"}]
             data = {"schemaVersion": 1, "runId": "run", "bugs": [], "summary": {
                 "status": "failed", "scope": "partial", "coverage": {}, "p0": {}, "counts": {},
                 "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 5,
@@ -116,7 +118,30 @@ class DeliveryNamesTest(unittest.TestCase):
             self.assertEqual(receipt["status"], "LOCAL_COMPLETED")
             with Path(receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
                 cell = next(csv.DictReader(stream))["未执行或失败的用例"]
-            self.assertEqual(cell, "TC-2（不稳定）\nTC-3（失败）\nTC-4（阻塞）\nTC-5（执行出错）")
+            self.assertEqual(cell, "TC-2（不稳定：同脚本重跑结果不一致）\nTC-3（失败·待复现：接口 200 但画面仍为失败页）\n"
+                                   "TC-4（阻塞：缺少品牌数据）\nTC-5（执行出错：设备断连）")
+
+    def test_failed_cases_require_attribution(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, config = self.make_run(Path(tmp), "csv")
+            data = self.bug_data([])
+            item = data["summary"]["incompleteCases"][0]
+            for bad in ({}, {"attribution": "test", "reason": "脚本点错按钮"}, {"attribution": "unknown"},
+                        {"attribution": "product", "bugId": "BUG-9"}):
+                item.clear()
+                item.update({"caseId": "TC-1", "status": "failed", **bad})
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "attribution"):
+                    publish(config, data, delivery_date="20261105", feature_name="测试")
+            item.clear()
+            item.update({"caseId": "TC-1", "status": "blocked"})
+            data["summary"]["executedCount"] = 0
+            with self.assertRaisesRegex(ValueError, "reason"):
+                publish(config, data, delivery_date="20261105", feature_name="测试")
+            data["summary"]["executedCount"] = 1
+            item.update({"status": "failed", "attribution": "product", "bugId": "BUG-1"})
+            receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
+            with Path(receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
+                self.assertEqual(next(csv.DictReader(stream))["未执行或失败的用例"], "TC-1（失败·产品缺陷 BUG-1）")
 
     def test_named_project_requires_matching_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -180,7 +205,7 @@ class DeliveryNamesTest(unittest.TestCase):
         return {"schemaVersion": 1, "runId": "run", "summary": {
             "status": "failed", "scope": "full", "coverage": {}, "p0": {}, "counts": {},
             "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 1,
-            "executedCount": 1, "passedCount": 0, "incompleteCases": [{"caseId": "TC-1", "status": "failed"}],
+            "executedCount": 1, "passedCount": 0, "incompleteCases": [{"caseId": "TC-1", "status": "failed", "attribution": "product", "bugId": "BUG-1"}],
             "executor": "agent", "executedAt": "2026-11-05T12:00:00+08:00"},
             "bugs": [{"schemaVersion": 1, "bugId": "BUG-1", "fingerprint": "b" * 64, "runId": "run",
                       "caseIds": ["TC-1"], "title": "输入未截断", "severity": "high", "status": "open",

@@ -314,5 +314,16 @@ class InteractionReviewGateTest(unittest.TestCase):
         self.assertIn("bugFingerprint", " ".join(self.review_gaps()))
 
 
+class FailedCaseReportTest(unittest.TestCase):
+    def test_each_failed_case_needs_attribution_line_in_report(self):
+        items = [{"caseId": "TC-033", "status": "failed"}, {"caseId": "TC-035", "status": "failed"},
+                 {"caseId": "TC-001", "status": "passed"}]
+        text = "| TC-033 | 失败 | 产品缺陷 BUG-004 |\n| TC-035 | 失败 | 见上 |\nTC-001 通过"
+        self.assertEqual(phase_gate.failed_case_report_gaps(items, text),
+                         ["report.md 未写明失败用例归因：TC-035"])
+        text += "\n| TC-035 | 失败 | 待复现：接口 200 但画面仍为失败页 |"
+        self.assertEqual(phase_gate.failed_case_report_gaps(items, text), [])
+
+
 if __name__ == "__main__":
     unittest.main()
