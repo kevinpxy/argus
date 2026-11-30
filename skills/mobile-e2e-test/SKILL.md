@@ -63,10 +63,10 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 ## 5. 执行用例并核验业务状态
 
 - 执行正常、异常/权限和跨页面用例。
-- 按 [测试数据](references/fixtures.md) 准备、隔离、登记和回滚数据。前置标为 `data` 的用例执行前按 [前置数据证据](../argus/references/contracts.md#前置数据证据) 取得记录 ID。
+- 按 [测试数据](references/fixtures.md) 与 [前置数据证据](../argus/references/contracts.md#前置数据证据) 走真实业务流程准备、隔离、登记和回滚数据，取得 `data` 前置记录 ID；需 Web 端造数配合时按 [跨端数据配合](../argus/references/contracts.md#跨端数据配合) 处理。
 - 按 [列表对账](references/assertions.md#列表对账) 核对列表；存在 `<runDir>/network-rules.json` 时按 [启动与运行](references/harness.md#启动与运行) 同启同停代理，规则与恢复细节见 [网络](references/network.md)。
 - 执行每条真机 UI 路径时按[主动观察用户操作](references/assertions.md#主动观察用户操作)查看真实操作过程。已批准的精确展示要求按[文案、遮挡与对齐](references/assertions.md#文案遮挡与对齐)断言。再通过接口核验最终业务状态，异步结果等到终态。
-- 每条用例执行前判断验收标准是否需要 MySQL。需要时由主代理派发单独的 SQL agent，并按 [数据库核验规则](../argus/references/mysql.md) 合并其回执；业务 runner 只做业务断言。不需要时不建立数据库连接。
+- 每条用例执行前按 [数据库核验规则](../argus/references/mysql.md) 判断是否查库；需要时由主代理派发独立 SQL agent 并合并回执，业务 runner 保留业务断言并传递业务 ID 与页面观测状态。
 
 ## 6. 保存 attempt 证据
 

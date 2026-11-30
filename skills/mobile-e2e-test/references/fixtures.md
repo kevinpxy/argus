@@ -12,14 +12,14 @@
      "create": {"via": "api", "ref": "fixtures/create-items.md"},
      "cleanup": {"via": "api", "ref": "fixtures/delete-items.md"},
      "locks": [{"domain": "catalog", "scope": "tenant-a"}]},
-    {"id": "audit-entry", "cases": ["C-3"], "data": "一条审计记录",
-     "create": {"via": "sql", "ref": "fixtures/audit.sql"},
-     "cleanup": {"undeletable": true, "reason": "只追加的日志"}}
+    {"id": "approval-role", "cases": ["C-3"], "data": "Web 端新建的审批角色与流程配置",
+     "create": {"via": "ui", "platform": "web", "ref": "fixtures/create-role-web.md"},
+     "cleanup": {"undeletable": true, "reason": "只追加的流程配置记录"}}
   ]
 }
 ```
 
-`ref` 指向 run 内说明用哪个接口或 SQL 创建、清理的文件。缺失字段以 `python3 <this-skill>/scripts/fixtures.py check <runDir>` 的输出为准。SQL 方式按 [数据库核验规则](../../argus/references/mysql.md) 由单独的 SQL agent 执行。
+数据库只读，造数与清理走真实业务流程，`ref` 指向 run 内说明操作步骤或接口的文件；跨端造数按 [跨端数据配合](../../argus/references/contracts.md#跨端数据配合) 核对配置与授权。字段校验以 `python3 <this-skill>/scripts/fixtures.py check <runDir>` 输出为准。
 
 完成条件：`check` 输出 `VALID`。
 
@@ -40,5 +40,5 @@
 ## 4. 登记与回滚
 
 - 每创建一条数据就 `Registry(runDir).register(fixtureId, kind, businessId)`；批量创建用 `register_batch`；删不掉的数据登记时带 `undeletable=原因`。
-- 收尾调用 `rollback(delete, read_back)`，`delete` 与 `read_back` 由 harness 用业务接口实现；中断后可直接重跑。
+- 收尾调用 `rollback(delete, read_back)`，`delete` 与 `read_back` 由 harness 用真实业务流程（UI 或业务接口）实现；中断后可直接重跑。
 - 回滚结果以 `fixtures.py report <runDir>` 为准，failed 与 isolated 原样写进报告。

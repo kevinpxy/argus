@@ -510,10 +510,18 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual(len(gaps), 1)
         self.assertIn("C1", gaps[0])
         self.write("evidence/db/C1-pre.json", {"rows": 2})
-        good = {"source": "sql", "ids": ["B-ARCHIVED", "B-DRAFT"], "evidenceRefs": ["evidence/db/C1-pre.json"]}
-        for item, ok in (({**good, "ids": []}, False), ({**good, "source": "guess"}, False),
-                         ({**good, "evidenceRefs": ["evidence/db/missing.json"]}, False),
-                         ({**good, "index": 0}, False), ({**good, "index": 1}, True)):
+        self.write("evidence/flow/C1-role.json", {"roleId": "R-WEB-1"})
+        created = {"index": 1, "source": "ui", "platform": "web", "ids": ["R-WEB-1"],
+                   "evidenceRefs": ["evidence/flow/C1-role.json"]}
+        sql_fallback = {"index": 1, "source": "sql", "reason": "历史归档记录，当前环境无归档造数入口",
+                        "ids": ["B-ARCHIVED", "B-DRAFT"], "evidenceRefs": ["evidence/db/C1-pre.json"]}
+        for item, ok in (({**created, "ids": []}, False), ({**created, "source": "guess"}, False),
+                         ({**created, "evidenceRefs": ["evidence/flow/missing.json"]}, False),
+                         ({**created, "index": 0}, False), ({**created, "platform": "desktop"}, False),
+                         (created, True), ({**created, "source": "api", "platform": "mobile"}, True),
+                         ({**sql_fallback, "reason": ""}, False),
+                         ({k: v for k, v in sql_fallback.items() if k != "reason"}, False),
+                         (sql_fallback, True)):
             self.write("evidence/preconditions/C1.json", {"schemaVersion": 1, "caseId": "C1", "items": [item]})
             with self.subTest(item=item):
                 gaps = precondition_evidence_gaps(self.run, tasks, items)

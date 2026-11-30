@@ -77,6 +77,6 @@ python3 <argus>/scripts/scheduler.py <plan> <state> report --leases <registry>
 
 ## DB 断言任务
 
-生成代码只写断言逻辑，业务库由独立 SQL agent 按 [数据库核验](mysql.md) 连接。队列里派 `kind=execution`、`platform=shared`、`taskType=db-assert`、`requiresLogin=false` 的任务，计入执行并发。后置核验 dependsOn 产生状态的任务，清理 dependsOn 核验；断言必需的前置基线先采集。普通 runner 只做业务断言，造数和清理走业务 API。
+生成代码只写断言逻辑，业务库由独立 SQL agent 按 [数据库核验](mysql.md) 连接。队列里派 `kind=execution`、`platform=shared`、`taskType=db-assert`、`requiresLogin=false` 的任务，计入执行并发。后置核验 dependsOn 产生状态的任务，清理 dependsOn 核验；断言必需的前置基线先采集。普通 runner 只做业务断言，造数和清理走真实业务流程（UI 或业务 API）。
 
 计时规则见 [产物生命周期](lifecycle.md#计时与统计)。

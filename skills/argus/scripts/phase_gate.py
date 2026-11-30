@@ -199,7 +199,8 @@ def failed_case_report_gaps(items, text) -> list[str]:
 
 
 PRECONDITION_KINDS = {"data", "state"}
-PRECONDITION_SOURCES = {"sql", "api", "fixture"}
+PRECONDITION_SOURCES = {"ui", "api", "fixture", "sql"}
+PRECONDITION_PLATFORMS = {"web", "mobile"}
 # state 只给明显的会话/页面状态；提到特定记录或两者都不像时，标 data 或在 stateReasons 写理由
 DATA_PRECONDITION = re.compile(r"存在|命中|记录|负责|归属|审批")
 STATE_PRECONDITION = re.compile(r"登录|打开|进入|页面|首次|尚未|未搜索|输入框|视口|网络|接口|慢响应|弱网|超时|异常|"
@@ -251,16 +252,35 @@ def precondition_evidence_gaps(run_dir, tasks, items) -> list[str]:
             continue
         receipt = read_json(safe_path(Path(run_dir), f"evidence/preconditions/{cid}.json"))
         entries = receipt.get("items") if isinstance(receipt, dict) and receipt.get("caseId") == cid else None
-        proven = set()
+        proven, reasons = set(), {}
         for entry in entries if isinstance(entries, list) else []:
-            refs = entry.get("evidenceRefs") if isinstance(entry, dict) else None
-            ids = entry.get("ids") if isinstance(entry, dict) else None
-            if (entry.get("source") in PRECONDITION_SOURCES
+            if not isinstance(entry, dict):
+                continue
+            idx = entry.get("index")
+            source = entry.get("source")
+            platform = entry.get("platform")
+            refs = entry.get("evidenceRefs")
+            ids = entry.get("ids")
+            if not (source in PRECONDITION_SOURCES
                     and isinstance(ids, list) and ids and all(isinstance(v, str) and v.strip() for v in ids)
                     and isinstance(refs, list) and refs
                     and all(_run_file(run_dir, r) for r in refs)):
-                proven.add(entry.get("index"))
-        missing = [i for i in data[cid] if i not in proven]
+                continue
+            if platform is not None and platform not in PRECONDITION_PLATFORMS:
+                reasons[idx] = f"{cid}: 前置 {idx} 的 platform 须为 web 或 mobile"
+                continue
+            if source == "sql" and not (isinstance(entry.get("reason"), str) and entry["reason"].strip()):
+                reasons[idx] = f"{cid}: 前置 {idx} 使用 sql 复用已有数据，须在 reason 写明无法通过真实业务流程造数的原因"
+                continue
+            proven.add(idx)
+        missing = []
+        for i in data[cid]:
+            if i in proven:
+                continue
+            if i in reasons:
+                gaps.append(reasons[i])
+            else:
+                missing.append(i)
         if missing:
             gaps.append(f"{cid}: 通过结论缺少前置数据证据（前置序号 {missing}），"
                         f"补 evidence/preconditions/{cid}.json 或改判 blocked")

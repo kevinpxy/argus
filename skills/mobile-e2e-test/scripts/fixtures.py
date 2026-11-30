@@ -17,7 +17,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
 from common import write_json_atomic  # noqa: E402
 
-VIA = ("api", "sql")
+VIA = ("ui", "api")
+PLATFORMS = ("web", "mobile")
 
 
 def spec_problems(spec):
@@ -33,14 +34,21 @@ def spec_problems(spec):
             problems.append(f"{where}.cases: list the caseIds that use this data")
         if not item.get("data"):
             problems.append(f"{where}.data: describe what data is prepared")
-        if item.get("create", {}).get("via") not in VIA or not item.get("create", {}).get("ref"):
-            problems.append(f"{where}.create.via: api or sql")
-        cleanup = item.get("cleanup", {})
-        if cleanup.get("undeletable"):
+        create = item.get("create") or {}
+        if not isinstance(create, dict) or create.get("via") not in VIA or not create.get("ref"):
+            problems.append(f"{where}.create.via: ui or api")
+        elif create.get("platform") is not None and create.get("platform") not in PLATFORMS:
+            problems.append(f"{where}.create.platform: web or mobile")
+        cleanup = item.get("cleanup") or {}
+        if not isinstance(cleanup, dict):
+            problems.append(f"{where}.cleanup: via ui or api with ref, or undeletable with reason")
+        elif cleanup.get("undeletable"):
             if not cleanup.get("reason"):
                 problems.append(f"{where}.cleanup: undeletable data needs a reason")
         elif cleanup.get("via") not in VIA or not cleanup.get("ref"):
-            problems.append(f"{where}.cleanup: via api or sql with ref, or undeletable with reason")
+            problems.append(f"{where}.cleanup: via ui or api with ref, or undeletable with reason")
+        elif cleanup.get("platform") is not None and cleanup.get("platform") not in PLATFORMS:
+            problems.append(f"{where}.cleanup.platform: web or mobile")
         for j, lock in enumerate(item.get("locks", [])):
             if not (lock.get("domain") and lock.get("scope")):
                 problems.append(f"{where}.locks[{j}]: domain and scope required")

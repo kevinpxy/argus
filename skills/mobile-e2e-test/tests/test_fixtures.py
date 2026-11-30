@@ -16,24 +16,27 @@ SPEC = {"schemaVersion": 1, "fixtures": [
     {"id": "many-items", "cases": ["C-1", "C-2"], "data": "60 items under the run prefix",
      "create": {"via": "api", "ref": "fixtures/create-items.md"}, "cleanup": {"via": "api", "ref": "fixtures/delete-items.md"},
      "locks": [{"domain": "catalog", "scope": "tenant-a"}]},
-    {"id": "audit-log", "cases": ["C-3"], "data": "one audit entry",
-     "create": {"via": "sql", "ref": "fixtures/audit.sql"}, "cleanup": {"undeletable": True, "reason": "append-only log"}}]}
+    {"id": "approval-role", "cases": ["C-3"], "data": "role and approval workflow created on web",
+     "create": {"via": "ui", "platform": "web", "ref": "fixtures/create-role-web.md"},
+     "cleanup": {"undeletable": True, "reason": "append-only workflow record"}}]}
 
 
 class FixtureSpecTest(unittest.TestCase):
     def test_valid_spec_and_named_problems(self):
         self.assertEqual(fixtures.spec_problems(SPEC), [])
         broken = {"schemaVersion": 1, "fixtures": [
-            {"id": "x", "cases": [], "create": {"via": "ftp", "ref": "r"}, "cleanup": {"undeletable": True}},
-            {"id": "x", "cases": ["C"], "create": {"via": "api", "ref": "r"}, "cleanup": {"via": "api", "ref": "r"},
-             "locks": [{"domain": "d"}]}]}
+            {"id": "x", "cases": [], "create": {"via": "sql", "ref": "r"}, "cleanup": {"undeletable": True}},
+            {"id": "x", "cases": ["C"], "create": {"via": "ui", "platform": "desktop", "ref": "r"},
+             "cleanup": {"via": "api", "platform": "desktop", "ref": "r"}, "locks": [{"domain": "d"}]}]}
         self.assertEqual(fixtures.spec_problems(broken), [
             "fixtures[0].cases: list the caseIds that use this data",
             "fixtures[0].data: describe what data is prepared",
-            "fixtures[0].create.via: api or sql",
+            "fixtures[0].create.via: ui or api",
             "fixtures[0].cleanup: undeletable data needs a reason",
             "fixtures[1].id: duplicate",
             "fixtures[1].data: describe what data is prepared",
+            "fixtures[1].create.platform: web or mobile",
+            "fixtures[1].cleanup.platform: web or mobile",
             "fixtures[1].locks[0]: domain and scope required"])
 
     def test_business_locks_follow_cases(self):
