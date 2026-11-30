@@ -24,6 +24,8 @@ RUN_COLUMNS = {"featureOverview": "测试功能概述", "caseCount": "用例数"
                "coverage": "覆盖率", "passRate": "通过率", "bugCount": "测试bug数",
                "incompleteCases": "未执行或失败的用例", "executor": "执行人",
                "executedAt": "执行时间"}
+# 这些状态的用例不计入已执行，其余（含 failed、flaky）都算已执行。
+UNEXECUTED = {"blocked", "skipped", "cancelled", "error"}
 
 
 def cell(value):
@@ -322,6 +324,8 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
             or not isinstance(summary["executedAt"], str)
             or not summary["executedAt"].strip() or not isinstance(incomplete, list)
             or len(incomplete) != planned - passed
+            or executed != planned - sum(isinstance(item, dict) and item.get("status") in UNEXECUTED
+                                         for item in incomplete)
             or any(not isinstance(item, dict) or not isinstance(item.get("caseId"), str)
                    or not item["caseId"] or not isinstance(item.get("status"), str)
                    or not item["status"] for item in incomplete)

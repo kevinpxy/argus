@@ -93,6 +93,28 @@ class DeliveryNamesTest(unittest.TestCase):
                         self.assertEqual(main(), 2)
                     self.assertEqual(json.loads(output.getvalue())["status"], "BLOCKED")
 
+    def test_executed_count_excludes_only_unexecuted_statuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            project = state / "projects" / "app"
+            config = project / "runs" / "run" / "argus-model.json"
+            config.parent.mkdir(parents=True)
+            config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
+                "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
+                "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}}))
+            incomplete = [{"caseId": "TC-2", "status": "flaky"}, {"caseId": "TC-3", "status": "failed"},
+                          {"caseId": "TC-4", "status": "blocked"}, {"caseId": "TC-5", "status": "error"}]
+            data = {"schemaVersion": 1, "runId": "run", "bugs": [], "summary": {
+                "status": "failed", "scope": "partial", "coverage": {}, "p0": {}, "counts": {},
+                "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 5,
+                "executedCount": 5, "passedCount": 1, "incompleteCases": incomplete, "executor": "agent",
+                "executedAt": "2026-11-05T12:00:00+08:00"}}
+            with self.assertRaisesRegex(ValueError, "invalid run case counts"):
+                publish(config, data, delivery_date="20261105", feature_name="测试")
+            data["summary"]["executedCount"] = 3
+            self.assertEqual(publish(config, data, delivery_date="20261105", feature_name="测试")["status"],
+                             "LOCAL_COMPLETED")
+
     def test_named_project_requires_matching_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
