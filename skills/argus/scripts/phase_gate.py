@@ -497,9 +497,26 @@ def case_review_gaps(run_dir: Path, manifest: dict | None = None) -> list[str]:
     return gaps
 
 
+def declared_reuse_lineage(run_dir: Path, manifest: dict) -> set[str]:
+    """沿 manifest.source.reusedFrom 向上收集已声明的历史基线，含父 run 自己声明的来源。"""
+    exempt: set[str] = set()
+    name = str(((manifest.get("source") or {}).get("reusedFrom")) or "").strip()
+    while name and name not in exempt:
+        exempt.add(name)
+        parent_manifest = run_dir.parent / name / "manifest.json"
+        if not parent_manifest.is_file():
+            break
+        try:
+            parent = read_json(parent_manifest)
+        except (OSError, ValueError):
+            break
+        name = str(((parent.get("source") or {}).get("reusedFrom")) or "").strip()
+    return exempt
+
+
 def sibling_copy_gaps(run_dir: Path, manifest: dict, doc: dict) -> list[str]:
     """拦截未声明复用的历史 run 用例拷贝，避免重新生成悄悄复用旧产物。"""
-    reused_from = str(((manifest.get("source") or {}).get("reusedFrom")) or "").strip()
+    exempt = declared_reuse_lineage(run_dir, manifest)
     cur_cases = doc.get("cases") or []
     if not cur_cases or not run_dir.parent.is_dir():
         return []
@@ -517,7 +534,7 @@ def sibling_copy_gaps(run_dir: Path, manifest: dict, doc: dict) -> list[str]:
     resolved_run = run_dir.resolve()
 
     for other in sorted(run_dir.parent.iterdir()):
-        if not other.is_dir() or other.resolve() == resolved_run or other.name == reused_from:
+        if not other.is_dir() or other.resolve() == resolved_run or other.name in exempt:
             continue
         if not (other / "manifest.json").is_file() or not (other / "cases/cases.json").is_file():
             continue

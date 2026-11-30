@@ -269,6 +269,17 @@ class DesignGateTest(unittest.TestCase):
             gate.design()
             self.assertEqual(gate.gaps, [])
 
+            oldest = runs / "run-oldest"
+            oldest.mkdir()
+            (oldest / "manifest.json").write_text(json.dumps({"runId": "run-oldest", "gates": {}}))
+            write_cases(oldest)
+            (older / "manifest.json").write_text(json.dumps({
+                "runId": "run-old", "source": {"reusedFrom": "run-oldest"}, "gates": {},
+            }))
+            gate = phase_gate.Gate(newer)
+            gate.design()
+            self.assertEqual(gate.gaps, [], gate.gaps)
+
             distinct = {
                 "feature": "发货", "version": "V1.0", "source": "ship.md",
                 "rules": [{"id": "R1", "ref": "1.1", "text": "已支付订单允许发货"}],
