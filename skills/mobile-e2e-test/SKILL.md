@@ -53,7 +53,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 由页面探索在本技能完成配置、授权和设备/会话检查后调用。只返回探针回执；脚本交接、业务执行和整体完成不在范围内。计划、预算、共享地图和就绪检查由探索协调者负责。Android 与 iOS 的定位和原生/WebView 上下文分开维护。
 
 - 探针用 `mobile_kit.build_caps(target, command_timeout_ms=min(20000, timeoutMs))` 传入 allow 预算，用 `with mobile_kit.open_session(server_url, caps) as driver:` 打开会话。
-- 只在需求所在页面状态探测；途经页（如登录后首页）只点击下一步入口，用 `mobile_kit.locate` 的 timeout 等待目标锚点，不用固定 sleep。`noReset` 下先查登录锚点，已登录且角色匹配时直接复用。
+- 只在需求所在页面状态探测；途经页（如登录后首页）只点击下一步入口，入口定位器同样校验唯一后写入地图，用 `mobile_kit.locate` 的 timeout 等待目标锚点，不用固定 sleep。`noReset` 下先查登录锚点，已登录且角色匹配时直接复用。
 - 先探测必需控件：accessibility ID、Android resource-id 或稳定的原生策略；iOS 优先 accessibility ID、predicate 或 class chain。XPath 作为兜底。校验唯一性和动作实际可用。只缓存定位描述；页面跳转或引用失效后重新获取元素，因为 Appium 元素 ID 会过期。
 - 定向探测和已有证据都无法确定必需控件时，才拉取 page source。同一稳定页面上的多个需求共享这份 source 并在本地解析；全树过大或超时时，Android 用 `driver.update_settings({"snapshotMaxDepth": 40})` 限深后重取。driver 返回完整层级时，记录 getPageSource 的真实耗时，只保留脱敏后的相关证据，并报告为全树拉取。
 - 探索截图只在有计划的视觉检查或存在歧义时拍摄；下文要求的 attempt/失败证据另行保存。getPageSource、findElement/findElements、截图、导航和会话命令分别计时，标注 UiAutomator2 或 XCUITest/WDA，并把命令传输时间与主机推理时间分开。

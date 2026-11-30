@@ -26,6 +26,7 @@
 ## 2. 隔离
 
 - 运行前缀：`make_prefix(exists)` 生成随机前缀，`exists` 由 harness 查询目标系统是否已有数据使用它，撞上就重新生成。所有新建数据的名称和编号都带此前缀。
+- 查询范围：用现有数据还是专用造数，按 [现有数据与专用数据](../../argus/references/contracts.md#前置数据证据) 判断；专用数据的名称带上面的运行前缀。
 - 业务锁：多个 run 或设备会争用同一业务范围时，在 `locks` 声明。`fixtures.py locks --case <caseId>... <runDir>` 输出 `business:<domain>:<scope>`，写入执行任务的 `resources`，调度器据此互斥。
 
 ## 3. 计算值校准

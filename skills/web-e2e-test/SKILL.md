@@ -35,6 +35,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 - 每个角色实例/租户/worker/case 独立认证和 Context，可变资源按 runId+worker+attempt+caseId 隔离。同一用例的角色会话可同时保留，账号选择、生命周期及脱敏按 [多角色用例编排](../argus/references/multi-role.md)；角色会话不跨用例复用。
 - 优先用业务 API 创建 fixtures，创建成功即登记精确资源 ID。前置标为 `data` 的用例执行前按 [前置数据证据](../argus/references/contracts.md#前置数据证据) 取得记录 ID。
 - 测试级 fixture 管可变对象，worker 级只共享安全连接/只读资源。
+- 用现有数据还是专用造数，按 [现有数据与专用数据](../argus/references/contracts.md#前置数据证据) 判断；专用数据的名称带 runId 前缀。
 
 ## 4. 接收脚本与执行断言
 
@@ -43,6 +44,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 两阶段脚本生成时，执行用 `cases/execution-cases.json` 中已发布入口；人工评审与原始计划仍绑定不可变的 `cases/cases.json`。先按 [产物生命周期](../argus/references/lifecycle.md) 完成 bind 和 scripts 门禁，审批文件保持原样，由 bind 对齐 runner。
 
 - UI 断言验证真实行为；API 验证 HTTP、业务码、契约和后置状态。可组合 API 造数、UI 操作、API/授权只读 DB 核对。依据业务规则审查生成代码后执行，mock 依赖单独标注。
+- 验证「只改输入、不提交时列表保持原样、不发新查询」这类预期，用 `page.on('request')` 统计对应接口的请求次数没有增加，并比对操作前后的完整业务 ID 列表（虚拟滚动表格需滚动采集或取接口响应）。视口内可见的行会随滚动和虚拟列表回收变化，只作佐证。
 - 每条用例执行前判断是否需要 MySQL：需要时由主 Agent 按 [数据库核验规则](../argus/references/mysql.md) 调度独立 SQL agent 并汇总回执，业务 runner 只跑业务断言；不需要时不连数据库。
 - 多角色用例先核对 [步骤计划与依赖](../argus/references/multi-role.md#步骤计划与依赖) 与批准用例一致，完整链在一个 test/Playwright worker 内执行；等待前置业务状态，只并行经确认独立的批次。前置失败阻断后继，收齐已启动独立分支结果后汇总一个用例结果，必需断言全部完成才 passed。
 
@@ -50,7 +52,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 供页面探索子技能调用。先完成第 1–3 节的隔离、配置与授权检查，然后只操作浏览器并返回脱敏观察回执，脚本交接、业务执行和整套完成条件都不进入。计划、预算、共享地图和生成任务放行归探索协调者。
 
-- 定位优先 getByRole/getByLabel/getByTestId，其后稳定 CSS，XPath 兜底，按稳定性、唯一性和真实可用性验证候选。已验证候选定点查询，不为单个元素重拍整页 snapshot。按 frame/弹窗/容器限定结构读取，状态未变时共享同次结构证据。
+- 定位优先 getByRole/getByLabel/getByTestId，其后稳定 CSS，XPath 兜底，按稳定性、唯一性和真实可用性验证候选，途经页入口（如导航菜单项）同样验证；同名文字出现在标题、菜单等多处时限定所属容器。已验证候选定点查询，不为单个元素重拍整页 snapshot。按 frame/弹窗/容器限定结构读取，状态未变时共享同次结构证据。
 - 探索截图默认关闭，只在视觉断言、歧义或必要证据时启用，优先相关区域，全页截图写明理由。等待用目标元素/业务状态及 Playwright actionability，固定 sleep 和逐步 networkidle 都不用。
 - 导航、结构读取、locator 查询、截图分别计时，失败也记；每次调用用协调者按 allow 返回的剩余预算和 timeout 作真实超时。地图只存定位描述，不存 ElementHandle。
 - 执行时局部验证当前状态与必要定位器；定位错误按 [诊断契约](../argus/references/page-diagnostics.md) 分类后，向页面探索子技能提交定点补探请求。保留必需截图及首次失败 trace/screenshot。
