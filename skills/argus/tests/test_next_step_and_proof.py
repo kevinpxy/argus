@@ -208,7 +208,7 @@ class NextStepAndProofTest(unittest.TestCase):
         receipt = {"schemaVersion": 1, "runId": "r1", "status": "LOCAL_COMPLETED", "format": "csv",
                    "deliveryBugRows": 0, "deliveryRunRows": 1, "deliveryHashes": {}}
         for key, title, headers, rows in (
-            ("bugDelivery", "Bug列表", ["序号", "模块", "标题描述", "操作步骤", "证据（截图）", "期望", "实际结果", "优先级"], []),
+            ("bugDelivery", "Bug列表", ["优先级", "模块", "标题描述", "操作步骤", "证据（截图）", "期望"], []),
             ("summaryDelivery", "测试汇总表", ["测试功能概述", "用例数", "覆盖率", "通过率", "测试bug数", "未执行或失败的用例", "执行人", "执行时间"],
              [["测试", "1", "1 / 1 (100%)", "1 / 1 (100%)", "0", "无", "tester", "2026-11-27T00:00:00+00:00"]])):
             path = self.run_dir / "delivery" / f"20261127-测试-{title}.csv"

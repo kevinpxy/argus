@@ -112,8 +112,11 @@ class DeliveryNamesTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid run case counts"):
                 publish(config, data, delivery_date="20261105", feature_name="测试")
             data["summary"]["executedCount"] = 3
-            self.assertEqual(publish(config, data, delivery_date="20261105", feature_name="测试")["status"],
-                             "LOCAL_COMPLETED")
+            receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
+            self.assertEqual(receipt["status"], "LOCAL_COMPLETED")
+            with Path(receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
+                cell = next(csv.DictReader(stream))["未执行或失败的用例"]
+            self.assertEqual(cell, "TC-2（不稳定）\nTC-3（失败）\nTC-4（阻塞）\nTC-5（执行出错）")
 
     def test_named_project_requires_matching_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -163,6 +166,70 @@ class DeliveryNamesTest(unittest.TestCase):
             self.assertEqual(len(rows), 1)
             self.assertEqual(rows[0]["测试功能概述"], "审批意见")
             self.assertTrue((project / "tables" / "runs.csv").is_file())
+
+    def make_run(self, state, local_format):
+        project = state / "projects" / "app"
+        config = project / "runs" / "run" / "argus-model.json"
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
+            "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
+            "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": local_format}}}))
+        return project, config
+
+    def bug_data(self, evidence):
+        return {"schemaVersion": 1, "runId": "run", "summary": {
+            "status": "failed", "scope": "full", "coverage": {}, "p0": {}, "counts": {},
+            "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 1,
+            "executedCount": 1, "passedCount": 0, "incompleteCases": [{"caseId": "TC-1", "status": "failed"}],
+            "executor": "agent", "executedAt": "2026-11-05T12:00:00+08:00"},
+            "bugs": [{"schemaVersion": 1, "bugId": "BUG-1", "fingerprint": "b" * 64, "runId": "run",
+                      "caseIds": ["TC-1"], "title": "输入未截断", "severity": "high", "status": "open",
+                      "reproduction": ["打开页面"], "expected": "截断", "actual": "未截断",
+                      "evidence": evidence, "analysis": "待查", "priority": "P1"}]}
+
+    def test_xlsx_embeds_screenshots_and_puts_priority_first(self):
+        import struct, zlib
+        from zipfile import ZipFile
+        from openpyxl import load_workbook
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            _, config = self.make_run(state, "xlsx")
+            png = state / "shot.png"
+            raw = b"\x00\xff\x00\x00" * 1
+            chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+            png.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 2, 8, 2, 0, 0, 0))
+                            + chunk(b"IDAT", zlib.compress(raw * 2)) + chunk(b"IEND", b""))
+            receipt = publish(config, self.bug_data([str(png), "missing.png", "page.xml"]),
+                              delivery_date="20261105", feature_name="测试")
+            path = Path(receipt["bugDelivery"])
+            workbook = load_workbook(path)
+            sheet = workbook["Bug列表"]
+            self.assertEqual([c.value for c in sheet[1]], ["优先级", "模块", "标题描述", "操作步骤", "证据（截图）", "期望"])
+            self.assertEqual(sheet["A2"].value, "P1")
+            self.assertEqual(sheet["E2"].value, "missing.png", "能嵌入的截图不再以路径展示")
+            workbook.close()
+            with ZipFile(path) as archive:
+                self.assertEqual(sum(n.startswith("xl/media/") for n in archive.namelist()), 1)
+            self.assertEqual(publish(config, self.bug_data([str(png), "missing.png"]),
+                                     delivery_date="20261105", feature_name="测试")["status"], "LOCAL_COMPLETED")
+
+    def test_legacy_bug_table_header_migrates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            project, config = self.make_run(state, "csv")
+            tables = project / "tables"
+            tables.mkdir()
+            with (tables / "bugs.csv").open("w", encoding="utf-8-sig", newline="") as stream:
+                writer = csv.writer(stream)
+                writer.writerow(["序号", "模块", "标题描述", "操作步骤", "证据（截图）", "期望", "实际结果", "优先级"])
+                writer.writerow(["01", "", "旧缺陷", "步骤", "", "期望", "实际", "P0"])
+            (tables / "bugs.meta.json").write_text(json.dumps([{"fingerprint": "c" * 64, "number": "01",
+                "title": "旧缺陷", "runIds": "[]", "caseIds": "[]", "createdAt": "t", "firstSeenAt": "t"}]))
+            publish(config, self.bug_data(["screen.png"]), delivery_date="20261105", feature_name="测试")
+            with (tables / "bugs.csv").open(encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(list(rows[0]), ["优先级", "模块", "标题描述", "操作步骤", "证据（截图）", "期望"])
+            self.assertEqual([(r["优先级"], r["标题描述"]) for r in rows], [("P0", "旧缺陷"), ("P1", "输入未截断")])
 
 
 if __name__ == "__main__":

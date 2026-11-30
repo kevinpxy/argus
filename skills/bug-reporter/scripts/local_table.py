@@ -17,15 +17,19 @@ from datetime import datetime, timezone
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus" / "scripts"))
 from publication_config import resolve_publication
 
-BUG_COLUMNS = {"number": "序号", "module": "模块", "title": "标题描述",
-               "reproduction": "操作步骤", "evidence": "证据（截图）",
-               "expected": "期望", "actual": "实际结果", "priority": "优先级"}
+BUG_COLUMNS = {"priority": "优先级", "module": "模块", "title": "标题描述",
+               "reproduction": "操作步骤", "evidence": "证据（截图）", "expected": "期望"}
+# 旧版累计表含序号、实际结果列；读取时兼容，下次写入即迁移为新表头。
+LEGACY_BUG_HEADER = ["序号", "模块", "标题描述", "操作步骤", "证据（截图）", "期望", "实际结果", "优先级"]
+THUMBNAIL_HEIGHT = 240  # 截图在单元格内的显示高度（像素），原图分辨率保留在工作簿中
 RUN_COLUMNS = {"featureOverview": "测试功能概述", "caseCount": "用例数",
                "coverage": "覆盖率", "passRate": "通过率", "bugCount": "测试bug数",
                "incompleteCases": "未执行或失败的用例", "executor": "执行人",
                "executedAt": "执行时间"}
 # 这些状态的用例不计入已执行，其余（含 failed、flaky）都算已执行。
 UNEXECUTED = {"blocked", "skipped", "cancelled", "error"}
+STATUS_LABELS = {"failed": "失败", "flaky": "不稳定", "blocked": "阻塞", "skipped": "跳过",
+                 "cancelled": "取消", "error": "执行出错"}
 
 
 def cell(value):
@@ -43,7 +47,7 @@ def read_bugs(path, metadata_path):
     records = json.loads(metadata_path.read_text())
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream)
-        if reader.fieldnames != list(BUG_COLUMNS.values()):
+        if reader.fieldnames not in (list(BUG_COLUMNS.values()), LEGACY_BUG_HEADER):
             raise ValueError("existing table header differs; preserve and review instead of overwriting")
         rows = list(reader)
     if len(rows) != len(records):
@@ -52,7 +56,7 @@ def read_bugs(path, metadata_path):
     for record, row in zip(records, rows):
         if None in row or any(value is None for value in row.values()):
             raise ValueError("malformed existing CSV row")
-        if any(record[key] != row[BUG_COLUMNS[key]] for key in ("number",)):
+        if record["title"] != row[BUG_COLUMNS["title"]]:
             raise ValueError("bug rows were reordered or identifiers changed; preserve and review")
         fingerprint = record["fingerprint"]
         if not fingerprint or fingerprint in result:
@@ -165,16 +169,80 @@ def delivery_csv(path, columns, rows):
             raise ValueError("delivery readback mismatch")
 
 
+def image_size(data):
+    """Return (format, width, height) for PNG/JPEG bytes, or None for other formats."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+        return "png", int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+    if data[:2] == b"\xff\xd8":
+        index = 2
+        while index + 9 < len(data) and data[index] == 0xFF:
+            marker, length = data[index + 1], int.from_bytes(data[index + 2:index + 4], "big")
+            if marker in {0xC0, 0xC1, 0xC2}:
+                return ("jpeg", int.from_bytes(data[index + 7:index + 9], "big"),
+                        int.from_bytes(data[index + 5:index + 7], "big"))
+            index += 2 + length
+    return None
+
+
+def split_evidence(text):
+    """Split an evidence cell into embeddable screenshots and the paths left as text."""
+    images, remaining = [], []
+    for line in filter(None, text.split("\n")):
+        path = Path(line.removeprefix("'"))
+        info = image_size(path.read_bytes()) if path.is_file() else None
+        if info and all(info[1:]):
+            images.append((path.read_bytes(), *info))
+        else:
+            remaining.append(line)
+    return images, "\n".join(remaining)
+
+
+def bug_sheet_values(row, key):
+    value = split_evidence(row[key])[1] if key == "evidence" else row[key]
+    return value or None
+
+
 def check_workbook_content(path, bug_rows, summary_rows):
     from openpyxl import load_workbook
+    from zipfile import ZipFile
     workbook = load_workbook(path)
     try:
         for name, columns, rows in (("Bug列表", BUG_COLUMNS, bug_rows), ("测试汇总表", RUN_COLUMNS, summary_rows)):
-            expected = [list(columns.values()), *[[row[key] or None for key in columns] for row in rows]]
+            expected = [list(columns.values()), *[[bug_sheet_values(row, key) for key in columns] for row in rows]]
             if name not in workbook.sheetnames or [list(row) for row in workbook[name].values] != expected:
                 raise ValueError("workbook content differs; preserve and review")
     finally:
         workbook.close()
+    with ZipFile(path) as archive:
+        embedded = sum(name.startswith("xl/media/") for name in archive.namelist())
+    if embedded != sum(len(split_evidence(row["evidence"])[0]) for row in bug_rows):
+        raise ValueError("workbook screenshots differ; preserve and review")
+
+
+def embed_screenshots(sheet, column, row_index, images):
+    """Place screenshots side by side inside one cell without requiring Pillow."""
+    from openpyxl.drawing.image import Image
+    from openpyxl.drawing.spreadsheet_drawing import AnchorMarker, OneCellAnchor
+    from openpyxl.drawing.xdr import XDRPositiveSize2D
+    from openpyxl.utils.units import pixels_to_EMU
+
+    class RawImage(Image):
+        def __init__(self, data, image_format, width, height):
+            self.ref, self.format, self.width, self.height = data, image_format, width, height
+
+        def _data(self):
+            return self.ref
+
+    offset = 4
+    for data, image_format, width, height in images:
+        shown = (max(1, round(width * THUMBNAIL_HEIGHT / height)), THUMBNAIL_HEIGHT)
+        image = RawImage(data, image_format, *shown)
+        image.anchor = OneCellAnchor(
+            _from=AnchorMarker(col=column - 1, colOff=pixels_to_EMU(offset), row=row_index - 1, rowOff=pixels_to_EMU(4)),
+            ext=XDRPositiveSize2D(pixels_to_EMU(shown[0]), pixels_to_EMU(shown[1])))
+        sheet.add_image(image)
+        offset += shown[0] + 4
+    return offset
 
 
 def delivery_xlsx(path, bug_rows, summary_rows):
@@ -195,7 +263,16 @@ def delivery_xlsx(path, bug_rows, summary_rows):
         if columns == BUG_COLUMNS:
             validation = DataValidation(type="list", formula1='"P0,P1,P2,P3"', allow_blank=True)
             sheet.add_data_validation(validation)
-            validation.add("H2:H1048576")
+            validation.add("A2:A1048576")
+            evidence_column = list(columns).index("evidence") + 1
+            widest = 0
+            for row_index, row in enumerate(rows, start=2):
+                images, remaining = split_evidence(row["evidence"])
+                sheet.cell(row_index, evidence_column).value = remaining or None
+                if images:
+                    widest = max(widest, embed_screenshots(sheet, evidence_column, row_index, images))
+                    sheet.row_dimensions[row_index].height = (THUMBNAIL_HEIGHT + 8) * 0.75
+            sheet.column_dimensions[sheet.cell(1, evidence_column).column_letter].width = max(24, widest / 7 + 1)
         sheet.freeze_panes = "A2"
     fd, temporary = tempfile.mkstemp(suffix=".xlsx", dir=path.parent)
     os.close(fd)
@@ -249,7 +326,7 @@ def validate_receipt(receipt, run_config, local_format=None):
                 rows = list(sheet.values)
                 if columns == BUG_COLUMNS and not any(
                         rule.type == "list" and rule.formula1 == '"P0,P1,P2,P3"'
-                        and "H2" in rule.sqref for rule in sheet.data_validations.dataValidation):
+                        and "A2" in rule.sqref for rule in sheet.data_validations.dataValidation):
                     raise ValueError("missing priority dropdown")
                 if any(not sheet.column_dimensions[column[0].column_letter].width for column in sheet.columns):
                     raise ValueError("missing column widths")
@@ -370,7 +447,6 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
             item["actual"] = cell(bug["actual"])
             item["notes"] = cell(bug.get("notes", {"actual": bug["actual"], "analysis": bug["analysis"]}))
             item["createdAt"] = previous["createdAt"] if previous else cell(bug.get("createdAt", bug.get("firstSeenAt", now)))
-            item["number"] = previous["number"] if previous else f"{len(existing) + 1:02d}"
             for key in BUG_COLUMNS:
                 item.setdefault(key, "")
             run_ids = json.loads(previous["runIds"]) if previous else []
@@ -390,7 +466,7 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
         runs[run_id] = {"runId": run_id, "featureOverview": cell(summary["featureOverview"]),
                         "caseCount": str(planned), "coverage": ratio(executed, planned),
                         "passRate": ratio(passed, executed), "bugCount": str(len(bugs)),
-                        "incompleteCases": cell("\n".join(f'{item["caseId"]}（{item["status"]}）' for item in incomplete) or "无"),
+                        "incompleteCases": cell("\n".join(f'{item["caseId"]}（{STATUS_LABELS.get(item["status"], item["status"])}）' for item in incomplete) or "无"),
                         "executor": cell(summary["executor"]), "executedAt": cell(summary["executedAt"]),
                         "summary": summary}
         write_bugs(bug_path, metadata_path, existing)

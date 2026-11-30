@@ -38,21 +38,21 @@ auto 只在已验证能力中选路由，各宿主预装的适配器不同。优
 
 ## 新建、复用、导入
 
-**Bug 明细**列头及顺序固定为：序号、模块、标题描述、操作步骤、证据（截图）、期望、实际结果、优先级。
+**Bug 明细**列头及顺序固定为：优先级、模块、标题描述、操作步骤、证据（截图）、期望。
 
-- 序号按表内新增顺序显示 01、02，重复缺陷保留原序号；内部 Bug ID 和指纹继续用于追溯。
-- 标题简洁描述问题；操作步骤分行，包含复现所需前置条件。证据列只放可打开的截图附件或图片链接，XML、日志等留在内部证据。
+- 标题直接写出实际问题，实际结果、内部 Bug ID 和指纹留在内部记录用于追溯。操作步骤分行，包含复现所需前置条件。
+- 证据列直接展示截图：在线表用附件或图片字段上传截图，读回确认单元格显示缩略图且点击可放大预览；本地 Excel 由脚本把截图嵌入单元格。无法嵌入的截图才写路径，XML、日志等留在内部证据。
 - 优先级用单选下拉 P0、P1、P2、P3，复用现有表时保留其已确认的选项和人工选择。
 - 列宽适度固定，长内容自动换行，行高随内容调整，保存后检查实际展示。
 - 新建在线表格命名 `YYYYMMDD-功能名称`，功能名称取本次测试范围的简短名称。指纹、运行/用例关联、环境和状态放内部记录或测试汇总。
 
 **测试汇总**列头及顺序固定为：测试功能概述、用例数、覆盖率、通过率、测试bug数、未执行或失败的用例、执行人、执行时间。每个 run 一行，runId、门禁和完整 JSON 事实留在内部回执。
 
-- 功能概述写本次测试的功能、范围及 full/partial，只写业务测试。
+- 功能概述用一句业务语言写本次测试的功能和范围，只写业务测试。范围不完整时用大白话说明哪些没测及原因，如「品牌查重（APP端）44 条用例，4 条因无法抓取网络请求未执行」；partial、用例标签、断言表达式等内部术语留在报告里。
 - 用例数是本次范围内计划执行的唯一用例数。已执行数由脚本按未通过用例的状态校验（blocked、skipped、cancelled、error 不计）；所有必需矩阵都 passed 才算通过，重试不重复计数。
 - 覆盖率显示“已执行用例数 / 用例数 (百分比)”，通过率显示“通过用例数 / 已执行用例数 (百分比)”，如 `9 / 10 (90%)`；分母为 0 时显示 `0 / 0 (N/A)`。
 - 测试bug数是本次运行确认的唯一产品缺陷数，按指纹去重，只计本 run，没有写 0。
-- 未执行或失败的用例列出所有未通过用例 ID 及状态（flaky、error、blocked、skipped、cancelled 等），没有写“无”。
+- 未执行或失败的用例列出所有未通过用例 ID 及中文状态，如 `TC-023（阻塞）`，中文名取 `scripts/local_table.py` 的 `STATUS_LABELS`；没有写“无”。
 - 字段类型：用例数和测试bug数为整数列，两项比率为文本列，未执行或失败的用例为多行文本列，执行人为平台单人选择器（本次实际执行身份），执行时间为日期时间列（本次运行完成时间）。
 
 create：确认平台、授权空间和功能名称，按上述列头、顺序及字段类型创建 Bug 明细/测试汇总两表；保存真实链接，首条写入后读回列头、顺序、字段类型、选项、比率数值与内容。
@@ -79,7 +79,7 @@ python3 <本Skill>/scripts/local_table.py --run-config <runConfigPath> --input <
 
 输入含 schemaVersion=1、runId、bugs（共享 Bug 契约数组，零缺陷传空数组）、summary。summary 保留 status、scope、coverage、p0、counts、cleanup、limitations，并提供 featureOverview、caseCount、executedCount、passedCount、incompleteCases（每项含 caseId、status）、executor、executedAt（带时区的 ISO 时间）。三个计数来自冻结用例与最终运行结果。计数关系、表头、去重、锁、BOM、公式注入防护和读回由脚本检查，报错时按信息修正输入；表头被改动时脚本保留原表并报告，迁移另行核对数据。
 
-- 累计数据在本机项目目录 tables/bugs.csv、tables/runs.csv，私有索引在同目录 bugs.meta.json、runs.meta.json。跨 run 同指纹更新原行，保留原编号、创建时间和人工优先级。
+- 累计数据在本机项目目录 tables/bugs.csv、tables/runs.csv，私有索引在同目录 bugs.meta.json、runs.meta.json。跨 run 同指纹更新原行，保留创建时间和人工优先级。
 - 按 `bugPublisher.localFormat` 交付一种格式。CSV 的 Bug 明细和汇总各一份；Excel 使用 openpyxl，两个工作表在同一份工作簿。本地文件按[报告命名规则](../../argus/references/report.md#命名)命名。交付路径取 `local-publish.json` 的 `bugDelivery` 和 `summaryDelivery`。
 - 中断后用原输入重试。已有工作簿如有人工修改，保留原件并核对。脚本返回 `LOCAL_COMPLETED` 表示所选本地格式已读回；doctor 的 `LOCAL_NOT_VERIFIED` 表示尚待验证。
 - 复用本 run 的格式。历史 run 回退本地且仍缺格式时，记录用户单选结果到 `manifest.publication.localFormat`。仅在用户已接受本次回退时传 `--fallback-approved`。
