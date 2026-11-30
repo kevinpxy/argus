@@ -11,7 +11,7 @@
 - **工具复用。** 流程工具跨 run 复用各 Skill 的 `scripts/`；业务用例、项目专用测试代码和模型回执按本次事实生成。历史 run 里硬编码项目的脚本只作参考。
 - **格式。** 持久化对象带 `schemaVersion: 1`，私有目标配置见 [JSON Schema](schemas.json)，用例、结果和门禁格式以 `case_contract.py`、`phase_gate.py` 为准。ID 在项目内稳定唯一，关联 ID 必须存在。JSON 是事实来源，状态不从自然语言报告反推。
 
-**状态词表。** 优先级 P0/P1/P2/P3；suite 为 ui/api/performance/security，缺省 ui。执行状态 passed/failed/error/blocked/skipped/flaky/cancelled：基础设施失败 error，前置缺失 blocked，首次失败重试成功 flaky。passed 需要实际断言通过，截图只是证据；已批准的视觉断言由 vision 角色核验，与业务断言共同决定 passed，vision 不可用或与业务证据冲突时保持未解决。移动端主动观察发现的其他异常按[缺陷归因](../../bug-reporter/SKILL.md#1-分类并复现失败)单列。工具状态 READY/BLOCKED/UNSUPPORTED/SKIPPED，门禁 PASSED/BLOCKED/N/A，三套各用各的。用例没有逐条审查状态，批准只来自人工用例评审门禁。
+**状态词表。** 优先级 P0/P1/P2/P3；suite 为 ui/api/performance/security，缺省 ui。执行状态 passed/failed/error/blocked/skipped/flaky/cancelled：基础设施失败 error，前置缺失 blocked，同一脚本先失败后重跑通过 flaky；失败只因测试脚本，修复脚本后计划断言全部通过记 passed。passed 需要实际断言通过，截图只是证据；已批准的视觉断言由 vision 角色核验，与业务断言共同决定 passed，vision 不可用或与业务证据冲突时保持未解决。移动端主动观察发现的其他异常按[缺陷归因](../../bug-reporter/SKILL.md#1-分类并复现失败)单列。工具状态 READY/BLOCKED/UNSUPPORTED/SKIPPED，门禁 PASSED/BLOCKED/N/A，三套各用各的。用例没有逐条审查状态，批准只来自人工用例评审门禁。
 
 ## 前置数据证据
 

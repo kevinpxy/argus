@@ -176,10 +176,13 @@ def interaction_review_gaps(run_dir, raw, *, bug_fingerprints=None, report_text=
     return gaps
 
 
-def final_status(outcomes):
-    last = outcomes[-1]
-    if last == "passed" and any(o in ("failed", "error") for o in outcomes):
-        return "flaky"
+def final_status(tests):
+    """先失败后通过：失败的脚本版本均未出现在最后通过的版本中，算脚本修复后通过（passed），否则 flaky。"""
+    last = tests[-1]["outcome"]
+    failed = [t.get("scriptHash") for t in tests if t["outcome"] in ("failed", "error")]
+    if last == "passed" and failed:
+        final = tests[-1].get("scriptHash")
+        return "passed" if final and all(h and h != final for h in failed) else "flaky"
     return last
 
 
@@ -260,7 +263,7 @@ def appium_result_gaps(raw, items, required_checks=None) -> list[str]:
         raw_tests = attempts.get(case_id, [])
         if hashes != [digest(test) for test in raw_tests]:
             gaps.append(f"{case_id}: attempts 与 appium-results.json 记录不一致")
-        elif raw_tests and item.get("status") != final_status([test["outcome"] for test in raw_tests]):
+        elif raw_tests and item.get("status") != final_status(raw_tests):
             gaps.append(f"{case_id}: 汇总状态与真机 attempt 结果不一致")
     missing = sorted(set(attempts) - {item.get("caseId") for item in items})
     if missing:
@@ -751,7 +754,8 @@ class Gate:
         for item in items:
             status = item.get("status")
             case_id = item.get("caseId") or "<no-id>"
-            if status in {"failed", "error", "flaky"}:
+            if status in {"failed", "error", "flaky"} or any(
+                    a.get("status") in {"failed", "error"} for a in item.get("attempts") or []):
                 ref = item.get("diagnosisRef")
                 if not ref:
                     missing.append(f"{case_id}: 无 diagnosisRef")

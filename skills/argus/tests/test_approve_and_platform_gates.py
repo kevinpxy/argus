@@ -176,6 +176,20 @@ class PlatformGateTest(unittest.TestCase):
         raw["runs"][0]["tests"].pop()
         write(self.run / "evidence/appium-results.json", raw)
         self.assertEqual(gaps(self.run, "execution"), ["C1: attempts 与 appium-results.json 记录不一致"])
+        failed = {**record, "outcome": "failed", "scriptHash": "a"}
+        repaired = {**record, "scriptHash": "b"}
+        write(self.run / "evidence/appium-results.json", {"schemaVersion": 1, "runs": [
+            {"startedAt": "t", "tests": [failed]}, {"startedAt": "t2", "tests": [repaired]}]})
+        attempts = [{"status": "failed", "resultHash": phase_gate.digest(failed)},
+                    {"status": "passed", "resultHash": phase_gate.digest(repaired)}]
+        write(self.run / "results.json", [{"caseId": "C1", "status": "passed", "attempts": attempts}])
+        self.assertEqual(gaps(self.run, "execution"), ["执行事实缺口：C1: 无 diagnosisRef"])
+        write(self.run / "evidence/diagnosis/C1-1.md", {})
+        write(self.run / "results.json", [{"caseId": "C1", "status": "passed", "attempts": attempts,
+                                           "diagnosisRef": "evidence/diagnosis/C1-1.md"}])
+        self.assertEqual(gaps(self.run, "execution"), [])
+        write(self.run / "results.json", [{"caseId": "C1", "status": "passed",
+                                           "attempts": [{"resultHash": phase_gate.digest(record)}]}])
         write(self.run / "evidence/appium-results.json", {"schemaVersion": 1, "runs": [{"startedAt": "t", "tests": [record]}]})
         self.manifest(["web", "mobile"], execution={"retries": 0})
         web_gaps = gaps(self.run, "execution")

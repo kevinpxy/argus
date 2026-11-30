@@ -86,7 +86,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 完成条件
 
-- 批准范围内的用例有真实断言；失败证据完整，重试成功仍记 flaky，矩阵完整且无污染。只执行外部用例时结论限于该基线，保留关联缺口与 partial 状态。
+- 批准范围内的用例有真实断言；失败证据完整，状态按[文件与状态](../argus/references/contracts.md#文件与状态)判定，矩阵完整且无污染。只执行外部用例时结论限于该基线，保留关联缺口与 partial 状态。
 - Git 状态与仓库生成文件没有本次带来的变化。
 - execution 门禁通过后按[执行后的 Bug 与汇总交付](../argus/references/workflows.md#按终点交付)继续，独立调用也以 report 门禁通过为交付完成条件。
 - 未执行或发布未完成的部分明确标为阻断。

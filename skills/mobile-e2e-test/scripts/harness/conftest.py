@@ -5,6 +5,7 @@ Options: --mobile-private <file> --device <deviceId> [--binding <claim binding j
 """
 import base64
 from datetime import datetime, timezone
+import hashlib
 import importlib
 import json
 import os
@@ -50,9 +51,18 @@ def pytest_addoption(parser):
     group.addoption("--discover-out", help="write [{caseId, automationRef}] and stop after collection")
 
 
+def script_hash():
+    """Fingerprint of tests/ (specs and helpers); a failure followed by a pass under a new hash is a script repair."""
+    digest = hashlib.sha256()
+    for path in sorted(p for p in (HARNESS / "tests").rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+        digest.update(path.relative_to(HARNESS).as_posix().encode() + b"\0" + path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
 def pytest_configure(config):
     config.argus_tests = {}
     config.argus_started = now()
+    config.argus_script_hash = script_hash()
 
 
 def pytest_collection_modifyitems(session, config, items):
@@ -277,7 +287,7 @@ def pytest_runtest_makereport(item, call):
     report = (yield).get_result()
     record = item.config.argus_tests.setdefault(item.nodeid, {
         "caseId": item.get_closest_marker("case").args[0], "nodeId": item.nodeid,
-        "startedAt": now(), "outcome": "passed", "durationMs": 0})
+        "startedAt": now(), "outcome": "passed", "durationMs": 0, "scriptHash": item.config.argus_script_hash})
     driver_fixture = getattr(item._request, "_fixture_defs", {}).get("driver")
     cached = getattr(driver_fixture, "cached_result", None)
     record["uiDriverUsed"] = (record.get("uiDriverUsed", False) or getattr(item, "argus_ui_driver_used", False)

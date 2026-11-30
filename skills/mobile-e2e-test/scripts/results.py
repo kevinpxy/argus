@@ -28,7 +28,7 @@ def convert(raw):
         attempts = [{"attempt": n, "status": t["outcome"], "resultHash": digest(t),
                      "startedAt": t.get("startedAt"), "durationMs": t.get("durationMs")}
                     for n, t in enumerate(tests, 1)]
-        item = {"caseId": case_id, "status": final_status([t["outcome"] for t in tests]), "attempts": attempts}
+        item = {"caseId": case_id, "status": final_status(tests), "attempts": attempts}
         failed = next((a["attempt"] for a in attempts if a["status"] in ("failed", "error")), None)
         if failed:
             item["diagnosisRef"] = f"evidence/diagnosis/{case_id}-{failed}.md"

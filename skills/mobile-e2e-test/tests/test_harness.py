@@ -164,9 +164,15 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(tests["C-1"]["nodeId"], "tests/test_sample.py::test_passes")
         self.assertTrue(all(test["uiDriverUsed"] is False for test in tests.values()))
 
+        first_hash = tests["C-1"]["scriptHash"]
+        self.assertEqual({test["scriptHash"] for test in tests.values()}, {first_hash})
+
+        with (self.harness / "tests/test_sample.py").open("a") as spec:
+            spec.write("\n# locator repaired\n")
         run("-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_sample.py::test_fails", cwd=self.harness)
         raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
         self.assertEqual(len(raw["runs"]), 2)
+        self.assertNotEqual(raw["runs"][1]["tests"][0]["scriptHash"], first_hash)
 
     def test_targeted_retry_checks_all_published_specs_and_helpers_before_fixtures(self):
         files = ("test_sample.py", "test_other.py", "app_login.py")
@@ -564,6 +570,22 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(converted["C-3"]["status"], "blocked")
         self.assertEqual(converted["C-3"]["blockedReason"], "missing capability: x")
         self.assertNotIn("diagnosisRef", converted["C-1"])
+
+    def test_failure_fixed_by_script_repair_counts_as_passed(self):
+        def test(outcome, script):
+            return {"caseId": "C-9", "nodeId": "tests/t.py::C-9", "outcome": outcome, "durationMs": 5,
+                    "startedAt": "2026-11-26T00:00:00+00:00", "scriptHash": script}
+        def status(*attempts):
+            raw = {"schemaVersion": 1, "runner": "pytest-appium", "runs": [
+                {"startedAt": "t", "finishedAt": "t", "tests": [test(o, h)]} for o, h in attempts]}
+            return results.convert(raw)[0]
+
+        repaired = status(("failed", "a"), ("failed", "b"), ("passed", "c"))
+        self.assertEqual(repaired["status"], "passed")
+        self.assertEqual(repaired["diagnosisRef"], "evidence/diagnosis/C-9-1.md")
+        self.assertEqual(status(("failed", "a"), ("passed", "a"))["status"], "flaky")
+        self.assertEqual(status(("failed", "a"), ("failed", "c"), ("passed", "c"))["status"], "flaky")
+        self.assertEqual(status(("failed", None), ("passed", "c"))["status"], "flaky")
 
     def test_cli_writes_results_json(self):
         with tempfile.TemporaryDirectory() as tmp:
