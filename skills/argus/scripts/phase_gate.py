@@ -1086,6 +1086,27 @@ class Gate:
             items = results if isinstance(results, list) else (results or {}).get("results") or []
             self.gaps.extend(failed_case_report_gaps(items, text))
         self._unpublished_scripts()
+        self._runtime_cleanup()
+
+    def _runtime_cleanup(self) -> None:
+        leftovers = []
+        for rel, label in (
+            ("evidence/appium/server.json", "Appium Server 未停止"),
+            ("evidence/network/proxy.json", "网络代理 mitmdump 未停止"),
+            ("evidence/network/device-proxy.json", "设备网络代理未恢复"),
+            ("evidence/network/current-case", "运行临时标记未清理"),
+        ):
+            if (self.run_dir / rel).exists():
+                leftovers.append(f"{label}（{rel}）")
+        wda_dir = self.run_dir / "evidence/wda"
+        if wda_dir.is_dir():
+            for path in sorted(wda_dir.glob("*.json")):
+                leftovers.append(f"iOS WDA 未停止（evidence/wda/{path.name}）")
+        self.need(
+            not leftovers,
+            "移动端运行服务或临时文件尚未释放：" + "；".join(leftovers)
+            + "；请先运行 mobile-e2e-test/scripts/cleanup.py 停止服务并清理临时文件",
+        )
 
     def _unpublished_scripts(self) -> None:
         from lifecycle import unpublished_specs

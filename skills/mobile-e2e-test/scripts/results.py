@@ -53,12 +53,14 @@ if __name__ == "__main__":
     for item in items:
         statuses[item["status"]] = statuses.get(item["status"], 0) + 1
     argus_gate = Path(__file__).resolve().parents[2] / "argus/scripts/phase_gate.py"
+    cleanup_script = Path(__file__).resolve().parent / "cleanup.py"
     print(json.dumps({
         "status": "WRITTEN",
         "counts": statuses,
         "nextSteps": [
             f"python3 {argus_gate} {run_dir} --phase execution",
             f"按 bug-reporter 交付并读回 Bug 列表与测试汇总表，再运行 python3 {argus_gate} {run_dir} --phase delivery",
+            f"python3 {cleanup_script} {run_dir}（停止 Appium/WDA/代理并释放运行临时文件）",
             f"更新执行结果表并写 report.md，再运行 python3 {argus_gate} {run_dir} --phase report",
         ],
     }, ensure_ascii=False))

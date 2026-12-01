@@ -80,8 +80,8 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 ## 8. 报告与清理
 
-1. 按 [报告要求](references/report.md) 更新执行结果表并写 report.md，阶段耗时取 `timing.py <runDir> summary`，然后运行 `phase_gate.py --phase report`。
-2. 用 [产物生命周期](references/lifecycle.md) 的清理入口清掉临时浏览器 profile、认证状态和缓存。报告、证据和恢复材料不清理。
+1. 移动端 run 先按 [启动与运行](../mobile-e2e-test/references/harness.md#启动与运行) 运行 `cleanup.py`，再按 [报告要求](references/report.md) 更新执行结果表并写 report.md，阶段耗时取 `timing.py <runDir> summary`，最后运行 `phase_gate.py --phase report`。
+2. 用 [产物生命周期](references/lifecycle.md) 的清理入口清掉临时浏览器 profile、认证状态和缓存。报告、证据和恢复材料保留原样。
 3. 有源码仓库时核对工作区（含未跟踪文件与 `.gitignore` 忽略目录）无本次新增或修改。
 
 完成标准是 report 门禁 PASSED 且表格读回成功。只完成脚本或只完成部分阶段时，如实报告「该阶段完成、业务测试未执行」或 partial。

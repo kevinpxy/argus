@@ -202,6 +202,26 @@ class NextStepAndProofTest(unittest.TestCase):
         self.local_delivery()
         self.assertEqual(self.report_gaps(), [], "未计时不阻断报告，但必须完成所选交付")
 
+    def test_report_gate_blocks_unstopped_mobile_services_and_runtime_temp_marker(self):
+        write(self.run_dir / "report.md", "计划 执行 通过 门禁 耗时：unknown")
+        self.local_delivery()
+        self.assertEqual(self.report_gaps(), [])
+        for rel, token in (
+            ("evidence/appium/server.json", "Appium Server 未停止"),
+            ("evidence/wda/IOS-UDID.json", "iOS WDA 未停止"),
+            ("evidence/network/proxy.json", "mitmdump 未停止"),
+            ("evidence/network/device-proxy.json", "设备网络代理未恢复"),
+            ("evidence/network/current-case", "运行临时标记未清理"),
+        ):
+            with self.subTest(rel=rel):
+                path = self.run_dir / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("{}" if rel.endswith(".json") else "")
+                gaps = self.report_gaps()
+                self.assertTrue(any(token in g and "cleanup.py" in g for g in gaps), gaps)
+                path.unlink()
+        self.assertEqual(self.report_gaps(), [])
+
     def local_delivery(self, mode="local", bugs=None):
         write(self.run_dir / "manifest.json", {"runId": "r1", "bugs": bugs or []})
         write(self.run_dir / "argus-model.json", {"schemaVersion": 1, "runId": "r1",

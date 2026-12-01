@@ -403,7 +403,8 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     terminalreporter.write_line(f"1. 汇总执行事实：python3 {mobile_dir}/results.py {RUN}")
     terminalreporter.write_line(f"2. 执行门禁：python3 {argus_dir}/phase_gate.py {RUN} --phase execution")
     terminalreporter.write_line(f"3. 交付 Bug 列表与测试汇总表（bug-reporter），再运行 --phase delivery")
-    terminalreporter.write_line(f"4. 更新执行结果表并写 report.md，再运行 --phase report")
+    terminalreporter.write_line(f"4. 停止服务并释放临时文件：python3 {mobile_dir}/cleanup.py {RUN}")
+    terminalreporter.write_line(f"5. 更新执行结果表并写 report.md，再运行 --phase report")
 
 
 def write_json(path, payload):

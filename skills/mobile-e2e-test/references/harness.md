@@ -52,13 +52,11 @@ python3 <this-skill>/scripts/netproxy.py start <projectDir>/mobile-private.json 
 python3 <this-skill>/scripts/devicenet.py set-proxy <projectDir>/mobile-private.json <runDir> --device <deviceId> --user-consented
 cd <runDir>/harness && <runDir>/.venv/bin/python -m pytest --mobile-private <projectDir>/mobile-private.json \
     --device <deviceId> --binding <binding.json> [--permissions manual]
-# 结束时按逆序清理（异常路径同样执行）：
-python3 <this-skill>/scripts/devicenet.py clear-proxy <projectDir>/mobile-private.json <runDir> --device <deviceId> --user-consented
-python3 <this-skill>/scripts/netproxy.py stop <runDir>
-python3 <this-skill>/scripts/wda.py stop <runDir> --device <deviceId>
-python3 <this-skill>/scripts/appium_server.py stop <runDir>
+# 结束时按逆序停止服务并释放运行临时文件（Android 与 iOS 通用，异常路径同样执行）：
+python3 <this-skill>/scripts/cleanup.py <runDir> [--config <projectDir>/mobile-private.json --user-consented]
 ```
 
+- 清理项与服务停止以 `cleanup.py` 及 `report` 门禁输出为准；iOS Xcode 模式的外部 `derivedDataPath` 跨 run 保留复用，避免重复编译 WDA。
 - `wda.py start` 返回 BLOCKED 时按其 `hints` 与 `logRef` 排查；会重启设备或改设备设置的步骤（如开启开发者模式）先征得用户同意。
 - 已有 Appium 服务会被复用并保持运行。服务日志在 `evidence/appium/server.log`，代理日志在 `evidence/network/proxy.log`。
 - 每次 pytest 调用在 `evidence/appium-results.json` 追加一轮记录；重跑失败用例即为新 attempt。

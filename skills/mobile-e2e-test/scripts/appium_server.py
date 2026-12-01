@@ -19,27 +19,86 @@ import subprocess
 import sys
 import time
 from urllib.parse import urlparse
-from urllib.request import urlopen
+from urllib.request import ProxyHandler, build_opener, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
 from common import write_json_atomic  # noqa: E402
 
 STATE = "evidence/appium/server.json"
 LOG = "evidence/appium/server.log"
+LOCAL_OPENER = build_opener(ProxyHandler({}))
 
 
 def ready(url):
     try:
-        with urlopen(url.rstrip("/") + "/status", timeout=2) as response:
+        opener = LOCAL_OPENER.open if urlparse(url).hostname in ("127.0.0.1", "localhost", "::1") else urlopen
+        with opener(url.rstrip("/") + "/status", timeout=2) as response:
             return response.status == 200
     except OSError:
         return False
 
 
+def _reap(pid):
+    try:
+        waited, _ = os.waitpid(pid, os.WNOHANG)
+        return waited == pid
+    except ChildProcessError:
+        return False
+
+
+def pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if _reap(pid):
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+
+
+def _signal_group(pid, sig):
+    for fn in (os.killpg, os.kill):
+        try:
+            fn(pid, sig)
+            return
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            continue
+
+
+def terminate_pids(pids, *, timeout=10.0, check_ready=None):
+    valid = [pid for pid in pids if isinstance(pid, int) and pid > 0]
+    for pid in valid:
+        _signal_group(pid, signal.SIGTERM)
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and (any(pid_alive(p) for p in valid) or (check_ready and check_ready())):
+        time.sleep(0.2)
+    alive = [pid for pid in valid if pid_alive(pid)]
+    if alive:
+        for pid in alive:
+            _signal_group(pid, signal.SIGKILL)
+        kill_deadline = time.monotonic() + 2.0
+        while time.monotonic() < kill_deadline and any(pid_alive(p) for p in alive):
+            time.sleep(0.1)
+        alive = [pid for pid in alive if pid_alive(pid)]
+    still_ready = bool(check_ready and check_ready())
+    return alive, still_ready
+
+
 def start(args):
     url = json.loads(args.config.read_text())["appium"]["serverUrl"]
+    state_path = args.run_dir / STATE
     if ready(url):
         return 0, {"status": "REUSED", "serverUrl": url}
+    if state_path.is_file():
+        old = json.loads(state_path.read_text())
+        if not pid_alive(old.get("pid")):
+            state_path.unlink(missing_ok=True)
     binary = shutil.which(args.appium) or (args.appium if Path(args.appium).is_file() else None)
     if not binary:
         return 2, {"status": "BLOCKED", "reason": "appium not found; install it with user consent (references/appium.md)"}
@@ -54,28 +113,33 @@ def start(args):
         time.sleep(0.3)
     if process.poll() is not None or not ready(url):
         if process.poll() is None:
-            process.terminate()
-            process.wait(10)
+            terminate_pids([process.pid], timeout=5.0)
         return 2, {"status": "BLOCKED", "reason": "appium server did not become ready", "logRef": LOG}
-    write_json_atomic(args.run_dir / STATE, {"pid": process.pid, "serverUrl": url, "logRef": LOG,
-                                             "startedAt": datetime.now(timezone.utc).isoformat()})
+    write_json_atomic(state_path, {"pid": process.pid, "serverUrl": url, "logRef": LOG,
+                                   "startedAt": datetime.now(timezone.utc).isoformat()})
     return 0, {"status": "STARTED", "serverUrl": url, "logRef": LOG}
 
 
-def stop(args):
-    state_path = args.run_dir / STATE
+def stop_server(run_dir, *, timeout=10.0, check_ready=ready):
+    state_path = Path(run_dir) / STATE
     if not state_path.is_file():
         return 0, {"status": "NOT_RUNNING"}
     state = json.loads(state_path.read_text())
-    try:
-        os.killpg(state["pid"], signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and ready(state["serverUrl"]):
-        time.sleep(0.2)
-    state_path.unlink()
-    return 0, {"status": "STOPPED", "logRef": state["logRef"]}
+    alive, still_ready = terminate_pids(
+        [state.get("pid")], timeout=timeout, check_ready=lambda: check_ready(state["serverUrl"]),
+    )
+    if alive:
+        return 2, {"status": "BLOCKED", "reason": f"appium server pid(s) still running: {alive}",
+                   "logRef": state.get("logRef", LOG)}
+    if still_ready:
+        return 2, {"status": "BLOCKED", "reason": f"appium server still responding at {state['serverUrl']}",
+                   "logRef": state.get("logRef", LOG)}
+    state_path.unlink(missing_ok=True)
+    return 0, {"status": "STOPPED", "logRef": state.get("logRef", LOG)}
+
+
+def stop(args):
+    return stop_server(args.run_dir, timeout=args.timeout)
 
 
 def main():
@@ -88,6 +152,7 @@ def main():
     begin.add_argument("--timeout", type=float, default=60)
     end = sub.add_parser("stop")
     end.add_argument("run_dir", type=Path)
+    end.add_argument("--timeout", type=float, default=10.0)
     args = parser.parse_args()
     code, report = (start if args.command == "start" else stop)(args)
     print(json.dumps(report, ensure_ascii=False))

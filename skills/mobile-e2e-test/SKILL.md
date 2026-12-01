@@ -79,7 +79,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 
 - 复现失败并归类为产品、环境、数据、测试、flaky 或未知。证据选择、修复上限和运行指标按 [页面探索与失败诊断](../argus/references/page-diagnostics.md)。
 - 需要改代码或新测试包时只记录缺陷/缺口，等用户提供新包后复测。
-- 只清理已登记的资源并回读清理结果，关闭 Appium/WDA 会话，释放设备。恢复执行时先检查遗留资源再操作。
+- 只清理已登记的业务资源并回读清理结果，按 [启动与运行](references/harness.md#启动与运行) 运行 `cleanup.py` 确认退出后再释放设备。恢复执行时先检查遗留资源再操作。
 
 ## 8. 核对结果与交付
 
