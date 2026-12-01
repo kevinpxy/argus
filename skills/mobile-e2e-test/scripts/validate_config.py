@@ -13,10 +13,11 @@ TOP = {"schemaVersion", "appium", "targets", "service", "proxy", "accounts", "ac
 COMMON = {"platform", "deviceId", "appId", "appPath", "virtualDevice", "credentialsRef"}
 PLATFORM_FIELDS = {
     "android": {"required": ("systemPort",), "optional": ("chromedriverPort", "mjpegServerPort")},
-    "ios": {"required": ("wdaLocalPort", "derivedDataPath"), "optional": ("mjpegServerPort",),
+    "ios": {"required": ("wdaLocalPort", "derivedDataPath"), "optional": ("mjpegServerPort", "prebuiltWDABundleId"),
             "signing": ("xcodeOrgId", "xcodeSigningId", "updatedWDABundleId")},
 }
 PORTS = ("systemPort", "chromedriverPort", "mjpegServerPort", "wdaLocalPort")
+XCODE_BUILD = ("derivedDataPath", "xcodeOrgId", "xcodeSigningId", "updatedWDABundleId")
 
 
 def blank(value):
@@ -55,8 +56,17 @@ def target_issues(index, target, used_ports):
     virtual = target.get("virtualDevice", False)
     if type(virtual) is not bool:
         found.append(f"{name}.virtualDevice: must be boolean")
-    signing = spec.get("signing", ()) if not virtual else ()
-    for key in (*spec.get("required", ()), *signing):
+    prebuilt = target.get("prebuiltWDABundleId") is not None
+    if prebuilt:
+        if blank(target["prebuiltWDABundleId"]):
+            found.append(f"{name}.prebuiltWDABundleId: must be text")
+        if virtual:
+            found.append(f"{name}.prebuiltWDABundleId: physical devices only")
+        found += [f"{name}.{key}: not used with prebuiltWDABundleId" for key in XCODE_BUILD if key in target]
+        needed = ("wdaLocalPort",)
+    else:
+        needed = (*spec.get("required", ()), *(spec.get("signing", ()) if not virtual else ()))
+    for key in needed:
         if target.get(key) in (None, ""):
             found.append(f"{name}.{key}: required")
     for key in PORTS:

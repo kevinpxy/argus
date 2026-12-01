@@ -61,7 +61,7 @@ python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventor
 
 - 生成不占设备。需要探针时先派设备探索任务准备地图，脚本读取固定快照。
 - 执行前按 mobile-e2e-test 核对已授权真机，每个矩阵任务绑定真实 deviceId。resources 至少含 `device:<deviceId>`，同一设备跨 run 互斥；不同设备且数据隔离时可并行。
-- 端口统一登记为 `port:<host>:<number>`。Android 核对 udid/systemPort，用到 WebView 或录像时核对 chromedriverPort/mjpegServerPort。iOS 核对 udid/wdaLocalPort/derivedDataPath 以及签名。只用空闲端口。参考 [UiAutomator2](https://github.com/appium/appium-uiautomator2-driver) 与 [XCUITest](https://appium.github.io/appium-xcuitest-driver/latest/guides/parallel-tests/) 对应版本文档。
+- 端口统一登记为 `port:<host>:<number>`。Android 核对 udid/systemPort，用到 WebView 或录像时核对 chromedriverPort/mjpegServerPort。iOS 核对 udid/wdaLocalPort，Xcode 模式另核对 derivedDataPath 与签名。只用空闲端口。参考 [UiAutomator2](https://github.com/appium/appium-uiautomator2-driver) 与 [XCUITest](https://appium.github.io/appium-xcuitest-driver/latest/guides/parallel-tests/) 对应版本文档。
 - Session ID、实际 capabilities、驱动版本写入受保护证据。无论正常还是异常，先采证据，再在 finally 中 delete session、清理资源，确认 Session 结束后 finish。单设备最多一个执行会话；设备锁管不到后端数据竞争，后端账号和数据也要隔离。
 
 ## 专用并发账号池

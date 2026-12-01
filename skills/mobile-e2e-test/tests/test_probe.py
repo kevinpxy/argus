@@ -146,6 +146,44 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(inventory["mobile"][1]["resources"],
                          ["device:S1", "port:127.0.0.1:8101", "port:127.0.0.1:9101", "port:127.0.0.1:8080"])
 
+    def prebuilt_phone(self):
+        app = self.root / "Example.app"
+        app.mkdir()
+        (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.example.ios",
+                                                         "CFBundleShortVersionString": "2.0", "CFBundleVersion": "7"}))
+        phone = {"platform": "ios", "deviceId": "U1", "appId": "com.example.ios", "appPath": str(app),
+                 "wdaLocalPort": 8100, "prebuiltWDABundleId": "com.corp.wda.xctrunner"}
+        self.private["targets"] = [phone]
+        return phone
+
+    def test_ios_prebuilt_wda_probes_with_go_ios_instead_of_xcode(self):
+        self.prebuilt_phone()
+        app = {"CFBundleIdentifier": "com.example.ios", "CFBundleShortVersionString": "2.0", "CFBundleVersion": "7"}
+        wda = {"CFBundleIdentifier": "com.corp.wda.xctrunner", "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1"}
+        shell = FakeShell({("ios", "list"): (0, json.dumps({"deviceList": ["U1"]})),
+                           ("ios", "apps"): (0, json.dumps([app, wda]))})
+        evidence, _ = probe.probe(self.private, shell, authorized={"U1"}, aapt=None, which=lambda name: "/bin/" + name)
+        self.assertEqual(evidence["targets"][0]["status"], "READY", evidence["targets"][0])
+        self.assertIn(["ios", "apps", "--udid=U1"], shell.calls)
+        self.assertFalse(any(call[0] == "xcrun" for call in shell.calls))
+
+        shell = FakeShell({("ios", "list"): (0, json.dumps({"deviceList": ["U1"]})),
+                           ("ios", "apps"): (0, json.dumps([app]))})
+        evidence, _ = probe.probe(self.private, shell, authorized={"U1"}, aapt=None, which=lambda name: "/bin/" + name)
+        self.assertIn("prebuilt WDA com.corp.wda.xctrunner not installed; installing needs user consent",
+                      evidence["targets"][0]["reasons"])
+
+        shell = FakeShell({("ios", "list"): (0, json.dumps({"deviceList": []}))})
+        evidence, _ = probe.probe(self.private, shell, authorized={"U1"}, aapt=None, which=lambda name: "/bin/" + name)
+        self.assertEqual(evidence["targets"][0]["reasons"], ["device not found by go-ios"])
+
+    def test_ios_prebuilt_wda_without_go_ios_is_blocked(self):
+        self.prebuilt_phone()
+        evidence, _ = probe.probe(self.private, FakeShell({}), authorized={"U1"}, aapt=None,
+                                  which=lambda name: None)
+        self.assertEqual(evidence["targets"][0]["reasons"],
+                         ["device not reachable: go-ios not found; install it with user consent"])
+
     def test_cli_writes_evidence_and_inventory_without_secrets(self):
         run = self.root / "run"
         run.mkdir()

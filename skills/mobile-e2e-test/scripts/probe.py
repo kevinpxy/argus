@@ -434,10 +434,31 @@ def artifact_plist(path):
         return plistlib.loads(archive.read(name))
 
 
-def ios(target, shell, reasons):
+def go_ios_apps(target, shell, which, reasons):
+    """Prebuilt-WDA targets: go-ios talks to usbmuxd directly, so no Xcode or macOS is needed."""
+    device = target["deviceId"]
+    if not which("ios"):
+        reasons.append("device not reachable: go-ios not found; install it with user consent")
+        return None
+    code, out = shell(["ios", "list"])
+    if code != 0 or device not in json.loads(out).get("deviceList", []):
+        reasons.append("device not found by go-ios")
+        return None
+    code, out = shell(["ios", "apps", f"--udid={device}"])
+    apps = {a.get("CFBundleIdentifier"): a for a in (json.loads(out) if code == 0 else [])}
+    if target["prebuiltWDABundleId"] not in apps:
+        reasons.append(f"prebuilt WDA {target['prebuiltWDABundleId']} not installed; installing needs user consent")
+    return apps.get(target["appId"])
+
+
+def ios(target, shell, reasons, which=shutil.which):
     device = target["deviceId"]
     installed = None
-    if target.get("virtualDevice"):
+    if target.get("prebuiltWDABundleId"):
+        app = go_ios_apps(target, shell, which, reasons)
+        if app:
+            installed = bundle_version(app)
+    elif target.get("virtualDevice"):
         code, out = shell(["xcrun", "simctl", "list", "devices", "--json"])
         sims = [d for group in (json.loads(out)["devices"].values() if code == 0 else []) for d in group]
         state = next((d["state"] for d in sims if d["udid"] == device), None)
@@ -488,7 +509,7 @@ def probe(private, shell, authorized, aapt, *, run_dir=None, require_proxy=False
         elif target["platform"] == "android":
             installed, expected = android(target, shell, aapt, reasons)
         else:
-            installed, expected = ios(target, shell, reasons)
+            installed, expected = ios(target, shell, reasons, which)
         online = not any(r.startswith(("device not", "simulator not")) for r in reasons)
         if online and installed is None and not any(r.startswith("appPath not found") for r in reasons):
             reasons.append("app not installed; installing needs user consent")
@@ -528,6 +549,10 @@ def collect_user_actions(targets, network):
         actions.append("ask the user to provide a valid local APK/IPA path (app repos are read-only; never edit, prebuild, build, or repackage)")
     if any("app not installed" in r or "differs from appPath" in r for r in target_reasons):
         actions.append("ask the user to confirm installing the user-provided appPath or provide a matching APK/IPA")
+    if any("go-ios not found" in r for r in target_reasons):
+        actions.append("ask the user to consent to installing go-ios (npm install -g go-ios), see references/appium.md")
+    if any(r.startswith("prebuilt WDA") for r in target_reasons):
+        actions.append("ask the user to confirm installing the enterprise-signed WDA IPA (ios install --path=<ipa> --udid=<udid>)")
     if any("device use not authorized" in r for r in target_reasons):
         actions.append("ask the user to authorize the target device")
     if network.get("status") in ("NEEDS_PROXY", "BLOCKED"):

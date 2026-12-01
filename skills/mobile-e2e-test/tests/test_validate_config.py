@@ -65,6 +65,25 @@ class ValidateConfigTest(unittest.TestCase):
         self.assertIn("targets[0].xcodeOrgId: required", found)
         self.assertIn("targets[0].updatedWDABundleId: required", found)
 
+    def prebuilt(self, **extra):
+        target = self.ios(prebuiltWDABundleId="com.corp.WebDriverAgentRunner.xctrunner")
+        for key in ("derivedDataPath", "xcodeOrgId", "xcodeSigningId", "updatedWDABundleId"):
+            target.pop(key)
+        return {**target, **extra}
+
+    def test_prebuilt_wda_needs_no_xcode_signing_or_derived_data(self):
+        self.assertEqual(self.issues(self.config(self.prebuilt())), [])
+        self.assertIn("targets[0].wdaLocalPort: required", self.issues(self.config(self.prebuilt(wdaLocalPort=None))))
+
+    def test_prebuilt_wda_rejects_xcode_fields_and_simulators(self):
+        found = self.issues(self.config(self.prebuilt(xcodeOrgId="TEAM123", derivedDataPath="/wda")))
+        self.assertIn("targets[0].xcodeOrgId: not used with prebuiltWDABundleId", found)
+        self.assertIn("targets[0].derivedDataPath: not used with prebuiltWDABundleId", found)
+        found = self.issues(self.config(self.prebuilt(virtualDevice=True)))
+        self.assertIn("targets[0].prebuiltWDABundleId: physical devices only", found)
+        self.assertIn("targets[0].prebuiltWDABundleId: unsupported field",
+                      self.issues(self.config(self.android(prebuiltWDABundleId="x"))))
+
     def test_ports_must_be_valid_and_unique(self):
         found = self.issues(self.config(self.android(systemPort=4723),
                                         self.android(deviceId="serial-2", systemPort=70000)))

@@ -185,6 +185,16 @@ class CapsTest(unittest.TestCase):
         self.assertNotIn("appium:xcodeOrgId", simulator)
         self.assertTrue(simulator["appium:autoAcceptAlerts"])
 
+    def test_ios_prebuilt_wda_caps_attach_to_running_wda_without_signing(self):
+        target = {"platform": "ios", "deviceId": "u1", "appId": "com.example", "appPath": "/a.ipa",
+                  "wdaLocalPort": 8100, "mjpegServerPort": 9100,
+                  "prebuiltWDABundleId": "com.corp.WebDriverAgentRunner.xctrunner"}
+        caps = mobile_kit.build_caps(target)
+        self.assertEqual(caps["appium:webDriverAgentUrl"], "http://127.0.0.1:8100")
+        self.assertEqual(caps["appium:mjpegServerPort"], 9100)
+        for key in ("wdaLocalPort", "derivedDataPath", "xcodeOrgId", "updatedWDABundleId", "prebuiltWDABundleId"):
+            self.assertNotIn("appium:" + key, caps)
+
 
 def pages(*screens):
     """Simulate a viewport: each advance shows the next screen; the last screen repeats."""

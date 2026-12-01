@@ -167,6 +167,10 @@
               "updatedWDABundleId": {
                 "type": "string",
                 "minLength": 1
+              },
+              "prebuiltWDABundleId": {
+                "type": "string",
+                "minLength": 1
               }
             },
             "additionalProperties": false,
@@ -188,7 +192,8 @@
                     "derivedDataPath": false,
                     "xcodeOrgId": false,
                     "xcodeSigningId": false,
-                    "updatedWDABundleId": false
+                    "updatedWDABundleId": false,
+                    "prebuiltWDABundleId": false
                   }
                 }
               },
@@ -202,8 +207,7 @@
                 },
                 "then": {
                   "required": [
-                    "wdaLocalPort",
-                    "derivedDataPath"
+                    "wdaLocalPort"
                   ],
                   "properties": {
                     "systemPort": false,
@@ -218,14 +222,65 @@
                       "const": "ios"
                     }
                   },
-                  "not": {
-                    "properties": {
-                      "virtualDevice": {
-                        "const": true
-                      }
+                  "required": [
+                    "prebuiltWDABundleId"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "virtualDevice": {
+                      "const": false
                     },
+                    "derivedDataPath": false,
+                    "xcodeOrgId": false,
+                    "xcodeSigningId": false,
+                    "updatedWDABundleId": false
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "platform": {
+                      "const": "ios"
+                    }
+                  },
+                  "not": {
                     "required": [
-                      "virtualDevice"
+                      "prebuiltWDABundleId"
+                    ]
+                  }
+                },
+                "then": {
+                  "required": [
+                    "derivedDataPath"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "platform": {
+                      "const": "ios"
+                    }
+                  },
+                  "not": {
+                    "anyOf": [
+                      {
+                        "properties": {
+                          "virtualDevice": {
+                            "const": true
+                          }
+                        },
+                        "required": [
+                          "virtualDevice"
+                        ]
+                      },
+                      {
+                        "required": [
+                          "prebuiltWDABundleId"
+                        ]
+                      }
                     ]
                   }
                 },

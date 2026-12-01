@@ -37,7 +37,7 @@ python3 <this-skill>/scripts/probe.py <projectDir>/mobile-private.json <runDir> 
 
 ## App 安装与重置
 
-- 探测报「缺包」「未安装」或「版本不一致」时，缺包或版本不符按 [安装包路径](private-config.md#探测与补齐) 请用户提供新包；已有匹配 `appPath` 时列出设备、App 和路径，取得同意后安装（Android `adb -s <id> install -r <apk>`；iOS `xcrun devicectl device install app --device <udid> <app>`），再重新探测。
+- 探测报「缺包」「未安装」或「版本不一致」时，缺包或版本不符按 [安装包路径](private-config.md#探测与补齐) 请用户提供新包；已有匹配 `appPath` 时列出设备、App 和路径，取得同意后安装（Android `adb -s <id> install -r <apk>`；iOS 预签名 WDA 模式 `ios install --path=<ipa> --udid=<udid>`，Xcode 模式 `xcrun devicectl device install app --device <udid> <app>`），再重新探测。
 - 默认 `noReset`，保留 App 数据与登录态，由用例自己登录或登出。清数据、卸载和 `fullReset` 每次单独征得同意。
 - 用例需要干净登录态时，在用例内通过 App 界面登出，或用 `mobile_kit.restart` 冷启动。
 
@@ -45,6 +45,8 @@ python3 <this-skill>/scripts/probe.py <projectDir>/mobile-private.json <runDir> 
 
 ```text
 python3 <this-skill>/scripts/appium_server.py start <projectDir>/mobile-private.json <runDir>
+# iOS 预签名 WDA 模式：用 go-ios 启动设备上的 WDA 并转发到 wdaLocalPort
+python3 <this-skill>/scripts/wda.py start <projectDir>/mobile-private.json <runDir> --device <deviceId>
 # 存在 <runDir>/network-rules.json 且已配置 proxy 时同启代理与设备指向（见 references/network.md）：
 python3 <this-skill>/scripts/netproxy.py start <projectDir>/mobile-private.json <runDir>
 python3 <this-skill>/scripts/devicenet.py set-proxy <projectDir>/mobile-private.json <runDir> --device <deviceId> --user-consented
@@ -53,9 +55,11 @@ cd <runDir>/harness && <runDir>/.venv/bin/python -m pytest --mobile-private <pro
 # 结束时按逆序清理（异常路径同样执行）：
 python3 <this-skill>/scripts/devicenet.py clear-proxy <projectDir>/mobile-private.json <runDir> --device <deviceId> --user-consented
 python3 <this-skill>/scripts/netproxy.py stop <runDir>
+python3 <this-skill>/scripts/wda.py stop <runDir> --device <deviceId>
 python3 <this-skill>/scripts/appium_server.py stop <runDir>
 ```
 
+- `wda.py start` 返回 BLOCKED 时按其 `hints` 与 `logRef` 排查；会重启设备或改设备设置的步骤（如开启开发者模式）先征得用户同意。
 - 已有 Appium 服务会被复用并保持运行。服务日志在 `evidence/appium/server.log`，代理日志在 `evidence/network/proxy.log`。
 - 每次 pytest 调用在 `evidence/appium-results.json` 追加一轮记录；重跑失败用例即为新 attempt。
 - 汇总为 `results.json`：`python3 <this-skill>/scripts/results.py <runDir>`。失败或出错的 attempt 指向 `evidence/diagnosis/<caseId>-<n>.md`，按 [失败诊断](../../argus/references/page-diagnostics.md) 写好后再跑 execution 门禁。

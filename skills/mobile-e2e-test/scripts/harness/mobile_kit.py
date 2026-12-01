@@ -274,9 +274,13 @@ def build_caps(target, auto_permissions=True, new_command_timeout=300, command_t
         caps.update({"platformName": "iOS", "appium:automationName": "XCUITest",
                      "appium:bundleId": target["appId"], "appium:autoAcceptAlerts": auto_permissions,
                      "appium:wdaConnectionTimeout": command_timeout_ms})
-        keys = ("wdaLocalPort", "derivedDataPath", "mjpegServerPort")
-        if not target.get("virtualDevice"):
-            keys += ("xcodeOrgId", "xcodeSigningId", "updatedWDABundleId")
+        if target.get("prebuiltWDABundleId"):
+            caps["appium:webDriverAgentUrl"] = f"http://127.0.0.1:{target['wdaLocalPort']}"
+            keys = ("mjpegServerPort",)
+        else:
+            keys = ("wdaLocalPort", "derivedDataPath", "mjpegServerPort")
+            if not target.get("virtualDevice"):
+                keys += ("xcodeOrgId", "xcodeSigningId", "updatedWDABundleId")
     caps.update({"appium:" + k: target[k] for k in keys if target.get(k) not in (None, "")})
     return caps
 
