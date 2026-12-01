@@ -455,5 +455,145 @@ class LifecycleAndEvidenceTest(unittest.TestCase):
         self.assertIsNone(mobile_kit.foreground_app(minimal, "android"))
 
 
+class ClipboardAndPasteTest(unittest.TestCase):
+    def test_wda_bundle_id_resolves_prebuilt_updated_and_default(self):
+        self.assertEqual(
+            mobile_kit.wda_bundle_id({"prebuiltWDABundleId": "cn.example.app.xctrunner"}),
+            "cn.example.app.xctrunner",
+        )
+        self.assertEqual(
+            mobile_kit.wda_bundle_id({"updatedWDABundleId": "com.example.wda"}),
+            "com.example.wda.xctrunner",
+        )
+        self.assertEqual(
+            mobile_kit.wda_bundle_id({"updatedWDABundleId": "com.example.wda.xctrunner"}),
+            "com.example.wda.xctrunner",
+        )
+        self.assertEqual(mobile_kit.wda_bundle_id({}), mobile_kit.DEFAULT_WDA_BUNDLE_ID)
+
+    def test_ios_set_clipboard_foregrounds_wda_via_go_ios_verifies_and_returns_to_aut(self):
+        events = []
+
+        class IOSDriver:
+            capabilities = {"udid": "U1", "bundleId": "cn.example.app"}
+            _argus_wda_bundle_id = "cn.example.app.xctrunner"
+
+            def __init__(self):
+                self.clipboard = ""
+
+            def set_clipboard_text(self, text):
+                events.append(("set_clipboard", text))
+                self.clipboard = text
+
+            def get_clipboard_text(self):
+                events.append(("get_clipboard", self.clipboard))
+                return self.clipboard
+
+            def activate_app(self, bundle_id):
+                events.append(("activate_app", bundle_id))
+
+        def fake_run(cmd, **kw):
+            events.append(("run", cmd))
+            return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+        driver = IOSDriver()
+        with (patch.object(mobile_kit.shutil, "which", side_effect=lambda name: "/bin/ios" if name == "ios" else None),
+              patch.object(mobile_kit.subprocess, "run", side_effect=fake_run)):
+            mobile_kit.set_clipboard(driver, "肯德基", "ios")
+
+        self.assertEqual(events, [
+            ("run", ["/bin/ios", "launch", "cn.example.app.xctrunner", "--udid=U1"]),
+            ("set_clipboard", "肯德基"),
+            ("get_clipboard", "肯德基"),
+            ("activate_app", "cn.example.app"),
+        ])
+
+    def test_ios_set_clipboard_falls_back_to_devicectl_and_restores_aut_on_pasteboard_rejection(self):
+        events = []
+
+        class RejectingDriver:
+            capabilities = {"appium:udid": "U2", "appium:bundleId": "cn.example.app",
+                            "appium:updatedWDABundleId": "com.corp.wda"}
+
+            def set_clipboard_text(self, text):
+                events.append(("set_clipboard", text))
+
+            def get_clipboard_text(self):
+                return ""
+
+            def activate_app(self, bundle_id):
+                events.append(("activate_app", bundle_id))
+
+        def fake_run(cmd, **kw):
+            events.append(("run", cmd))
+            return type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+        with (patch.object(mobile_kit.shutil, "which", side_effect=lambda name: "/usr/bin/xcrun" if name == "xcrun" else None),
+              patch.object(mobile_kit.subprocess, "run", side_effect=fake_run),
+              patch.object(mobile_kit, "wait_until", side_effect=TimeoutError("pasteboard did not retain text"))):
+            with self.assertRaisesRegex(RuntimeError, "pasteboard did not retain text"):
+                mobile_kit.set_clipboard(RejectingDriver(), "text", "ios")
+
+        self.assertEqual(events[0], ("run", ["/usr/bin/xcrun", "devicectl", "device", "process", "launch",
+                                             "--device", "U2", "com.corp.wda.xctrunner"]))
+        self.assertEqual(events[-1], ("activate_app", "cn.example.app"))
+
+    def test_android_and_ios_simulator_set_clipboard_skip_wda_foregrounding(self):
+        calls = []
+
+        class SimpleDriver:
+            _argus_target_virtual = True
+
+            def set_clipboard_text(self, text):
+                calls.append(text)
+
+        with patch.object(mobile_kit.subprocess, "run") as run:
+            mobile_kit.set_clipboard(SimpleDriver(), "a", "android")
+            mobile_kit.set_clipboard(SimpleDriver(), "b", "ios")
+        self.assertEqual(calls, ["a", "b"])
+        run.assert_not_called()
+
+    def test_ios_paste_writes_clipboard_holds_element_and_clicks_paste_menu(self):
+        events = []
+        paste_btn = type("Btn", (), {"click": lambda self: events.append("click_paste")})()
+        field = type("El", (), {"id": "el-1", "click": lambda self: events.append("click_field")})()
+
+        class IOSDriver:
+            capabilities = {"udid": "U1", "bundleId": "cn.example.app"}
+            _argus_wda_bundle_id = "cn.example.app.xctrunner"
+
+            def __init__(self):
+                self.clipboard = ""
+
+            def set_clipboard_text(self, text):
+                self.clipboard = text
+                events.append(("set_clipboard", text))
+
+            def get_clipboard_text(self):
+                return self.clipboard
+
+            def activate_app(self, bundle_id):
+                events.append(("activate_app", bundle_id))
+
+            def execute_script(self, script, args):
+                events.append((script, args))
+
+            def find_elements(self, by, value):
+                return [paste_btn] if (by, value) == ("accessibility id", "Paste") else []
+
+        with (patch.object(mobile_kit.shutil, "which", side_effect=lambda name: "/bin/ios" if name == "ios" else None),
+              patch.object(mobile_kit.subprocess, "run",
+                           return_value=type("R", (), {"returncode": 0, "stdout": "", "stderr": ""})())):
+            mobile_kit.paste(IOSDriver(), field, "肯德基", "ios")
+
+        self.assertEqual(events, [
+            ("set_clipboard", "肯德基"),
+            ("activate_app", "cn.example.app"),
+            "click_field",
+            ("mobile: touchAndHold", {"elementId": "el-1", "duration": 1.0}),
+            "click_paste",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

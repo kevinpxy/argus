@@ -8,6 +8,7 @@ import hashlib
 import math
 import re
 from contextlib import contextmanager, ExitStack
+import shutil
 import subprocess
 from threading import Event
 import time
@@ -23,6 +24,7 @@ STRATEGIES = (
     ("xpath", "xpath"),
 )
 PASTE_LABELS = ("Paste", "粘贴")
+DEFAULT_WDA_BUNDLE_ID = "com.facebook.WebDriverAgentRunner.xctrunner"
 ANDROID_PERMISSION_BUTTONS = {
     True: ("com.android.permissioncontroller:id/permission_allow_foreground_only_button",
            "com.android.permissioncontroller:id/permission_allow_button",
@@ -339,20 +341,115 @@ def type_text(element, text):
     element.send_keys(text)
 
 
-def paste(driver, element, text, platform):
+def wda_bundle_id(target):
+    """Return the installed WebDriverAgent runner bundle ID for an iOS target."""
+    prebuilt = target.get("prebuiltWDABundleId")
+    if prebuilt:
+        return prebuilt
+    updated = target.get("updatedWDABundleId")
+    if updated:
+        return updated if updated.endswith(".xctrunner") else f"{updated}.xctrunner"
+    return DEFAULT_WDA_BUNDLE_ID
+
+
+def _ios_wda_bundle_id(driver, explicit=None):
+    if explicit:
+        return explicit
+    attached = getattr(driver, "_argus_wda_bundle_id", None)
+    if attached:
+        return attached
+    caps = getattr(driver, "capabilities", None) or {}
+    updated = caps.get("updatedWDABundleId") or caps.get("appium:updatedWDABundleId")
+    if updated:
+        return updated if updated.endswith(".xctrunner") else f"{updated}.xctrunner"
+    return DEFAULT_WDA_BUNDLE_ID
+
+
+def _foreground_wda(driver, wda_bundle, udid):
+    """Bring WDA to foreground on iOS physical devices so pasted allows UIPasteboard writes.
+
+    XCTest's activateApplicationWithBundleId: hangs when WDA self-activates on iOS 17+/26+,
+    so prefer host-side go-ios / devicectl launch (which foregrounds the running WDA process
+    without terminating it) and fall back to activate_app only when neither host CLI exists.
+    """
+    commands = []
+    if udid:
+        ios_bin = shutil.which("ios")
+        if ios_bin:
+            commands.append([ios_bin, "launch", wda_bundle, f"--udid={udid}"])
+        xcrun_bin = shutil.which("xcrun")
+        if xcrun_bin:
+            commands.append([xcrun_bin, "devicectl", "device", "process", "launch", "--device", udid, wda_bundle])
+    if not commands:
+        driver.activate_app(wda_bundle)
+        return
+    errors = []
+    for command in commands:
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=15)
+        except (subprocess.SubprocessError, OSError) as error:
+            errors.append(f"{command[0]}: {error}")
+            continue
+        if result.returncode == 0:
+            return
+        detail = (result.stderr or result.stdout or "").strip()
+        errors.append(f"{command[0]} (exit {result.returncode}): {detail[:200]}")
+    raise RuntimeError(f"failed to foreground WDA {wda_bundle}: " + "; ".join(errors))
+
+
+def set_clipboard(driver, text, platform, *, wda_bundle_id=None):
+    """Write text to the device clipboard; on iOS real devices, foreground WDA so pasted accepts it."""
+    if platform == "android" or getattr(driver, "_argus_target_virtual", False):
+        driver.set_clipboard_text(text)
+        return
+    caps = getattr(driver, "capabilities", None) or {}
+    udid = caps.get("udid") or caps.get("appium:udid")
+    app_id = caps.get("bundleId") or caps.get("appium:bundleId")
+    if not app_id:
+        fg = foreground_app(driver, "ios")
+        app_id = fg["actual"] if fg else None
+    wda_bundle = _ios_wda_bundle_id(driver, wda_bundle_id)
+    _foreground_wda(driver, wda_bundle, udid)
+    try:
+        def write_and_verify():
+            driver.set_clipboard_text(text)
+            return driver.get_clipboard_text() == text
+
+        try:
+            wait_until(
+                write_and_verify,
+                timeout=3.0,
+                interval=0.15,
+                message=f"iOS clipboard write failed for WDA {wda_bundle}: pasteboard did not retain text",
+            )
+        except TimeoutError as error:
+            raise RuntimeError(str(error)) from error
+    finally:
+        if app_id and app_id != wda_bundle:
+            driver.activate_app(app_id)
+
+
+def _find_paste_button(driver):
+    for label in PASTE_LABELS:
+        found = driver.find_elements("accessibility id", label)
+        if found:
+            return found[0]
+    return None
+
+
+def paste(driver, element, text, platform, *, wda_bundle_id=None):
     """Put text on the device clipboard and paste it through the system paste action."""
-    driver.set_clipboard_text(text)
+    set_clipboard(driver, text, platform, wda_bundle_id=wda_bundle_id)
     element.click()
     if platform == "android":
         driver.press_keycode(279)  # KEYCODE_PASTE
         return
     driver.execute_script("mobile: touchAndHold", {"elementId": element.id, "duration": 1.0})
-    for label in PASTE_LABELS:
-        found = driver.find_elements("accessibility id", label)
-        if found:
-            found[0].click()
-            return
-    raise LookupError("system paste menu not found")
+    try:
+        button = wait_until(lambda: _find_paste_button(driver), timeout=2.0, interval=0.2)
+    except TimeoutError as error:
+        raise LookupError("system paste menu not found") from error
+    button.click()
 
 
 def select_option(driver, opener, option, timeout=10.0):

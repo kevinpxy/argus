@@ -135,6 +135,9 @@ def target(pytestconfig, private):
 def driver(pytestconfig, private, target):
     caps = mobile_kit.build_caps(target, auto_permissions=pytestconfig.getoption("permissions") == "auto")
     with mobile_kit.open_session(private["appium"]["serverUrl"], caps) as session:
+        if target.get("platform") == "ios":
+            session._argus_wda_bundle_id = mobile_kit.wda_bundle_id(target)
+            session._argus_target_virtual = bool(target.get("virtualDevice"))
         record = {"sessionId": session.session_id, "capabilities": session.capabilities, "startedAt": now()}
         write_json(RUN / f"evidence/sessions/{session.session_id}.json", record)
         yield session
