@@ -31,6 +31,8 @@ DEFAULT_KEYS = ("token", "authorization", "cookie", "password", "secret", "accou
 DEFAULT_PATTERNS = (r"(?<!\d)1\d{10}(?!\d)", r"[\w.+-]+@[\w-]+\.[\w.]+")
 MASK = "[REDACTED]"
 STATE = "evidence/network/proxy.json"
+PROBE_HOST = "argus-probe.test"
+PROBES = "evidence/network/probes.jsonl"
 LOG = "evidence/network/proxy.log"
 
 
@@ -212,7 +214,12 @@ def rule_hosts(rules):
 
 
 def allow_host_patterns(rules):
-    return [rf"(?i)^{re.escape(host)}(:\d+)?$" for host in rule_hosts(rules)]
+    return [rf"(?i)^{re.escape(host)}(:\d+)?$" for host in [*rule_hosts(rules), PROBE_HOST]]
+
+
+def probe_seen(run_dir, token):
+    path = Path(run_dir) / PROBES
+    return path.is_file() and any(json.loads(line).get("token") == token for line in path.read_text().splitlines())
 
 
 def start(config_path, run_dir, binary="mitmdump", timeout=30.0, check_tcp=tcp_reachable):
@@ -313,6 +320,12 @@ class ArgusNetwork:
 
     async def request(self, flow):
         from mitmproxy import http
+        if flow.request.pretty_host == PROBE_HOST:
+            flow.metadata["argus_probe"] = True
+            with (self.run_dir / PROBES).open("a") as out:
+                out.write(json.dumps({"token": flow.request.path.strip("/"), "at": time.time()}) + "\n")
+            flow.response = http.Response.make(200, "argus proxy probe ok")
+            return
         case = self._active_case()
         flow.metadata["argus_case"] = case
         fault = fault_for(self.rules, case, flow.request.method, flow.request.pretty_host,
@@ -345,6 +358,8 @@ class ArgusNetwork:
         record_tls_error(self.run_dir, case, host_name, error)
 
     def save(self, flow, error):
+        if flow.metadata.get("argus_probe"):
+            return
         request, response = flow.request, flow.response
         exchange = {"method": request.method, "host": request.pretty_host, "path": request.path.split("?")[0],
                     "query": dict(request.query), "requestHeaders": dict(request.headers),

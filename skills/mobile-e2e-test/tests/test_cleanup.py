@@ -10,8 +10,10 @@ sys.path.insert(0, str(SCRIPTS))
 import appium_server  # noqa: E402
 import cleanup  # noqa: E402
 import devicenet  # noqa: E402
+import iossettings  # noqa: E402
 import netproxy  # noqa: E402
 import wda  # noqa: E402
+from test_iossettings import FakeSettingsDevice  # noqa: E402
 
 
 def spawn_sleeper(*, ignore_sigterm=False):
@@ -210,7 +212,6 @@ class CleanupAndProcessStopTest(unittest.TestCase):
 
         self.assertEqual(report["remainingTmp"], ["tmp/T2/1"])
         self.assertEqual(json.loads((self.run_dir / "capabilities.json").read_text())["available"], ["ui"])
-        self.assertTrue(any("iOS" in action for action in report.get("manualActions", [])))
 
         # Second run is idempotent.
         code2, report2 = cleanup.cleanup_run(
@@ -247,6 +248,25 @@ class CleanupAndProcessStopTest(unittest.TestCase):
         self.assertFalse((self.run_dir / devicenet.RECORD).exists())
         self.assertFalse((self.run_dir / "evidence/network").exists())
 
+    def test_cleanup_brings_ios_back_online_then_restores_wifi_proxy(self):
+        device = FakeSettingsDevice(mode="manual", host="10.0.0.2", port="8080", airplane="1", hidden_until_swipe=())
+        self._write_json(devicenet.RECORD, {"deviceId": "IOS-1", "platform": "ios", "previous": {"mode": "off"},
+                                            "wanted": "10.0.0.2:8080", "readback": "manual", "caInstalled": True})
+        self._write_json(devicenet.IOS_NETWORK.format(device="IOS-1"), {"deviceId": "IOS-1", "airplane": True})
+        self._write_json("capabilities.json", {"available": ["network-fault", "network-observe", "ui"]})
+        config = self.root / "mobile-private.json"
+        config.write_text(json.dumps({"targets": [{"platform": "ios", "deviceId": "IOS-1", "wdaLocalPort": 8100}]}))
+        fake_wda = lambda target: iossettings.Wda(target["wdaLocalPort"], request=device)
+
+        code, blocked = cleanup.cleanup_run(self.run_dir, config_path=config, ios_wda=fake_wda)
+        self.assertEqual((code, blocked["deviceNetwork"]["IOS-1"]["status"]), (2, "BLOCKED"))
+        self.assertEqual((device.airplane, device.proxy["mode"]), ("1", "manual"))
+
+        code, report = cleanup.cleanup_run(self.run_dir, config_path=config, user_consented=True, ios_wda=fake_wda)
+        self.assertEqual((code, report["status"]), (0, "CLEANED"), report)
+        self.assertEqual((device.airplane, device.proxy["mode"]), ("0", "off"))
+        self.assertFalse((self.run_dir / devicenet.RECORD).exists())
+        self.assertEqual(json.loads((self.run_dir / "capabilities.json").read_text())["available"], ["ui"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,7 +3,7 @@
 
 Usage:
   python3 cleanup.py <runDir> [--config <mobile-private.json>] [--device <deviceId>] [--user-consented] [--timeout <s>]
-Stops services in reverse dependency order (device proxy -> mitmdump -> iOS WDA -> Appium Server),
+Stops services in reverse dependency order (iOS network -> device proxy -> mitmdump -> iOS WDA -> Appium Server),
 then removes run-scoped temporary markers/caches (current-case, harness pytest/python caches, stopped tmp/ scratch).
 Preserves all execution evidence, logs (server.log, wda/*.log, proxy.log, *.jsonl), results, reports, and external caches.
 Idempotent: running again after cleanup returns CLEANED (exit 0); returns BLOCKED (exit 2) if a service or proxy could not be released.
@@ -120,6 +120,7 @@ def cleanup_run(
     shell=devicenet.shell_run,
     check_ready=appium_server.ready,
     check_tcp=netproxy.tcp_reachable,
+    ios_wda=devicenet.ios_wda,
 ) -> tuple[int, dict]:
     run_dir = Path(run_dir).resolve()
     private = None
@@ -127,11 +128,23 @@ def cleanup_run(
         private = json.loads(Path(config_path).read_text(encoding="utf-8"))
 
     blocked = False
-    manual_actions = []
 
-    # 1. Restore device network proxy if recorded.
+    # 1. Bring iOS devices this run took offline back online first; the Wi-Fi proxy page needs Wi-Fi on.
+    device_network = {}
+    for state_file in sorted(run_dir.glob(devicenet.IOS_NETWORK.format(device="*"))):
+        target_device = json.loads(state_file.read_text(encoding="utf-8"))["deviceId"]
+        target = next((t for t in (private or {}).get("targets", []) if t.get("deviceId") == target_device), None)
+        if not user_consented or target is None:
+            device_network[target_device] = {
+                "status": "BLOCKED",
+                "reason": "restoring iOS network needs --user-consented and --config (or run devicenet.py network --mode online)",
+            }
+        else:
+            device_network[target_device] = devicenet.network(run_dir, target, "online", shell, wda=ios_wda)
+        blocked = blocked or device_network[target_device]["status"] == "BLOCKED"
+
+    # 1b. Restore device network proxy if recorded.
     device_proxy_path = run_dir / devicenet.RECORD
-    proxy_was_active = (run_dir / netproxy.STATE).is_file() or device_proxy_path.is_file()
     if device_proxy_path.is_file():
         recorded = json.loads(device_proxy_path.read_text(encoding="utf-8"))
         target_device = device or recorded.get("deviceId")
@@ -156,7 +169,7 @@ def cleanup_run(
                 }
                 blocked = True
             else:
-                device_proxy = devicenet.clear_proxy(run_dir, target, shell)
+                device_proxy = devicenet.clear_proxy(run_dir, target, shell, wda=ios_wda)
                 if device_proxy["status"] == "BLOCKED":
                     blocked = True
     else:
@@ -168,10 +181,6 @@ def cleanup_run(
         blocked = True
     if not (run_dir / netproxy.STATE).is_file() and not device_proxy_path.is_file():
         _clear_network_caps(run_dir)
-    if proxy_was_active and private is not None:
-        ios_targets = [t for t in private.get("targets", []) if t.get("platform") == "ios"]
-        if ios_targets and (device is None or any(t.get("deviceId") == device for t in ios_targets)):
-            manual_actions.append("iOS 设备如在 Wi-Fi 设置中手动配置了代理，请在系统设置中恢复关闭")
 
     # 3. Stop iOS prebuilt WDA (runwda + forward) processes started for this run.
     wda_code, wda_report = wda.stop_all(run_dir, device=device, timeout=timeout, check_ready=check_ready)
@@ -189,14 +198,13 @@ def cleanup_run(
     report = {
         "status": "BLOCKED" if blocked else "CLEANED",
         "deviceProxy": device_proxy,
+        "deviceNetwork": device_network,
         "netproxy": proxy_report,
         "wda": wda_report,
         "appium": appium_report,
         "removedFiles": removed_files,
         "remainingTmp": remaining_tmp,
     }
-    if manual_actions:
-        report["manualActions"] = manual_actions
     return (2 if blocked else 0), report
 
 
@@ -205,7 +213,7 @@ def main(argv=None):
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--config", type=Path, help="projectDir/mobile-private.json (needed when restoring device proxy)")
     parser.add_argument("--device", help="limit WDA/proxy cleanup to one deviceId; omit to stop all WDA devices in run")
-    parser.add_argument("--user-consented", action="store_true", help="the user approved restoring Android device proxy")
+    parser.add_argument("--user-consented", action="store_true", help="the user approved restoring the device proxy and network")
     parser.add_argument("--timeout", type=float, default=10.0)
     args = parser.parse_args(argv)
     if not args.run_dir.is_dir():

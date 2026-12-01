@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Point an Android device at the run's proxy, switch its network, and restore it; every change is read back.
+"""Point a device at the run's proxy, switch its network, and restore it; every change is read back.
 
 Usage:
   python3 devicenet.py set-proxy   <mobile-private.json> <runDir> --device <id> --user-consented [--system-ca]
@@ -8,19 +8,24 @@ Usage:
 set-proxy verifies proxy liveness and Android 7+ APK user CA trust (for HTTPS targets), then adds
 network-observe / network-fault to <runDir>/capabilities.json only when the readback matches and
 proxy.caInstalled is true; clear-proxy restores the recorded previous value and removes them.
-iOS proxy and network switches are manual (status MANUAL).
+iOS goes through WDA (wda.py start first): set-proxy fills Settings > Wi-Fi > Configure Proxy and proves it by
+opening a probe URL in Safari that must reach the run's mitmdump; airplane flips the Settings switch; offline
+holds a go-ios 100%-loss device condition until online.
 """
 import argparse
 import json
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS.parents[1] / "argus/scripts"))
 from common import write_json_atomic  # noqa: E402
-from netproxy import tcp_reachable  # noqa: E402
+from appium_server import pid_alive, terminate_pids  # noqa: E402
+import iossettings  # noqa: E402
+from netproxy import PROBE_HOST, probe_seen, tcp_reachable  # noqa: E402
 from probe import FIND, find_aapt, inspect_android_apk_tls  # noqa: E402
 
 NETWORK_CAPS = ("network-fault", "network-observe")
@@ -28,7 +33,18 @@ RECORD = "evidence/network/device-proxy.json"
 MODES = {"offline": ["svc wifi disable", "svc data disable", "cmd connectivity airplane-mode disable"],
          "airplane": ["cmd connectivity airplane-mode enable"],
          "online": ["cmd connectivity airplane-mode disable", "svc wifi enable", "svc data enable"]}
-MANUAL = {"status": "MANUAL", "reason": "iOS proxy and network switches are set by the user in Settings; record their confirmation"}
+IOS_NETWORK = "evidence/network/ios-network-{device}.json"
+LOSS_CONDITION = ("SlowNetworkCondition", "SlowNetwork100PctLoss")
+
+
+def ios_wda(target):
+    return iossettings.Wda(target["wdaLocalPort"])
+
+
+def spawn(cmd, log):
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with log.open("ab") as out:
+        return subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, start_new_session=True).pid
 
 
 def shell_run(cmd):
@@ -51,9 +67,8 @@ def update_capabilities(run_dir, add):
     write_json_atomic(path, {"available": sorted(available)})
 
 
-def set_proxy(run_dir, target, proxy, shell, *, tcp_check=None, service_url=None, system_ca=False, aapt=FIND):
-    if target["platform"] != "android":
-        return MANUAL
+def set_proxy(run_dir, target, proxy, shell, *, tcp_check=None, service_url=None, system_ca=False, aapt=FIND,
+              wda=ios_wda, probe_wait=15.0):
     if not isinstance(proxy, dict) or not proxy.get("host") or not proxy.get("port"):
         update_capabilities(run_dir, False)
         return {"status": "BLOCKED", "reason": "proxy not configured in mobile-private.json"}
@@ -61,6 +76,8 @@ def set_proxy(run_dir, target, proxy, shell, *, tcp_check=None, service_url=None
     if tcp_check is not None and not tcp_check(proxy["host"], proxy["port"]):
         update_capabilities(run_dir, False)
         return {"status": "BLOCKED", "reason": f"proxy {wanted} is not listening; start it with netproxy.py start"}
+    if target["platform"] != "android":
+        return set_ios_proxy(run_dir, target, proxy, wda(target), probe_wait)
     apk_tls = None
     if service_url and target.get("appPath") and not system_ca:
         resolved_aapt = find_aapt() if aapt is FIND else aapt
@@ -87,10 +104,40 @@ def set_proxy(run_dir, target, proxy, shell, *, tcp_check=None, service_url=None
     return report
 
 
-def clear_proxy(run_dir, target, shell):
-    if target["platform"] != "android":
-        return MANUAL
+def set_ios_proxy(run_dir, target, proxy, client, probe_wait):
+    device, record_path = target["deviceId"], Path(run_dir) / RECORD
+    update_capabilities(run_dir, False)
+    if not client.ready():
+        return {"status": "BLOCKED", "reason": "WDA not reachable on wdaLocalPort; start it with wda.py start"}
+    token = f"{device}-{time.time_ns()}"
+    try:
+        with client:
+            previous, mode = iossettings.set_wifi_proxy(client, proxy["host"], proxy["port"])
+            if record_path.is_file():
+                previous = json.loads(record_path.read_text())["previous"]
+            write_json_atomic(record_path, {"deviceId": device, "platform": "ios", "previous": previous,
+                                            "wanted": f"{proxy['host']}:{proxy['port']}", "readback": mode,
+                                            "caInstalled": proxy["caInstalled"]})
+            client.open_url(f"http://{PROBE_HOST}/{token}")
+    except (iossettings.SettingsError, OSError) as exc:
+        return {"status": "BLOCKED", "reason": str(exc)}
+    deadline = time.monotonic() + probe_wait
+    while not probe_seen(run_dir, token) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    if mode != "manual" or not probe_seen(run_dir, token):
+        return {"status": "BLOCKED", "readback": mode,
+                "reason": "Safari probe did not reach the proxy; check Wi-Fi proxy and that the device shares the host network"}
+    enabled = proxy["caInstalled"] is True
+    update_capabilities(run_dir, enabled)
+    warnings = [] if enabled else ["CA certificate not installed: HTTPS traffic is not observable"]
+    return {"status": "SET", "readback": mode, "probe": token, "warnings": warnings,
+            "capabilities": list(NETWORK_CAPS) if enabled else []}
+
+
+def clear_proxy(run_dir, target, shell, *, wda=ios_wda):
     record_path = Path(run_dir) / RECORD
+    if target["platform"] != "android":
+        return clear_ios_proxy(run_dir, record_path, wda(target))
     previous = json.loads(record_path.read_text())["previous"] if record_path.is_file() else ":0"
     adb(shell, target["deviceId"], "settings put global http_proxy " + (previous if previous not in ("", "null") else ":0"))
     readback = read_proxy(shell, target["deviceId"])
@@ -101,9 +148,60 @@ def clear_proxy(run_dir, target, shell):
     return {"status": "RESTORED", "readback": readback}
 
 
-def network(target, mode, shell):
+def clear_ios_proxy(run_dir, record_path, client):
+    update_capabilities(run_dir, False)
+    if not record_path.is_file():
+        return {"status": "NOT_SET"}
+    previous = json.loads(record_path.read_text())["previous"]
+    try:
+        with client:
+            readback = iossettings.restore_wifi_proxy(client, previous)
+    except (iossettings.SettingsError, OSError) as exc:
+        return {"status": "BLOCKED", "reason": f"{exc}; restore the Wi-Fi proxy on the device by hand"}
+    if readback != previous["mode"]:
+        return {"status": "BLOCKED", "reason": "Wi-Fi proxy readback after restore differs; restore it by hand"}
+    record_path.unlink(missing_ok=True)
+    return {"status": "RESTORED", "readback": readback}
+
+
+def ios_network(run_dir, target, mode, shell, client, spawn_process):
+    device = target["deviceId"]
+    state_path = Path(run_dir) / IOS_NETWORK.format(device=device)
+    state = json.loads(state_path.read_text()) if state_path.is_file() else {"deviceId": device}
+    if mode != "offline" and state.get("conditionPid"):
+        terminate_pids([state.pop("conditionPid")])
+    if mode == "offline" and not pid_alive(state.get("conditionPid", -1)):
+        code, listed = shell(["ios", "devicestate", "list", f"--udid={device}"])
+        if code != 0 or LOSS_CONDITION[1] not in listed:
+            return {"status": "BLOCKED", "reason": f"go-ios devicestate does not offer {LOSS_CONDITION[1]}: {listed[-300:]}"}
+        log = Path(run_dir) / f"evidence/network/devicestate-{device}.log"
+        pid = spawn_process(["ios", "devicestate", "enable", *LOSS_CONDITION, f"--udid={device}"], log)
+        time.sleep(2)
+        if not pid_alive(pid):
+            write_json_atomic(state_path, state)
+            return {"status": "BLOCKED", "reason": "ios devicestate enable exited early", "logRef": str(log)}
+        state["conditionPid"] = pid
+    if mode != "offline" and (mode == "airplane" or state.get("airplane")):
+        if not client.ready():
+            return {"status": "BLOCKED", "reason": "WDA not reachable on wdaLocalPort; start it with wda.py start"}
+        try:
+            with client:
+                readback = iossettings.set_airplane(client, mode == "airplane")
+        except (iossettings.SettingsError, OSError) as exc:
+            return {"status": "BLOCKED", "reason": str(exc)}
+        if readback != ("1" if mode == "airplane" else "0"):
+            return {"status": "BLOCKED", "reason": f"Airplane Mode switch reads {readback}"}
+        state["airplane"] = mode == "airplane"
+    if mode == "online":
+        state_path.unlink(missing_ok=True)
+    else:
+        write_json_atomic(state_path, state)
+    return {"status": "SET", "mode": mode}
+
+
+def network(run_dir, target, mode, shell, *, wda=ios_wda, spawn_process=spawn):
     if target["platform"] != "android":
-        return MANUAL
+        return ios_network(run_dir, target, mode, shell, wda(target), spawn_process)
     for command in MODES[mode]:
         adb(shell, target["deviceId"], command)
     return {"status": "SET", "mode": mode}
@@ -133,7 +231,7 @@ def main(argv=None, shell=shell_run, tcp_check=tcp_reachable, aapt=FIND):
         elif args.command == "clear-proxy":
             report = clear_proxy(args.run_dir, target, shell)
         else:
-            report = network(target, args.mode, shell)
+            report = network(args.run_dir, target, args.mode, shell)
     print(json.dumps(report, ensure_ascii=False))
     return 2 if report["status"] == "BLOCKED" else 0
 

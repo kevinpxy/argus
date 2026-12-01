@@ -1,11 +1,16 @@
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import appium_server  # noqa: E402
 import devicenet  # noqa: E402
+import iossettings  # noqa: E402
+import netproxy  # noqa: E402
+from test_iossettings import FakeSettingsDevice  # noqa: E402
 
 
 class FakeAdb:
@@ -29,6 +34,7 @@ class DeviceNetTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.run_dir = Path(tmp.name)
         self.android = {"platform": "android", "deviceId": "A1"}
+        self.ios = {"platform": "ios", "deviceId": "U1", "wdaLocalPort": 8100}
         self.proxy = {"host": "192.0.2.10", "port": 8080, "caInstalled": True}
 
     def capabilities(self):
@@ -65,20 +71,91 @@ class DeviceNetTest(unittest.TestCase):
 
     def test_network_modes_map_to_adb_and_restore(self):
         adb = FakeAdb()
-        devicenet.network(self.android, "offline", adb)
-        devicenet.network(self.android, "online", adb)
-        devicenet.network(self.android, "airplane", adb)
-        devicenet.network(self.android, "online", adb)
+        for mode in ("offline", "online", "airplane", "online"):
+            devicenet.network(self.run_dir, self.android, mode, adb)
         shells = [" ".join(c[4:]) for c in adb.calls]
         self.assertEqual(shells, ["svc wifi disable", "svc data disable", "cmd connectivity airplane-mode disable",
                                   "cmd connectivity airplane-mode disable", "svc wifi enable", "svc data enable",
                                   "cmd connectivity airplane-mode enable",
                                   "cmd connectivity airplane-mode disable", "svc wifi enable", "svc data enable"])
 
-    def test_ios_is_manual(self):
-        ios = {"platform": "ios", "deviceId": "U1"}
-        self.assertEqual(devicenet.set_proxy(self.run_dir, ios, self.proxy, FakeAdb())["status"], "MANUAL")
-        self.assertEqual(devicenet.network(ios, "offline", FakeAdb())["status"], "MANUAL")
+    def ios_device(self, reaches_proxy=True, **state):
+        device = FakeSettingsDevice(**state)
+
+        def proxy_sees(url):
+            if reaches_proxy and device.proxy["mode"] == "manual":
+                path = self.run_dir / netproxy.PROBES
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a") as out:
+                    out.write(json.dumps({"token": url.rsplit("/", 1)[1]}) + "\n")
+
+        device.on_url = proxy_sees
+        return device, (lambda target: iossettings.Wda(target["wdaLocalPort"], request=device))
+
+    def test_ios_proxy_is_set_through_settings_and_proven_by_safari_probe(self):
+        device, wda = self.ios_device()
+        report = devicenet.set_proxy(self.run_dir, self.ios, self.proxy, None, tcp_check=lambda *_: True, wda=wda)
+        self.assertEqual((report["status"], report["readback"]), ("SET", "manual"), report)
+        self.assertEqual(device.proxy, {"mode": "manual", "host": "192.0.2.10", "port": "8080"})
+        self.assertEqual(device.opened, [f"http://{netproxy.PROBE_HOST}/{report['probe']}"])
+        self.assertEqual(self.capabilities(), ["network-fault", "network-observe"])
+
+        again = devicenet.set_proxy(self.run_dir, self.ios, self.proxy, None, tcp_check=lambda *_: True, wda=wda)
+        self.assertEqual(again["status"], "SET")
+        restored = devicenet.clear_proxy(self.run_dir, self.ios, None, wda=wda)
+        self.assertEqual((restored["status"], device.proxy["mode"]), ("RESTORED", "off"))
+        self.assertEqual(self.capabilities(), [])
+
+    def test_ios_proxy_blocks_when_probe_never_reaches_proxy(self):
+        device, wda = self.ios_device(reaches_proxy=False)
+        report = devicenet.set_proxy(self.run_dir, self.ios, self.proxy, None, tcp_check=lambda *_: True, wda=wda,
+                                     probe_wait=0.1)
+        self.assertEqual(report["status"], "BLOCKED")
+        self.assertIn("probe", report["reason"])
+        self.assertEqual(self.capabilities(), [])
+        self.assertTrue((self.run_dir / devicenet.RECORD).is_file(), "record kept so clear-proxy can restore")
+        devicenet.clear_proxy(self.run_dir, self.ios, None, wda=wda)
+        self.assertEqual(device.proxy["mode"], "off")
+
+    def test_ios_proxy_blocks_when_wda_is_down(self):
+        class Down:
+            def ready(self):
+                return False
+
+        report = devicenet.set_proxy(self.run_dir, self.ios, self.proxy, None, tcp_check=lambda *_: True,
+                                     wda=lambda target: Down())
+        self.assertEqual(report["status"], "BLOCKED")
+        self.assertIn("wda.py start", report["reason"])
+
+    def test_ios_airplane_and_offline_return_online(self):
+        device, wda = self.ios_device()
+        spawned = []
+
+        def spawn(cmd, log):
+            spawned.append(cmd)
+            return subprocess.Popen(["sleep", "30"], start_new_session=True).pid
+
+        listing = lambda cmd: (0, json.dumps(["SlowNetworkCondition", "SlowNetwork100PctLoss"]))
+        self.assertEqual(devicenet.network(self.run_dir, self.ios, "airplane", listing, wda=wda)["status"], "SET")
+        self.assertEqual(device.airplane, "1")
+        self.assertEqual(devicenet.network(self.run_dir, self.ios, "online", listing, wda=wda)["status"], "SET")
+        self.assertEqual(device.airplane, "0")
+
+        offline = devicenet.network(self.run_dir, self.ios, "offline", listing, wda=wda, spawn_process=spawn)
+        self.assertEqual(offline["status"], "SET")
+        self.assertEqual(spawned, [["ios", "devicestate", "enable", "SlowNetworkCondition", "SlowNetwork100PctLoss",
+                                    "--udid=U1"]])
+        state = self.run_dir / devicenet.IOS_NETWORK.format(device="U1")
+        pid = json.loads(state.read_text())["conditionPid"]
+        devicenet.network(self.run_dir, self.ios, "online", listing, wda=wda)
+        self.assertFalse(appium_server.pid_alive(pid))
+        self.assertFalse(state.exists())
+
+    def test_ios_offline_blocks_when_loss_profile_missing(self):
+        _, wda = self.ios_device()
+        report = devicenet.network(self.run_dir, self.ios, "offline", lambda cmd: (0, "[]"), wda=wda,
+                                   spawn_process=lambda *a: self.fail("must not spawn"))
+        self.assertEqual(report["status"], "BLOCKED")
 
     def test_cli_requires_user_consent(self):
         config = self.run_dir / "mobile-private.json"
