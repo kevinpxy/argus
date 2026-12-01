@@ -16,7 +16,7 @@
 
 ## 独立评审
 
-按 [派发与回收](#派发与回收) 派全新只读代理（`dispatch.py` 锁存基线），只给 PRD 原文、`cases.json`、以下提示词和独占评审输出路径。按 [评审处理](../../prd-to-cases/SKILL.md#5-独立评审修一轮) 修订后，把每条意见的处置写进 run 内台账 `{"dispositions": [{"finding": "F1", "action": "fixed", "cases": ["TC-001"]}]}`：`fixed` 列出改动、新增或删除的用例，`rejected` 写 `reason`，`question` 写 `questions` 中的 `topic`。再运行 `lifecycle.py <runDir> case-review --dispositions <台账路径>` 写回执，校验以脚本为准。
+按 [派发与回收](#派发与回收) 派全新只读代理（`dispatch.py` 锁存基线），只给 PRD 原文、`cases.json`、以下提示词和独占评审输出路径；派发卡含 `reviewScope=delta` 与 `diffRef` 时，附上 `diffRef` 并仅审查变更用例与受影响规则。按 [评审处理](../../prd-to-cases/SKILL.md#5-独立评审修一轮) 修订后，把每条意见的处置写进 run 内台账 `{"dispositions": [{"finding": "F1", "action": "fixed", "cases": ["TC-001"]}]}`：`fixed` 列出改动、新增或删除的用例，`rejected` 写 `reason`，`question` 写 `questions` 中的 `topic`。再运行 `lifecycle.py <runDir> case-review --dispositions <台账路径>` 写回执，校验以脚本为准。
 
 > 你是测试评审人。对照 PRD 原文检查这份用例，只报告以下问题，每条给出用例编号或 PRD 条款号和修改建议：
 > 1. 遗漏：PRD 中会影响验收的规则、分支、边界上限、双向状态切换、数据权限、列表滚动/翻页或异常未被覆盖；已有用例覆盖该场景时优先建议补齐原用例，缺独立结论再新增。

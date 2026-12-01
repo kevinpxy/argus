@@ -215,7 +215,7 @@ def lint(data):
     return errors, warnings
 
 
-def verify_survey(data):
+def verify_survey(data, *, check_remote_main=True):
     """用 git 核对 codeSurvey 引用的基线、文件及符号真实存在，且不落后于 origin/main；只在生成和设计门禁时调用。"""
     survey = data.get('codeSurvey') or {}
     if str(survey.get('skipped') or '').strip():
@@ -263,7 +263,7 @@ def verify_survey(data):
             if msg not in errors:
                 errors.append(msg)
             continue
-        remote = remote_main(repo)
+        remote = remote_main(repo) if check_remote_main else None
         if remote and rev_sha != remote[1]:
             stale = subprocess.run(
                 ['git', '-C', repo, 'merge-base', '--is-ancestor', rev_sha, remote[1]],

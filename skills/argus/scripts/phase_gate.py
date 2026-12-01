@@ -25,8 +25,9 @@ from publication_config import resolve_publication
 from common import digest, file_hash, safe_path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mobile-e2e-test/scripts/harness"))
 from mobile_kit import mobile_check_gaps
-from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, case_format, load_cases,
+from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF, CASE_REVIEW_RECEIPT, case_format, load_cases,
                            norm_text, review_artifact_matches, review_artifacts, summary, verify_survey)
+from case_reuse import evaluate_reuse, verify_reused_case_review_receipt
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
@@ -432,9 +433,17 @@ def case_review_baseline_gaps(run_dir: Path, manifest: dict | None = None) -> tu
 
 
 def case_review_gaps(run_dir: Path, manifest: dict | None = None) -> list[str]:
-    """核对设计阶段的独立用例评审基线、回执与评审意见文件。"""
-    baseline, gaps = case_review_baseline_gaps(run_dir, manifest)
+    """核对设计阶段的独立用例评审基线、回执与评审意见文件（含已核验的复用回执）。"""
     receipt_path = safe_path(run_dir, CASE_REVIEW_RECEIPT)
+    if receipt_path.is_file():
+        try:
+            existing_receipt = read_json(receipt_path)
+        except ValueError as exc:
+            return [f"{CASE_REVIEW_RECEIPT} 格式无效：{exc}"]
+        if isinstance(existing_receipt, dict) and existing_receipt.get("mode") == "reused":
+            return verify_reused_case_review_receipt(run_dir, manifest, existing_receipt)
+
+    baseline, gaps = case_review_baseline_gaps(run_dir, manifest)
     if not receipt_path.is_file():
         gaps.append(
             f"缺少 {CASE_REVIEW_RECEIPT}（修订后运行 lifecycle.py <runDir> case-review "
@@ -498,17 +507,29 @@ def case_review_gaps(run_dir: Path, manifest: dict | None = None) -> list[str]:
 
 
 def declared_reuse_lineage(run_dir: Path, manifest: dict) -> set[str]:
-    """沿 manifest.source.reusedFrom 向上收集已声明的历史基线，含父 run 自己声明的来源。"""
+    """沿 manifest.source.reusedFrom 向上收集已声明且真实存在的历史基线，含父 run 自己声明的来源。"""
     exempt: set[str] = set()
-    name = str(((manifest.get("source") or {}).get("reusedFrom")) or "").strip()
+    resolved_run = run_dir.resolve()
+    runs_root = resolved_run.parent
+    name = str(((manifest.get("source") or {}).get("reusedFrom")) or "").strip() if isinstance(manifest, dict) else ""
     while name and name not in exempt:
+        if name in {".", ".."} or "/" in name or "\\" in name or "\x00" in name:
+            break
+        candidate = runs_root / name
+        if candidate.is_symlink() or not candidate.is_dir():
+            break
+        resolved_candidate = candidate.resolve()
+        if resolved_candidate.parent != runs_root or resolved_candidate == resolved_run:
+            break
         exempt.add(name)
-        parent_manifest = run_dir.parent / name / "manifest.json"
-        if not parent_manifest.is_file():
+        parent_manifest = resolved_candidate / "manifest.json"
+        if parent_manifest.is_symlink() or not parent_manifest.is_file():
             break
         try:
             parent = read_json(parent_manifest)
         except (OSError, ValueError):
+            break
+        if not isinstance(parent, dict):
             break
         name = str(((parent.get("source") or {}).get("reusedFrom")) or "").strip()
     return exempt
@@ -533,11 +554,19 @@ def sibling_copy_gaps(run_dir: Path, manifest: dict, doc: dict) -> list[str]:
     cur_exact = {case_sig(c) for c in cur_cases}
     resolved_run = run_dir.resolve()
 
-    for other in sorted(run_dir.parent.iterdir()):
-        if not other.is_dir() or other.resolve() == resolved_run or other.name in exempt:
+    for other in sorted(resolved_run.parent.iterdir()):
+        if not other.is_dir() or other.is_symlink() or other.resolve() == resolved_run or other.name in exempt:
             continue
         if not (other / "manifest.json").is_file() or not (other / "cases/cases.json").is_file():
             continue
+        try:
+            other_manifest = read_json(other / "manifest.json")
+        except (OSError, ValueError):
+            other_manifest = None
+        if isinstance(other_manifest, dict):
+            other_lineage = declared_reuse_lineage(other, other_manifest)
+            if resolved_run.name in other_lineage or (exempt and (exempt & other_lineage)):
+                continue
         try:
             other_doc = read_json(other / "cases/cases.json")
         except (OSError, ValueError):
@@ -575,7 +604,7 @@ def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str],
         refs = review_artifacts(run_dir, load_cases(run_dir)) + list(FORMAL_ARTIFACTS)
     except (OSError, ValueError):
         refs = list(FORMAL_ARTIFACTS)
-    refs.extend([CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT])
+    refs.extend([CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASE_REVIEW_DIFF])
     try:
         receipt = read_json(safe_path(run_dir, CASE_REVIEW_RECEIPT))
         ev_ref = receipt.get("evidenceRef") if isinstance(receipt, dict) else None
@@ -716,7 +745,12 @@ class Gate:
         except ValueError as exc:
             self.gaps.append(str(exc))
             return
-        self.gaps.extend(verify_survey(doc))
+        reuse = evaluate_reuse(self.run_dir, self.manifest, doc)
+        keep_survey_baseline = (
+            reuse.get("status") in ("REUSABLE_EXACT", "REUSABLE_SCOPE_EXPANSION", "DELTA_REVIEW_REQUIRED")
+            and not reuse["diff"]["codeSurveyChanged"]
+        )
+        self.gaps.extend(verify_survey(doc, check_remote_main=not keep_survey_baseline))
         revision = str(((self.manifest or {}).get("source") or {}).get("revision") or "")
         skipped = str((doc.get("codeSurvey") or {}).get("skipped") or "")
         if GIT_REVISION.search(revision) and NO_SOURCE_SKIP.search(skipped):

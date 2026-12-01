@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from case_contract import CASE_REVIEW_RECEIPT, CASES, case_format, load_cases, review_artifact_matches, review_artifacts
+from case_reuse import evaluate_reuse, public_reuse_report
 from phase_gate import Gate, case_review_baseline_gaps, case_review_gaps, read_json, verify_design_proof
 
 CASES_TOOL = "python3 <prd-to-cases>/scripts/cases_tool.py"
@@ -92,39 +93,100 @@ def inspect_run(run_dir: Path) -> dict:
         )
     completed.append("init")
 
+    reuse = evaluate_reuse(run_dir, manifest) if (manifest.get("source") or {}).get("reusedFrom") else {"status": "NOT_REUSED"}
+    review_passed = ((manifest.get("gates") or {}).get("humanCaseReview") or {}).get("status") == "PASSED"
+    if reuse["status"] in ("REUSABLE_EXACT", "REUSABLE_SCOPE_EXPANSION") and not review_passed:
+        if reuse.get("missingMatrix"):
+            out = step(
+                "reuse_approval",
+                f"先在 manifest.requiredMatrix 声明本次平台矩阵（来源原审批限定 {reuse['parentMatrix']}），"
+                f"再运行 python3 <argus>/scripts/lifecycle.py {run_dir} check-reuse",
+                "skills/argus/references/case-review.md#沿用历史审批",
+                reuse["gaps"],
+            )
+        elif reuse["status"] == "REUSABLE_SCOPE_EXPANSION":
+            out = step(
+                "reuse_approval",
+                f"来源 run {reuse['reusedFrom']} 原审批限定矩阵 {reuse['parentMatrix']}，用例无变化；"
+                f"请人员确认新增平台范围 {reuse['addedMatrix']} 并保存回复到 cases/review/1/raw.json，"
+                f"再运行 python3 <argus>/scripts/lifecycle.py {run_dir} reuse-approval "
+                f"--raw cases/review/1/raw.json --actor <人员> --recorded-at <带时区时间> "
+                f"--source-ref <消息引用> --confirm-scope-expansion",
+                "skills/argus/references/case-review.md#沿用历史审批",
+                [f"待确认新增平台范围：{reuse['addedMatrix']}"],
+            )
+        else:
+            out = step(
+                "reuse_approval",
+                f"用例与来源 run {reuse['reusedFrom']} 已批准快照一致，保存本次执行请求原文到 cases/review/1/raw.json 后"
+                f"运行 python3 <argus>/scripts/lifecycle.py {run_dir} reuse-approval "
+                f"--raw cases/review/1/raw.json --actor <人员> --recorded-at <带时区时间> --source-ref <消息引用>",
+                "skills/argus/references/case-review.md#沿用历史审批",
+                [f"待关联来源审批：{reuse['reusedFrom']}"],
+            )
+        out["reuse"] = public_reuse_report(reuse)
+        return out
+
     cases_path = run_dir / CASES
     try:
         doc = load_cases(run_dir)
     except (OSError, ValueError) as exc:
         if cases_path.is_file():
             warnings.append(str(exc))
-        return step(
+        out = step(
             "cases",
             f"按 prd-to-cases 写 {cases_path}，再运行 {CASES_TOOL} lint {cases_path} 修到通过",
             "skills/prd-to-cases/SKILL.md",
             [CASES],
         )
+        if reuse["status"] != "NOT_REUSED":
+            out["reuse"] = public_reuse_report(reuse)
+        return out
     completed.append("cases")
 
     review_gaps = case_review_gaps(run_dir, manifest)
     if review_gaps:
         _, baseline_gaps = case_review_baseline_gaps(run_dir, manifest)
-        if baseline_gaps:
-            cmd = (
-                f"运行 python3 <argus>/scripts/dispatch.py {run_dir / 'argus-model.json'} case_review"
-                "（自动锁存评审前用例哈希并输出派发卡），再按派发卡（forkTurns=none）派全新只读 case_review 子 Agent 独立评审"
-            )
+        if reuse["status"] == "DELTA_REVIEW_REQUIRED":
+            diff = reuse["diff"]
+            changed = "、".join(diff["changedCaseIds"]) or "非用例字段"
+            rules = "、".join(diff["affectedRuleIds"]) or "无"
+            prefix = f"来源 run {reuse['reusedFrom']} 已有有效审批，本次变更 {len(diff['changedCaseIds'])} 条用例（{changed}），受影响规则 {rules}；"
+            if baseline_gaps:
+                cmd = (
+                    prefix
+                    + f"运行 python3 <argus>/scripts/dispatch.py {run_dir / 'argus-model.json'} case_review"
+                    "（生成差异清单 evidence/case-review-diff.json 并锁存基线），仅对变更用例及受影响规则做独立评审"
+                )
+            else:
+                cmd = (
+                    prefix
+                    + f"完成差异评审并修订 cases.json 后，运行 python3 <argus>/scripts/lifecycle.py {run_dir} case-review "
+                    f"--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成 {CASE_REVIEW_RECEIPT}"
+                )
         else:
-            cmd = (
-                f"完成独立评审并修订 cases.json 后，运行 python3 <argus>/scripts/lifecycle.py {run_dir} case-review "
-                f"--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成 {CASE_REVIEW_RECEIPT}"
-            )
-        return step(
+            if baseline_gaps:
+                cmd = (
+                    f"运行 python3 <argus>/scripts/dispatch.py {run_dir / 'argus-model.json'} case_review"
+                    "（自动锁存评审前用例哈希并输出派发卡），再按派发卡（forkTurns=none）派全新只读 case_review 子 Agent 独立评审"
+                )
+            else:
+                cmd = (
+                    f"完成独立评审并修订 cases.json 后，运行 python3 <argus>/scripts/lifecycle.py {run_dir} case-review "
+                    f"--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成 {CASE_REVIEW_RECEIPT}"
+                )
+        missing = list(review_gaps)
+        if reuse["status"] == "INVALID_SOURCE":
+            missing = [f"来源审批不可沿用：{g}" for g in reuse.get("gaps") or []] + missing
+        out = step(
             "case_review",
             cmd,
             "skills/argus/references/agents.md#独立评审",
-            review_gaps,
+            missing,
         )
+        if reuse["status"] != "NOT_REUSED":
+            out["reuse"] = public_reuse_report(reuse)
+        return out
     completed.append("case_review")
 
     review = review_artifacts(run_dir, doc)[1]

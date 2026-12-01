@@ -11,7 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_roles import ROLE_PURPOSES
-from case_contract import CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASE_REVIEW_SNAPSHOT, CASES, load_cases, require_judgeable
+from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF, CASE_REVIEW_RECEIPT, CASE_REVIEW_SNAPSHOT,
+                           CASES, load_cases, load_cases_file, require_judgeable)
+from case_reuse import evaluate_reuse
 from common import file_hash, safe_path, write_json_atomic
 
 INHERIT = {"inherit-parent", "auto", "host.default"}
@@ -193,6 +195,52 @@ def lock_case_review_baseline(run_dir, run_id, refresh=False):
     return baseline
 
 
+def case_review_reuse_scope(run_dir, run_id, baseline):
+    """Inspect manifest.source.reusedFrom and persist evidence/case-review-diff.json for delta reviews."""
+    diff_path = safe_path(run_dir, CASE_REVIEW_DIFF)
+    snapshot_path = safe_path(run_dir, CASE_REVIEW_SNAPSHOT)
+    locked_doc = load_cases_file(snapshot_path, CASE_REVIEW_SNAPSHOT) if snapshot_path.is_file() else None
+    info = evaluate_reuse(run_dir, current_doc=locked_doc)
+    status = info["status"]
+    if status == "NOT_REUSED":
+        diff_path.unlink(missing_ok=True)
+        return {}
+    if status == "DELTA_REVIEW_REQUIRED":
+        diff = info["diff"]
+        parent = info["parent"]
+        write_json_atomic(diff_path, {
+            "schemaVersion": 1,
+            "runId": run_id,
+            "reusedFrom": info["reusedFrom"],
+            "parentApprovalRef": parent["approvalRef"],
+            "parentApprovalHash": parent["approvalHash"],
+            "casesHashBeforeReview": baseline["casesHashBeforeReview"],
+            "diff": diff,
+        })
+        return {
+            "reviewScope": "delta",
+            "reusedFrom": info["reusedFrom"],
+            "diffRef": CASE_REVIEW_DIFF,
+            "changedCaseIds": diff["changedCaseIds"],
+            "affectedRuleIds": diff["affectedRuleIds"],
+            "unchangedCaseCount": len(diff["unchangedCaseIds"]),
+        }
+    diff_path.unlink(missing_ok=True)
+    if status in ("REUSABLE_EXACT", "REUSABLE_SCOPE_EXPANSION"):
+        return {
+            "reviewScope": "reusable_no_review_needed",
+            "reusedFrom": info["reusedFrom"],
+            "reuseStatus": status,
+            "addedMatrix": info["addedMatrix"],
+        }
+    return {
+        "reviewScope": "full",
+        "reusedFrom": info["reusedFrom"],
+        "reuseStatus": status,
+        "reuseGaps": info.get("gaps") or [],
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("config", type=Path, help="Frozen run argus-model.json")
@@ -206,11 +254,13 @@ def main():
         config, revision, rejection = adjusted_config(snapshot, raw, args.config)
         card = resolve_role(snapshot, args.role, config)
         if args.role == "case_review":
+            run_dir = args.config.resolve().parent
             baseline = lock_case_review_baseline(
-                args.config.resolve().parent, snapshot.get("runId"), args.refresh_baseline)
+                run_dir, snapshot.get("runId"), args.refresh_baseline)
             if baseline is not None:
                 card["baselineRef"] = CASE_REVIEW_BASELINE
                 card["casesHashBeforeReview"] = baseline["casesHashBeforeReview"]
+                card.update(case_review_reuse_scope(run_dir, snapshot.get("runId"), baseline))
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
         print(json.dumps({"status": "BLOCKED", "reason": str(exc)}, ensure_ascii=False))
         return 2

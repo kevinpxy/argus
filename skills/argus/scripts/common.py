@@ -61,11 +61,10 @@ def publish_bytes(target, content):
                     "publication conflicts with existing artifact: " + str(target))
 
 
-def write_json_atomic(target, payload):
-    """Atomically write or replace a JSON artifact."""
+def write_bytes_atomic(target, content):
+    """Atomically write or replace a binary artifact."""
     require(not target.is_symlink(), "symlink write target")
     target.parent.mkdir(parents=True, exist_ok=True)
-    content = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     fd, tmp_name = tempfile.mkstemp(dir=target.parent)
     try:
         with os.fdopen(fd, "wb") as output:
@@ -77,3 +76,8 @@ def write_json_atomic(target, payload):
         if os.path.exists(tmp_name):
             os.unlink(tmp_name)
         raise
+
+
+def write_json_atomic(target, payload):
+    """Atomically write or replace a JSON artifact."""
+    write_bytes_atomic(target, (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))

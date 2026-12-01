@@ -22,8 +22,21 @@
 
 ensure-run 初始化时把 `runConfigHash` 写入 manifest。旧 run 缺此值时从原 setup 回执核对快照，当前文件可能已改，不用它补算；无法核验就重新配置并审批新的关联 run。
 
-**审批。** 由 `lifecycle.py <runDir> approve` 记录，命令见 SKILL.md 第 3 阶段。`--raw` 是 run 内保存的真实用户消息快照或平台审批回执，`--source-ref` 是可重新读取的原始来源，`--actor` 与带时区的 `--recorded-at` 取自原始记录。哈希、范围和写入位置由命令计算并自检，同一轮次已有不同证据时拒绝覆盖，修订后用新轮次。
+**审批。** 由 `lifecycle.py <runDir> approve` 记录，命令见 SKILL.md 第 3 阶段。`--raw` 是 run 内保存的真实用户消息快照或平台审批回执，`--source-ref` 是可重新读取的原始来源，`--actor` 与带时区的 `--recorded-at` 取自原始记录。原件冻结在 `cases/review/<轮次>/snapshot/`，哈希与范围校验以脚本为准；同一轮次已有不同证据时拒绝覆盖，修订后用新轮次。
 
 **关闭评审。** 只适用于冻结配置 `requireHumanCaseReview=false` 的 run：gate 写 `status=N/A`、reason、`authorizationRef`、`authorizationHash`。授权证据是 run 内 JSON：schemaVersion=1、sourceRef、actorType=human、actor、带时区的 recordedAt、rawRef、rawHash，decision 为 `disable-human-review`，scope 只含 runId 与 runConfigHash。沿用持久 false 时，关联当时明确授权保存该默认值的真实记录；只有配置值没有授权来源时不放行。
 
 **人员身份由宿主核验。** 文件、哈希、结构和范围以 `lifecycle.approved_cases` 输出为准，但脚本证明不了人员身份：宿主先从真实消息上下文或平台审计回执核验人员、授权原文与版本并保留原始输出，跨宿主无法重新核验时继续等待。Agent、子 Agent 的总结或自填的“已验证”字段都不是原始证据；这套哈希只证明一致性，不防恶意篡改。
+
+## 沿用历史审批
+
+换平台或追加执行时，保留各平台独立 run，在 `manifest.source.reusedFrom` 注明来源 run，先运行 `lifecycle.py <runDir> check-reuse`，按脚本状态处理（含无损格式转换，基线与快照核验以脚本为准）：
+
+| 状态 | 处置 |
+| --- | --- |
+| `REUSABLE_EXACT` | 保存本次执行请求原文到 `cases/review/1/raw.json`，运行 `lifecycle.py <runDir> reuse-approval`（参数同 `approve`），通过后直接进第 4 阶段 |
+| `REUSABLE_SCOPE_EXPANSION` | 只请人员确认新增平台范围并保存回复，带 `--confirm-scope-expansion` 运行 `reuse-approval` |
+| `DELTA_REVIEW_REQUIRED` | 运行 `dispatch.py <runConfigPath> case_review` 生成 `evidence/case-review-diff.json`，独立评审与人工确认只审变更用例及受影响规则，通过后走 `approve` |
+| `INVALID_SOURCE` | 按脚本报出的缺失/篡改文件与差异如实反馈并保持阻断，待找回一致原件或建立完整新审批快照后再复用 |
+
+完成条件：`review` 门禁 PASSED 进入本平台准备，或对 `INVALID_SOURCE` 明确报告缺口并保持阻断。

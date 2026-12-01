@@ -3,13 +3,17 @@ from pathlib import Path
 import re
 import sys
 
+from common import safe_path
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
-from cases_tool import _norm as norm_text, deliverable_name, lint, review_matches, summary, vague_expected, verify_survey  # noqa: E402
+from cases_tool import (RENDERERS, _norm as norm_text, deliverable_name, lint, review_matches, source_digest,  # noqa: E402
+                        summary, vague_expected, verify_survey)
 
 CASES = 'cases/cases.json'
 CASE_REVIEW_BASELINE = 'evidence/case-review-baseline.json'
 CASE_REVIEW_RECEIPT = 'evidence/case-review-receipt.json'
 CASE_REVIEW_SNAPSHOT = 'evidence/case-review-baseline-cases.json'
+CASE_REVIEW_DIFF = 'evidence/case-review-diff.json'
 
 
 DEFENSIVE_EXPECTATION_RE = re.compile(
@@ -60,16 +64,31 @@ def validate_steps(steps, assertions):
                 raise ValueError(step['id'] + ': missing assertion or explained setup/cleanup exemption')
 
 
-def load_cases(run_dir):
-    """Parse the reviewed cases.json at the boundary; everything downstream trusts the result."""
+def load_cases_file(path, label=CASES):
+    """Parse and lint a cases.json file at a specific path."""
     import json
-    doc = json.loads((Path(run_dir) / CASES).read_text(encoding='utf-8'))
+    doc = json.loads(Path(path).read_text(encoding='utf-8'))
     if not isinstance(doc, dict):
-        raise ValueError(CASES + ' 必须是 prd-to-cases 的用例文档对象')
+        raise ValueError(label + ' 必须是 prd-to-cases 的用例文档对象')
     errors, _ = lint(doc)
     if errors:
-        raise ValueError(CASES + ' 未通过 lint：' + '; '.join(errors[:5]))
+        raise ValueError(label + ' 未通过 lint：' + '; '.join(errors[:5]))
     return doc
+
+
+def load_cases(run_dir):
+    """Parse the reviewed cases.json at the boundary; everything downstream trusts the result."""
+    return load_cases_file(Path(run_dir) / CASES, CASES)
+
+
+def render_review_artifact(run_dir, doc):
+    """Render the review deliverable matching the run's frozen caseFormat."""
+    fmt = case_format(run_dir)
+    rel = 'cases/' + deliverable_name(doc, fmt)
+    target = safe_path(Path(run_dir), rel)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    RENDERERS[fmt](doc, target)
+    return rel
 
 
 def require_judgeable(doc):
@@ -82,9 +101,16 @@ def require_judgeable(doc):
 def case_format(run_dir):
     """评审文件格式取 run 冻结配置的 caseFormat，旧 run 缺省 xlsx。"""
     import json
-    path = Path(run_dir) / 'argus-model.json'
-    config = json.loads(path.read_text(encoding='utf-8')).get('config', {}) if path.is_file() else {}
-    return config.get('caseFormat', 'xlsx')
+    path = safe_path(Path(run_dir), 'argus-model.json')
+    if not path.is_file():
+        return 'xlsx'
+    try:
+        raw = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return 'xlsx'
+    config = raw.get('config') if isinstance(raw, dict) else None
+    fmt = config.get('caseFormat', 'xlsx') if isinstance(config, dict) else 'xlsx'
+    return fmt if fmt in RENDERERS else 'xlsx'
 
 
 def review_artifacts(run_dir, doc):
@@ -94,7 +120,11 @@ def review_artifacts(run_dir, doc):
 
 def review_artifact_matches(run_dir, doc):
     fmt = case_format(run_dir)
-    path = Path(run_dir) / 'cases' / deliverable_name(doc, fmt)
+    rel = 'cases/' + deliverable_name(doc, fmt)
+    try:
+        path = safe_path(Path(run_dir), rel)
+    except ValueError:
+        return False
     return review_matches(path, doc, fmt)
 
 

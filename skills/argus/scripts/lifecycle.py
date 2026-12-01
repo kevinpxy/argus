@@ -13,9 +13,13 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (digest, file_hash, path_names, publish_bytes, require, safe_path, unique,
-                    write_json_atomic)
-from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASE_REVIEW_SNAPSHOT, CASES,
-                           execution_cases as convert, load_cases, require_judgeable, review_artifacts)
+                    write_bytes_atomic, write_json_atomic)
+from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF, CASE_REVIEW_RECEIPT, CASE_REVIEW_SNAPSHOT, CASES,
+                           execution_cases as convert, load_cases, render_review_artifact, require_judgeable,
+                           review_artifact_matches, review_artifacts)
+from case_reuse import (APPROVE_DECISION, REUSE_DECISION, approval_scope, evaluate_reuse, expected_input_hash,
+                        extract_reuse_meta, freeze_approval_snapshot, human_evidence, public_reuse_report,
+                        verify_approval_snapshot)
 
 
 @contextmanager
@@ -27,23 +31,6 @@ def locked(run):
 
 def read(run, name):
     return json.loads(safe_path(run, name).read_text())
-
-
-def human_evidence(run, reference, expected_hash, decision, scope):
-    require(bool(reference) and bool(expected_hash), "missing human evidence reference/hash")
-    require(file_hash(safe_path(run, reference)) == expected_hash, "changed human evidence")
-    evidence = read(run, reference)
-    require(evidence.get("schemaVersion") == 1 and evidence.get("actorType") == "human"
-            and evidence.get("actor") and evidence.get("sourceRef"), "missing human evidence provenance")
-    require(evidence.get("decision") == decision and evidence.get("scope") == scope,
-            "human evidence decision/scope mismatch")
-    require(datetime.fromisoformat(evidence["recordedAt"]).utcoffset() is not None,
-            "human evidence timestamp requires timezone")
-    require(evidence.get("rawRef") and evidence.get("rawHash"), "missing raw human evidence")
-    require(file_hash(safe_path(run, evidence["rawRef"])) == evidence["rawHash"],
-            "changed raw human evidence")
-    # shortcut: local hashes prove consistency only; the host must verify the original human source.
-    return evidence
 
 
 def approved_cases(run, manifest):
@@ -68,18 +55,51 @@ def approved_cases(run, manifest):
         require(set(review_artifacts(run, doc)) <= hashes.keys(), "incomplete approval artifact hashes")
         for name, expected in hashes.items():
             require(file_hash(safe_path(run, name)) == expected, "changed approved artifact: " + name)
+        source = manifest.get("source")
+        if isinstance(source, dict) and (source.get("prdHash") or source.get("revision")):
+            require(digest(cases) == manifest["baselineHash"], "stale review baselineHash")
+            require(
+                manifest["inputHash"] == expected_input_hash(manifest, matrix_deferred=bool(gate.get("matrixDeferred"))),
+                "stale review inputHash",
+            )
+        snap_gaps = verify_approval_snapshot(run, gate)
+        require(not snap_gaps, "; ".join(snap_gaps))
+        approval_mode = gate.get("approvalMode", "direct")
+        require(approval_mode in ("direct", "reused"), "invalid approval mode")
+        reuse_meta = extract_reuse_meta(gate)
         case_ids = sorted(unique([c["caseId"] for c in cases], "review case IDs"))
-        scope = {key: manifest[key] for key in ("runId", "baselineHash", "inputHash", "runConfigHash")}
-        scope.update(artifactHashes=hashes, caseIds=case_ids)
-        if not gate.get("matrixDeferred"):
-            matrix = manifest.get("requiredMatrix")
-            require(isinstance(matrix, list) and matrix, "missing required review matrix")
-            unique(matrix, "review matrix")
-            scope["requiredMatrix"] = matrix
-        evidence = human_evidence(run, gate["approvalRef"], gate.get("approvalHash"),
-                                  "approve-cases-and-validate", scope)
+        scope = approval_scope(
+            manifest,
+            hashes,
+            case_ids,
+            matrix_deferred=bool(gate.get("matrixDeferred")),
+            snapshot=gate.get("snapshot"),
+            reuse_meta=reuse_meta,
+        )
+        decision = REUSE_DECISION if approval_mode == "reused" else APPROVE_DECISION
+        evidence = human_evidence(run, gate["approvalRef"], gate.get("approvalHash"), decision, scope)
         require(gate["reviewer"] == evidence["actor"] and gate["reviewedAt"] == evidence["recordedAt"],
                 "review identity/time mismatch")
+        if approval_mode == "reused":
+            info = evaluate_reuse(run, manifest, doc)
+            require(info["status"] in ("REUSABLE_EXACT", "REUSABLE_SCOPE_EXPANSION"),
+                    "reused approval source invalid: " + "; ".join(info.get("gaps") or [info["status"]]))
+            require(not info.get("missingMatrix"), "; ".join(info.get("gaps") or ["missing requiredMatrix"]))
+            if info["status"] == "REUSABLE_SCOPE_EXPANSION":
+                require(
+                    gate.get("scopeExpansionConfirmed") is True
+                    and gate.get("addedMatrix") == info["addedMatrix"]
+                    and gate.get("parentRequiredMatrix") == info["parentMatrix"],
+                    "reused approval missing confirmed platform scope expansion",
+                )
+            parent = info["parent"]
+            require(
+                gate.get("reusedFrom") == info["reusedFrom"]
+                and gate.get("parentApprovalHash") == parent["approvalHash"]
+                and gate.get("parentCasesHash") == parent["approvedCasesSourceDigest"]
+                and gate.get("rootApproval") == parent["rootApproval"],
+                "reused approval provenance mismatch",
+            )
         imported = manifest.get("reviewImport")
         if imported is not None:
             refs = imported.get("artifactRefs")
@@ -92,56 +112,238 @@ def approved_cases(run, manifest):
     return cases
 
 
+def _validate_review_import(run, manifest):
+    imported = manifest.get("reviewImport")
+    if imported is None:
+        return []
+    refs = imported.get("artifactRefs") if isinstance(imported, dict) else None
+    require(isinstance(refs, list) and bool(refs), "review import artifacts are not approved")
+    for ref in refs:
+        require(safe_path(run, ref).is_file(), f"missing review import artifact: {ref}")
+    return list(refs)
+
+
 def approve(run, raw_ref, actor, recorded_at, source_ref, review_round):
-    """Record an explicit human approval; every hash is computed here, never hand-written."""
+    """Record an explicit human approval and freeze immutable snapshots of the approved artifacts."""
     from phase_gate import verify_design_proof
     from scheduler import save
     with locked(run):
         manifest = read(run, "manifest.json")
+        config = read(run, "argus-model.json")
+        require(config.get("runId") == manifest.get("runId"), "stale frozen configuration")
+        require(manifest.get("runConfigHash") == file_hash(safe_path(run, "argus-model.json")),
+                "missing or changed frozen configuration hash")
+        require(config["config"].get("execution", {}).get("requireHumanCaseReview", True) is True,
+                "human review is disabled in frozen configuration")
         require(manifest.get("gates", {}).get("design", {}).get("status") == "PASSED", "design gate is not PASSED")
         gaps = verify_design_proof(run, manifest)
         require(not gaps, "; ".join(gaps))
+        cr_path = safe_path(run, CASE_REVIEW_RECEIPT)
+        if cr_path.is_file():
+            cr = json.loads(cr_path.read_text(encoding="utf-8"))
+            require(not (isinstance(cr, dict) and cr.get("mode") == "reused"),
+                    "reused case-review receipt requires reuse-approval instead of direct approve")
         require(datetime.fromisoformat(recorded_at).utcoffset() is not None, "recordedAt requires timezone")
+        raw_path = safe_path(run, raw_ref)
+        require(raw_path.is_file(), "missing raw human evidence")
         source = manifest.get("source") or {}
         require(bool(source.get("prdHash")) and bool(source.get("revision")), "missing manifest.source.prdHash/revision")
         matrix = manifest.get("requiredMatrix")
         if matrix is not None:
             require(isinstance(matrix, list) and matrix, "missing required review matrix")
             unique(matrix, "review matrix")
+        import_refs = _validate_review_import(run, manifest)
         doc = load_cases(run)
         cases = convert(doc)
         manifest["baselineHash"] = digest(cases)
-        input_payload = {"source": source, "runConfigHash": manifest.get("runConfigHash"),
-                         "baselineHash": manifest["baselineHash"]}
-        if matrix is not None:
-            input_payload["requiredMatrix"] = matrix
-        manifest["inputHash"] = digest(input_payload)
-        names = list(review_artifacts(run, doc)) + list((manifest.get("reviewImport") or {}).get("artifactRefs") or [])
+        manifest["inputHash"] = expected_input_hash(manifest, matrix_deferred=matrix is None)
+        names = list(review_artifacts(run, doc)) + import_refs
         hashes = {name: file_hash(safe_path(run, name)) for name in names}
-        scope = {key: manifest[key] for key in ("runId", "baselineHash", "inputHash", "runConfigHash")}
-        scope.update(artifactHashes=hashes, caseIds=sorted(c["caseId"] for c in cases))
-        if matrix is not None:
-            scope["requiredMatrix"] = matrix
+        snapshot = freeze_approval_snapshot(run, review_round, doc, manifest)
+        scope = approval_scope(
+            manifest,
+            hashes,
+            sorted(c["caseId"] for c in cases),
+            matrix_deferred=matrix is None,
+            snapshot=snapshot,
+        )
         approval_ref = f"cases/review/{review_round}/approval.json"
         target = safe_path(run, approval_ref)
         target.parent.mkdir(parents=True, exist_ok=True)
         publish_bytes(target, (json.dumps({
             "schemaVersion": 1, "sourceRef": source_ref, "actorType": "human", "actor": actor,
-            "recordedAt": recorded_at, "decision": "approve-cases-and-validate", "rawRef": raw_ref,
-            "rawHash": file_hash(safe_path(run, raw_ref)), "scope": scope,
+            "recordedAt": recorded_at, "decision": APPROVE_DECISION, "rawRef": raw_ref,
+            "rawHash": file_hash(raw_path), "scope": scope,
         }, ensure_ascii=False, indent=2) + "\n").encode())
         manifest["state"] = "case_review_passed"
         gate = {
             "status": "PASSED", "runId": manifest["runId"], "baselineHash": manifest["baselineHash"],
-            "inputHash": manifest["inputHash"], "artifactHashes": hashes, "reviewer": actor,
-            "reviewedAt": recorded_at, "approvalRef": approval_ref, "approvalHash": file_hash(target)}
+            "inputHash": manifest["inputHash"], "artifactHashes": hashes, "snapshot": snapshot,
+            "reviewer": actor, "reviewedAt": recorded_at, "approvalRef": approval_ref,
+            "approvalHash": file_hash(target),
+        }
         if matrix is None:
             gate["matrixDeferred"] = True
         manifest.setdefault("gates", {})["humanCaseReview"] = gate
         manifest.setdefault("timing", {}).setdefault("review", {})["approvedAt"] = recorded_at
         approved_cases(run, manifest)
         save(safe_path(run, "manifest.json"), manifest)
-    return {"status": "PASSED", "approvalRef": approval_ref, "cases": len(cases)}
+    return {"status": "PASSED", "approvalRef": approval_ref, "snapshotDir": snapshot["dir"], "cases": len(cases)}
+
+
+def _format_invalid_reuse(info):
+    parts = list(info.get("gaps") or [])
+    for key, label in (("snapshotVsWorkingDiff", "快照与当前目录用例差异"), ("unverifiedDiff", "与来源目录用例差异")):
+        diff = info.get(key)
+        if isinstance(diff, dict) and not diff.get("identical"):
+            changed = "、".join(diff.get("changedCaseIds") or [])
+            rules = "、".join(diff.get("affectedRuleIds") or [])
+            if changed:
+                parts.append(f"{label}（未核验，不能直接放行）：变更用例 {changed}，受影响规则 {rules or '无'}")
+    return "; ".join(parts) or "invalid reuse source"
+
+
+def reuse_approval(run, raw_ref, actor, recorded_at, source_ref, review_round=1, confirm_scope_expansion=False):
+    """Inherit verified independent review and human case approval from manifest.source.reusedFrom."""
+    from phase_gate import complete_design, verify_design_proof
+    from scheduler import save
+    with locked(run):
+        manifest = read(run, "manifest.json")
+        config = read(run, "argus-model.json")
+        require(config.get("runId") == manifest.get("runId"), "stale frozen configuration")
+        require(manifest.get("runConfigHash") == file_hash(safe_path(run, "argus-model.json")),
+                "missing or changed frozen configuration hash")
+        require(config["config"].get("execution", {}).get("requireHumanCaseReview", True) is True,
+                "human review is disabled in frozen configuration")
+        require(datetime.fromisoformat(recorded_at).utcoffset() is not None, "recordedAt requires timezone")
+        raw_path = safe_path(run, raw_ref)
+        require(raw_path.is_file(), "missing raw human evidence")
+        require(type(review_round) is int and review_round > 0, "invalid review round")
+        import_refs = _validate_review_import(run, manifest)
+
+        info = evaluate_reuse(run, manifest)
+        status = info["status"]
+        require(status != "NOT_REUSED", "manifest.source.reusedFrom 未设置，无法沿用历史审批")
+        if status == "INVALID_SOURCE":
+            raise ValueError(_format_invalid_reuse(info))
+        if status == "DELTA_REVIEW_REQUIRED":
+            diff = info["diff"]
+            changed = "、".join(diff.get("changedCaseIds") or []) or "非用例字段"
+            rules = "、".join(diff.get("affectedRuleIds") or []) or "无"
+            raise ValueError(
+                f"用例与来源已批准版本存在差异（变更用例：{changed}；受影响规则：{rules}），"
+                "不能跳过评审；请先运行 dispatch.py case_review 对差异做独立评审再人工确认"
+            )
+        if status == "REUSABLE_SCOPE_EXPANSION":
+            if info.get("missingMatrix"):
+                raise ValueError("; ".join(info["gaps"]))
+            require(
+                confirm_scope_expansion,
+                f"来源 run {info['reusedFrom']} 原审批限定矩阵 {info['parentMatrix']}，"
+                f"新增平台范围 {info['addedMatrix']} 须由人员确认后传入 --confirm-scope-expansion",
+            )
+
+        parent = info["parent"]
+        parent_dir = Path(info["parentDir"])
+        cases_target = safe_path(run, CASES)
+        if not info["casesPresent"]:
+            write_bytes_atomic(cases_target, safe_path(parent_dir, parent["approvedCasesRef"]).read_bytes())
+
+        doc = load_cases(run)
+        if not review_artifact_matches(run, doc):
+            render_review_artifact(run, doc)
+        require(review_artifact_matches(run, doc), "评审表与 cases.json 不一致")
+
+        reused_cr = {
+            "schemaVersion": 1,
+            "role": "case_review",
+            "mode": "reused",
+            "status": "completed",
+            "reusedFrom": info["reusedFrom"],
+            "parentApprovalRef": parent["approvalRef"],
+            "parentApprovalHash": parent["approvalHash"],
+            "parentCaseReviewReceiptRef": parent["caseReviewReceiptRef"],
+            "parentCaseReviewReceiptHash": parent["caseReviewReceiptHash"],
+            "parentCasesHash": parent["approvedCasesSourceDigest"],
+            "casesHashAfterReview": file_hash(cases_target),
+            "recordedAt": recorded_at,
+        }
+        cr_path = safe_path(run, CASE_REVIEW_RECEIPT)
+        existing_cr = json.loads(cr_path.read_text(encoding="utf-8")) if cr_path.is_file() else None
+        if existing_cr != reused_cr:
+            write_json_atomic(cr_path, reused_cr)
+
+        design_ok = (
+            ((manifest.get("gates") or {}).get("design") or {}).get("status") == "PASSED"
+            and not verify_design_proof(run, manifest)
+        )
+        if not design_ok:
+            design_gate = complete_design(run)
+            require(not design_gate.gaps, "; ".join(design_gate.gaps))
+
+        manifest = read(run, "manifest.json")
+        matrix = manifest.get("requiredMatrix")
+        if matrix is not None:
+            require(isinstance(matrix, list) and matrix, "missing required review matrix")
+            unique(matrix, "review matrix")
+        cases = convert(doc)
+        manifest["baselineHash"] = digest(cases)
+        manifest["inputHash"] = expected_input_hash(manifest, matrix_deferred=matrix is None)
+        names = list(review_artifacts(run, doc)) + import_refs
+        hashes = {name: file_hash(safe_path(run, name)) for name in names}
+        snapshot = freeze_approval_snapshot(run, review_round, doc, manifest)
+        reuse_meta = {
+            "approvalMode": "reused",
+            "reusedFrom": info["reusedFrom"],
+            "parentApprovalRef": parent["approvalRef"],
+            "parentApprovalHash": parent["approvalHash"],
+            "parentCasesHash": parent["approvedCasesSourceDigest"],
+            "rootApproval": parent["rootApproval"],
+        }
+        if status == "REUSABLE_SCOPE_EXPANSION":
+            reuse_meta["scopeExpansionConfirmed"] = True
+            reuse_meta["parentRequiredMatrix"] = info["parentMatrix"]
+            reuse_meta["addedMatrix"] = info["addedMatrix"]
+        scope = approval_scope(
+            manifest,
+            hashes,
+            sorted(c["caseId"] for c in cases),
+            matrix_deferred=matrix is None,
+            snapshot=snapshot,
+            reuse_meta=reuse_meta,
+        )
+        approval_ref = f"cases/review/{review_round}/approval.json"
+        target = safe_path(run, approval_ref)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        publish_bytes(target, (json.dumps({
+            "schemaVersion": 1, "sourceRef": source_ref, "actorType": "human", "actor": actor,
+            "recordedAt": recorded_at, "decision": REUSE_DECISION, "rawRef": raw_ref,
+            "rawHash": file_hash(raw_path), "scope": scope,
+        }, ensure_ascii=False, indent=2) + "\n").encode())
+        manifest["state"] = "case_review_passed"
+        gate = {
+            "status": "PASSED", "runId": manifest["runId"], "baselineHash": manifest["baselineHash"],
+            "inputHash": manifest["inputHash"], "artifactHashes": hashes, "snapshot": snapshot,
+            "reviewer": actor, "reviewedAt": recorded_at, "approvalRef": approval_ref,
+            "approvalHash": file_hash(target), **reuse_meta,
+        }
+        if matrix is None:
+            gate["matrixDeferred"] = True
+        manifest.setdefault("gates", {})["humanCaseReview"] = gate
+        manifest.setdefault("timing", {}).setdefault("review", {})["approvedAt"] = recorded_at
+        approved_cases(run, manifest)
+        save(safe_path(run, "manifest.json"), manifest)
+    return {
+        "status": "PASSED",
+        "approvalMode": "reused",
+        "reusedFrom": info["reusedFrom"],
+        "approvalRef": approval_ref,
+        "snapshotDir": snapshot["dir"],
+        "cases": len(cases),
+        "formatConversion": info["formatConversion"],
+        "scopeExpansionConfirmed": bool(reuse_meta.get("scopeExpansionConfirmed")),
+        "addedMatrix": info["addedMatrix"],
+    }
 
 
 def publication_inputs(run, task_id):
@@ -441,6 +643,15 @@ def record_case_review(run, agent_id, evidence_ref, dispositions_ref, review_mod
         }
         if review_model and str(review_model).strip():
             receipt["reviewModel"] = str(review_model).strip()
+        diff_path = safe_path(run, CASE_REVIEW_DIFF)
+        if diff_path.is_file():
+            try:
+                diff_doc = json.loads(diff_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                diff_doc = None
+            if isinstance(diff_doc, dict) and diff_doc.get("casesHashBeforeReview") == before_hash:
+                receipt["reviewScope"] = "delta"
+                receipt["diffRef"] = CASE_REVIEW_DIFF
         write_json_atomic(receipt_path, receipt)
         return {
             "status": "PASSED",
@@ -456,21 +667,34 @@ def record_case_review(run, agent_id, evidence_ref, dispositions_ref, review_mod
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("run", type=Path)
-    parser.add_argument("operation", choices=("publish", "cleanup", "bind", "approve", "case-review"))
+    parser.add_argument("operation", choices=("publish", "cleanup", "bind", "approve", "case-review", "check-reuse", "reuse-approval"))
     parser.add_argument("task", nargs="?")
     parser.add_argument("--attempt", type=int)
-    parser.add_argument("--raw", help="approve: run 内保存的人员原始回复或平台审批回执")
-    parser.add_argument("--actor", help="approve: 原始记录中的人员身份")
-    parser.add_argument("--recorded-at", help="approve: 原始记录时间，ISO 8601 带时区")
-    parser.add_argument("--source-ref", help="approve: 可重新读取的真实消息或审批记录引用")
-    parser.add_argument("--round", type=int, default=1, help="approve: 评审轮次")
+    parser.add_argument("--raw", help="approve/reuse-approval: run 内保存的人员原始回复或平台审批回执")
+    parser.add_argument("--actor", help="approve/reuse-approval: 原始记录中的人员身份")
+    parser.add_argument("--recorded-at", help="approve/reuse-approval: 原始记录时间，ISO 8601 带时区")
+    parser.add_argument("--source-ref", help="approve/reuse-approval: 可重新读取的真实消息或审批记录引用")
+    parser.add_argument("--round", type=int, default=1, help="approve/reuse-approval: 评审轮次")
+    parser.add_argument("--confirm-scope-expansion", action="store_true",
+                        help="reuse-approval: 人员已明确确认新增平台/矩阵范围")
     parser.add_argument("--agent-id", help="case-review: 独立评审子代理标识")
     parser.add_argument("--evidence", help="case-review: run 内保存的评审意见文件路径")
     parser.add_argument("--dispositions", help="case-review: run 内逐条处置评审意见的 JSON 文件")
     parser.add_argument("--review-model", help="case-review: 独立评审实际使用的模型标识（可选）")
     args = parser.parse_args()
     try:
-        if args.operation == "approve":
+        if args.operation == "check-reuse":
+            info = evaluate_reuse(args.run)
+            print(json.dumps(public_reuse_report(info), ensure_ascii=False, indent=2))
+            return 0 if info["status"] in ("REUSABLE_EXACT", "REUSABLE_SCOPE_EXPANSION", "DELTA_REVIEW_REQUIRED") else 2
+        if args.operation == "reuse-approval":
+            require(all((args.raw, args.actor, args.recorded_at, args.source_ref)),
+                    "reuse-approval requires --raw --actor --recorded-at --source-ref")
+            result = reuse_approval(
+                args.run, args.raw, args.actor, args.recorded_at, args.source_ref,
+                args.round, args.confirm_scope_expansion,
+            )
+        elif args.operation == "approve":
             require(all((args.raw, args.actor, args.recorded_at, args.source_ref)),
                     "approve requires --raw --actor --recorded-at --source-ref")
             result = approve(args.run, args.raw, args.actor, args.recorded_at, args.source_ref, args.round)
@@ -487,10 +711,10 @@ def main():
         else:
             require(bool(args.task), "task is required")
             result = publish(args.run, args.task) if args.operation == "publish" else cleanup(args.run, args.task, args.attempt)
-        print(json.dumps(result))
+        print(json.dumps(result, ensure_ascii=False))
         return 0
     except (ValueError, OSError, KeyError, TypeError) as exc:
-        print(json.dumps({"status": "BLOCKED", "reason": str(exc), "retryable": False}))
+        print(json.dumps({"status": "BLOCKED", "reason": str(exc), "retryable": False}, ensure_ascii=False))
         return 2
 
 

@@ -46,7 +46,7 @@ python3 <本目录>/scripts/lifecycle.py <runDir> approve --raw cases/review/<�
 python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 ```
 
-完成标准是 review 门禁 PASSED。什么算明确通过见 [人工用例评审门禁](references/contracts.md#人工用例评审门禁)。
+完成标准是 review 门禁 PASSED。什么算明确通过见 [人工用例评审门禁](references/contracts.md#人工用例评审门禁)；同基线追加平台见 [沿用历史审批](references/case-review.md#沿用历史审批)。
 
 ## 4. 探索页面并生成脚本
 
