@@ -104,8 +104,8 @@ class DeliveryNamesTest(unittest.TestCase):
                 "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}}))
             incomplete = [{"caseId": "TC-2", "status": "flaky", "reason": "同脚本重跑结果不一致"},
                           {"caseId": "TC-3", "status": "failed", "attribution": "unknown", "reason": "接口 200 但画面仍为失败页"},
-                          {"caseId": "TC-4", "status": "blocked", "reason": "缺少品牌数据"},
-                          {"caseId": "TC-5", "status": "error", "reason": "设备断连"}]
+                          {"caseId": "TC-4", "status": "blocked", "reason": "测试库缺少已归档品牌数据且无后台造数入口"},
+                          {"caseId": "TC-5", "status": "error", "reason": "执行至提交页时真机连接断开，未能完成结果断言"}]
             data = {"schemaVersion": 1, "runId": "run", "bugs": [], "summary": {
                 "status": "failed", "scope": "partial", "coverage": {}, "p0": {}, "counts": {},
                 "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 5,
@@ -119,14 +119,15 @@ class DeliveryNamesTest(unittest.TestCase):
             with Path(receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
                 cell = next(csv.DictReader(stream))["未执行或失败的用例"]
             self.assertEqual(cell, "TC-2（不稳定：同脚本重跑结果不一致）\nTC-3（失败·待复现：接口 200 但画面仍为失败页）\n"
-                                   "TC-4（阻塞：缺少品牌数据）\nTC-5（执行出错：设备断连）")
+                                   "TC-4（阻塞：测试库缺少已归档品牌数据且无后台造数入口）\n"
+                                   "TC-5（执行出错：执行至提交页时真机连接断开，未能完成结果断言）")
 
     def test_failed_cases_require_attribution(self):
         with tempfile.TemporaryDirectory() as tmp:
             _, config = self.make_run(Path(tmp), "csv")
             data = self.bug_data([])
             item = data["summary"]["incompleteCases"][0]
-            for bad in ({}, {"attribution": "test", "reason": "脚本点错按钮"}, {"attribution": "unknown"},
+            for bad in ({}, {"attribution": "test", "reason": "脚本定位器点错按钮导致断言失败"}, {"attribution": "unknown"},
                         {"attribution": "product", "bugId": "BUG-9"}):
                 item.clear()
                 item.update({"caseId": "TC-1", "status": "failed", **bad})
@@ -141,7 +142,49 @@ class DeliveryNamesTest(unittest.TestCase):
             item.update({"status": "failed", "attribution": "product", "bugId": "BUG-1"})
             receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
             with Path(receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
-                self.assertEqual(next(csv.DictReader(stream))["未执行或失败的用例"], "TC-1（失败·产品缺陷 BUG-1）")
+                self.assertEqual(next(csv.DictReader(stream))["未执行或失败的用例"], "TC-1（失败·产品缺陷：输入未截断）")
+
+    def test_incomplete_reasons_reject_raw_tokens_and_vague_stubs(self):
+        from openpyxl import load_workbook
+        with tempfile.TemporaryDirectory() as tmp:
+            _, config = self.make_run(Path(tmp), "xlsx")
+            for bad_reason in (
+                "missing capability: hot-brands-lt-10",
+                "missing capability: network-fault",
+                "missing capability: spec-note-only",
+                "缺少 hot-brands-lt-10 能力，无法执行",
+                "缺少品牌数据",
+                "设备断连",
+            ):
+                data = {"schemaVersion": 1, "runId": "run", "bugs": [], "summary": {
+                    "status": "failed", "scope": "partial", "coverage": {}, "p0": {}, "counts": {},
+                    "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 1,
+                    "executedCount": 0, "passedCount": 0,
+                    "incompleteCases": [{"caseId": "TC-17", "status": "blocked", "reason": bad_reason}],
+                    "executor": "agent", "executedAt": "2026-12-01T12:00:00+08:00"}}
+                with self.subTest(bad_reason=bad_reason), self.assertRaisesRegex(ValueError, "reason"):
+                    publish(config, data, delivery_date="20261201", feature_name="汇总校验")
+
+            data = self.bug_data([])
+            data["summary"]["caseCount"] = 3
+            data["summary"]["executedCount"] = 1
+            data["summary"]["incompleteCases"] = [
+                {"caseId": "TC-1", "status": "failed", "attribution": "product", "bugId": "BUG-1"},
+                {"caseId": "TC-17", "status": "blocked",
+                 "reason": "测试环境热门品牌不少于 10 个且无造数入口，无法验证不足 10 条时的展示"},
+                {"caseId": "TC-69", "status": "skipped", "reason": "仅限 iOS，本次授权范围仅 Android"},
+            ]
+            receipt = publish(config, data, delivery_date="20261201", feature_name="汇总校验")
+            workbook = load_workbook(Path(receipt["summaryDelivery"]))
+            sheet = workbook["测试汇总表"]
+            self.assertEqual(
+                sheet["F2"].value,
+                "TC-1（失败·产品缺陷：输入未截断）\n"
+                "TC-17（阻塞：测试环境热门品牌不少于 10 个且无造数入口，无法验证不足 10 条时的展示）\n"
+                "TC-69（跳过：仅限 iOS，本次授权范围仅 Android）",
+            )
+            self.assertGreaterEqual(sheet.column_dimensions["F"].width, 50)
+            workbook.close()
 
     def test_named_project_requires_matching_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -213,17 +256,13 @@ class DeliveryNamesTest(unittest.TestCase):
                       "evidence": evidence, "analysis": "待查", "priority": "P1"}]}
 
     def test_xlsx_embeds_screenshots_and_puts_priority_first(self):
-        import struct, zlib
         from zipfile import ZipFile
         from openpyxl import load_workbook
         with tempfile.TemporaryDirectory() as tmp:
             state = Path(tmp)
             _, config = self.make_run(state, "xlsx")
             png = state / "shot.png"
-            raw = b"\x00\xff\x00\x00" * 1
-            chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
-            png.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 2, 8, 2, 0, 0, 0))
-                            + chunk(b"IDAT", zlib.compress(raw * 2)) + chunk(b"IEND", b""))
+            self.make_png(png)
             receipt = publish(config, self.bug_data([str(png), "missing.png", "page.xml"]),
                               delivery_date="20261105", feature_name="测试")
             path = Path(receipt["bugDelivery"])
@@ -231,12 +270,77 @@ class DeliveryNamesTest(unittest.TestCase):
             sheet = workbook["Bug列表"]
             self.assertEqual([c.value for c in sheet[1]], ["优先级", "模块", "标题描述", "操作步骤", "证据（截图）", "期望"])
             self.assertEqual(sheet["A2"].value, "P1")
-            self.assertEqual(sheet["E2"].value, "missing.png", "能嵌入的截图不再以路径展示")
+            expected_missing = (config.parent / "missing.png").resolve().as_uri()
+            self.assertEqual(sheet["E2"].value, expected_missing, "无法嵌入的截图以可打开的 file:// 绝对路径展示")
+            self.assertEqual(sheet["E2"].hyperlink.target, expected_missing)
             workbook.close()
             with ZipFile(path) as archive:
                 self.assertEqual(sum(n.startswith("xl/media/") for n in archive.namelist()), 1)
             self.assertEqual(publish(config, self.bug_data([str(png), "missing.png"]),
                                      delivery_date="20261105", feature_name="测试")["status"], "LOCAL_COMPLETED")
+
+    def make_png(self, path):
+        import struct, zlib
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = b"\x00\xff\x00\x00" * 1
+        chunk = lambda kind, body: struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+        path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 2, 8, 2, 0, 0, 0))
+                         + chunk(b"IDAT", zlib.compress(raw * 2)) + chunk(b"IEND", b""))
+
+    def test_reproduction_string_and_relative_evidence_in_xlsx_and_csv(self):
+        from zipfile import ZipFile
+        from openpyxl import load_workbook
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            _, config = self.make_run(state, "xlsx")
+            rel_png = "evidence/cases/TC-032/2026-12-01T095447.872802+0000/screenshot.png"
+            self.make_png(config.parent / rel_png)
+            rel_webp = "evidence/cases/TC-032/shot.webp"
+            (config.parent / rel_webp).write_bytes(b"RIFF\x00\x00\x00\x00WEBP")
+            data = self.bug_data([rel_png])
+            data["bugs"][0]["reproduction"] = "清除全部已选区域"
+            receipt = publish(config, data, delivery_date="20261201", feature_name="拓展区域")
+            xlsx_path = Path(receipt["bugDelivery"])
+            workbook = load_workbook(xlsx_path)
+            sheet = workbook["Bug列表"]
+            self.assertEqual(sheet["D2"].value, "清除全部已选区域")
+            self.assertIsNone(sheet["E2"].value)
+            workbook.close()
+            with ZipFile(xlsx_path) as archive:
+                self.assertEqual(sum(n.startswith("xl/media/") for n in archive.namelist()), 1)
+
+            # Unembeddable relative screenshot (.webp) and single-string evidence resolve to file:// URI.
+            data["bugs"][0]["reproduction"] = "1. 打开查询页\r\n2. 点击清空"
+            data["bugs"][0]["evidence"] = rel_webp
+            receipt = publish(config, data, delivery_date="20261201", feature_name="拓展区域")
+            workbook = load_workbook(Path(receipt["bugDelivery"]))
+            sheet = workbook["Bug列表"]
+            expected_webp = (config.parent / rel_webp).resolve().as_uri()
+            self.assertEqual(sheet["D2"].value, "1. 打开查询页\n2. 点击清空")
+            self.assertEqual(sheet["E2"].value, expected_webp)
+            self.assertEqual(sheet["E2"].hyperlink.target, expected_webp)
+            workbook.close()
+
+            # Invalid reproduction type fails loudly instead of corrupting output.
+            data["bugs"][0]["reproduction"] = 123
+            with self.assertRaisesRegex(ValueError, "reproduction"):
+                publish(config, data, delivery_date="20261201", feature_name="拓展区域")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp)
+            _, config = self.make_run(state, "csv")
+            rel_png = "evidence/cases/TC-032/2026-12-01T095447.872802+0000/screenshot.png"
+            self.make_png(config.parent / rel_png)
+            data = self.bug_data([rel_png, "https://example.com/a.png?k=1"])
+            data["bugs"][0]["reproduction"] = "清除全部已选区域"
+            receipt = publish(config, data, delivery_date="20261201", feature_name="拓展区域")
+            with Path(receipt["bugDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
+                row = next(csv.DictReader(stream))
+            self.assertEqual(row["操作步骤"], "清除全部已选区域")
+            self.assertEqual(
+                row["证据（截图）"],
+                f"{(config.parent / rel_png).resolve().as_uri()}\nhttps://example.com/a.png?k=1",
+            )
 
     def test_legacy_bug_table_header_migrates(self):
         with tempfile.TemporaryDirectory() as tmp:
