@@ -1,6 +1,6 @@
 ---
 name: prd-to-cases
-description: Turns a PRD into human-review test cases (Excel, XMind or CSV) in one short pass: list the rules, settle ambiguities, write cases, run an independent review, render. Use when someone wants test cases from requirements, or when argus reaches its design stage.
+description: "Turns a PRD into human-review test cases (Excel, XMind or CSV) in one short pass: list the rules, settle ambiguities, write cases, run an independent review, render. Use when someone wants test cases from requirements, or when argus reaches its design stage."
 ---
 
 # PRD 到用例
