@@ -7,7 +7,7 @@ description: Executes supplied cases or an Argus baseline on authorized local An
 
 目标是让范围内每条已批准用例在授权的本地真机上留下真实的业务状态断言和可追溯证据，同时对 App 仓库只读、安装包由用户提供。模拟器和云真机不在本版本范围内。通用规则在 [Argus 契约](../argus/references/contracts.md)，文件位置在 [私有存储规则](../setup-argus/references/storage.md)，平台选择在 [平台路由](../decision-router/references/platform-routing.md)，用到哪节读哪节。
 
-输入是已批准用例、授权设备矩阵、用户提供的 App 安装包、服务目标、预算和 `workspacePath`。人工批准后才开始执行。
+输入是已批准用例、授权设备矩阵、已装被测 App（或用户提供的本机安装包）、服务目标、预算和 `workspacePath`。人工批准后才开始执行。
 
 ## 1. 确定 App 与测试范围
 

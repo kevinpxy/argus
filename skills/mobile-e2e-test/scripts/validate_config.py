@@ -44,15 +44,19 @@ def target_issues(index, target, used_ports):
     spec = PLATFORM_FIELDS.get(platform, {})
     allowed = COMMON | set(spec.get("required", ())) | set(spec.get("optional", ())) | set(spec.get("signing", ()))
     found += [f"{name}.{key}: unsupported field" for key in sorted(set(target) - allowed) if platform in PLATFORM_FIELDS]
-    for key in ("deviceId", "appId", "appPath"):
+    for key in ("deviceId", "appId"):
         if blank(target.get(key)):
             found.append(f"{name}.{key}: required")
-    if not blank(target.get("appPath")):
-        path = Path(target["appPath"])
-        if not path.is_absolute():
-            found.append(f"{name}.appPath: must be absolute")
-        elif not path.exists():
-            found.append(f"{name}.appPath: file not found")
+    app_path = target.get("appPath")
+    if app_path not in (None, ""):
+        if blank(app_path):
+            found.append(f"{name}.appPath: must be text")
+        else:
+            path = Path(app_path)
+            if not path.is_absolute():
+                found.append(f"{name}.appPath: must be absolute")
+            elif not path.exists():
+                found.append(f"{name}.appPath: file not found")
     virtual = target.get("virtualDevice", False)
     if type(virtual) is not bool:
         found.append(f"{name}.virtualDevice: must be boolean")

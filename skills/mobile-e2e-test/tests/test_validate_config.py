@@ -75,6 +75,17 @@ class ValidateConfigTest(unittest.TestCase):
         self.assertEqual(self.issues(self.config(self.prebuilt())), [])
         self.assertIn("targets[0].wdaLocalPort: required", self.issues(self.config(self.prebuilt(wdaLocalPort=None))))
 
+    def test_app_path_is_optional_and_validated_when_present(self):
+        ios_testflight = self.prebuilt()
+        ios_testflight.pop("appPath")
+        self.assertEqual(self.issues(self.config(ios_testflight)), [])
+        self.assertEqual(self.issues(self.config(self.android(appPath=""))), [])
+        self.assertEqual(self.issues(self.config(self.android(appPath=None))), [])
+        self.assertIn("targets[0].appPath: must be text", self.issues(self.config(self.android(appPath="   "))))
+        self.assertIn("targets[0].appPath: must be absolute", self.issues(self.config(self.android(appPath="app.ipa"))))
+        self.assertIn("targets[0].appPath: file not found",
+                      self.issues(self.config(self.android(appPath=str(self.root / "missing.ipa")))))
+
     def test_prebuilt_wda_rejects_xcode_fields_and_simulators(self):
         found = self.issues(self.config(self.prebuilt(xcodeOrgId="TEAM123", derivedDataPath="/wda")))
         self.assertIn("targets[0].xcodeOrgId: not used with prebuiltWDABundleId", found)

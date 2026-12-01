@@ -103,8 +103,7 @@
             "required": [
               "platform",
               "deviceId",
-              "appId",
-              "appPath"
+              "appId"
             ],
             "properties": {
               "platform": {

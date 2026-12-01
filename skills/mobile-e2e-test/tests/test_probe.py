@@ -184,6 +184,40 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(evidence["targets"][0]["reasons"],
                          ["device not reachable: go-ios not found; install it with user consent"])
 
+    def test_ios_testflight_installed_app_is_ready_without_app_path(self):
+        phone = self.prebuilt_phone()
+        phone.pop("appPath")
+        app = {"CFBundleIdentifier": "com.example.ios", "CFBundleShortVersionString": "2.0", "CFBundleVersion": "7"}
+        wda = {"CFBundleIdentifier": "com.corp.wda.xctrunner", "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1"}
+        shell = FakeShell({("ios", "list"): (0, json.dumps({"deviceList": ["U1"]})),
+                           ("ios", "apps"): (0, json.dumps([app, wda]))})
+        evidence, inventory = probe.probe(self.private, shell, authorized={"U1"}, aapt=None,
+                                          which=lambda name: "/bin/" + name)
+        target = evidence["targets"][0]
+        self.assertEqual(target["status"], "READY", target)
+        self.assertEqual(target["installedVersion"], ["2.0", "7"])
+        self.assertIsNone(target["appPathVersion"])
+        self.assertTrue(inventory["mobile"][0]["ready"])
+
+        missing_shell = FakeShell({("ios", "list"): (0, json.dumps({"deviceList": ["U1"]})),
+                                   ("ios", "apps"): (0, json.dumps([wda]))})
+        evidence, _ = probe.probe(self.private, missing_shell, authorized={"U1"}, aapt=None,
+                                  which=lambda name: "/bin/" + name)
+        target = evidence["targets"][0]
+        self.assertEqual(target["status"], "BLOCKED")
+        self.assertTrue(any("TestFlight" in r for r in target["reasons"]))
+        actions = probe.collect_user_actions(evidence["targets"], evidence["network"])
+        self.assertTrue(any("TestFlight" in a and "never edit" in a for a in actions))
+
+    def test_android_installed_app_is_ready_without_app_path_or_aapt(self):
+        self.android.pop("appPath")
+        evidence, inventory = probe.probe(self.private, self.shell(), authorized={"A1"}, aapt=None)
+        target = evidence["targets"][0]
+        self.assertEqual(target["status"], "READY", target)
+        self.assertEqual(target["installedVersion"], ["1.2.0", "12"])
+        self.assertIsNone(target["appPathVersion"])
+        self.assertTrue(inventory["mobile"][0]["ready"])
+
     def test_cli_writes_evidence_and_inventory_without_secrets(self):
         run = self.root / "run"
         run.mkdir()

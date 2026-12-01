@@ -110,7 +110,7 @@ def web_fields(data):
 
 
 MOBILE_TEMPLATE = {"schemaVersion": 1, "appium": {"serverUrl": "http://127.0.0.1:4723"},
-                   "targets": [{"platform": "", "deviceId": "", "appId": "", "appPath": ""}],
+                   "targets": [{"platform": "", "deviceId": "", "appId": ""}],
                    "service": {"baseUrl": ""}, "accounts": {"default": {"username": "", "password": ""}}}
 
 
@@ -119,7 +119,7 @@ def mobile_fields(data):
     return [*blank_fields(data.get("service") or {}, ["baseUrl"], "service."),
             *(["targets"] if not targets else []),
             *[f for i, t in enumerate(targets)
-              for f in blank_fields(t if isinstance(t, dict) else {}, ["platform", "deviceId", "appId", "appPath"],
+              for f in blank_fields(t if isinstance(t, dict) else {}, ["platform", "deviceId", "appId"],
                                     f"targets[{i}].")],
             *[f for role, account in (data.get("accounts") or {}).items()
               for f in blank_fields(account if isinstance(account, dict) else {}, ["username", "password"],

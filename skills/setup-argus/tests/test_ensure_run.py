@@ -266,6 +266,7 @@ class EnsureRunTests(unittest.TestCase):
         entry = report["privateFiles"][0]
         self.assertEqual((entry["file"], entry["status"]), ("mobile-private.json", "TEMPLATE_CREATED"))
         self.assertIn("targets[0].deviceId", entry["missingFields"])
+        self.assertNotIn("targets[0].appPath", entry["missingFields"])
         self.assertIn("service.baseUrl", entry["missingFields"])
         mobile = self.project_dir / "mobile-private.json"
         self.assertEqual(mobile.stat().st_mode & 0o777, 0o600)
@@ -273,9 +274,10 @@ class EnsureRunTests(unittest.TestCase):
         result = subprocess.run([sys.executable, "-B", str(validator), str(mobile)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 2)
         for field in ("targets[0].platform: must be android or ios", "targets[0].deviceId: required",
-                      "targets[0].appPath: required", "service.baseUrl: required",
+                      "targets[0].appId: required", "service.baseUrl: required",
                       "accounts.default.password: required"):
             self.assertIn(field, result.stderr)
+        self.assertNotIn("targets[0].appPath", result.stderr)
         mobile.write_text(json.dumps({"schemaVersion": 1, "targets": []}))
         code, report = self.run_ensure("--stage", "explore", "--platform", "mobile")
         self.assertEqual(report["privateFiles"][0]["status"], "INCOMPLETE")

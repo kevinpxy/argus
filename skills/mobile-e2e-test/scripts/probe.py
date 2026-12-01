@@ -186,7 +186,11 @@ def inspect_android_apk_tls(apk_path, service_url, shell, aapt):
     if not https:
         result["trustsUserCa"] = "not_needed"
         return result
-    if not apk_path or not Path(apk_path).is_file():
+    if not apk_path:
+        result["trustsUserCa"] = "unknown"
+        result["reason"] = "appPath not provided for APK TLS inspection"
+        return result
+    if not Path(apk_path).is_file():
         result["trustsUserCa"] = "unknown"
         result["reason"] = "appPath not found for APK TLS inspection"
         return result
@@ -335,6 +339,11 @@ def _used_ports(private):
     return ports
 
 
+def local_app_path(target):
+    raw = target.get("appPath")
+    return raw.strip() if isinstance(raw, str) and raw.strip() else None
+
+
 def probe_network(private, run_dir, shell, aapt, *, require_proxy=False, allow_missing_proxy=False,
                   system_ca=False, which=shutil.which, lan_ip=suggest_lan_ip, free_port=suggest_free_port):
     detected = detect_network_cases(run_dir)
@@ -350,7 +359,7 @@ def probe_network(private, run_dir, shell, aapt, *, require_proxy=False, allow_m
     apk_tls = {}
     for target in private.get("targets") or []:
         if target.get("platform") == "android":
-            apk_tls[target["deviceId"]] = inspect_android_apk_tls(target.get("appPath"), service_url, shell, aapt)
+            apk_tls[target["deviceId"]] = inspect_android_apk_tls(local_app_path(target), service_url, shell, aapt)
     if not mitmdump:
         reasons.append("mitmdump not found; install mitmproxy with user consent (references/appium.md)")
     suggested = None
@@ -405,14 +414,16 @@ def android(target, shell, aapt, reasons):
     if f"Package [{target['appId']}]" in dump:
         installed = (field(dump, r"versionName=(\S+)"), field(dump, r"versionCode=(\d+)"))
     expected = None
-    if not aapt:
-        reasons.append("appPath version unreadable: aapt2 not found")
-    else:
-        code, badging = shell([aapt, "dump", "badging", target["appPath"]])
-        if code == 0 and f"name='{target['appId']}'" in badging:
-            expected = (field(badging, r"versionName='([^']*)'"), field(badging, r"versionCode='([^']*)'"))
+    app_path = local_app_path(target)
+    if app_path:
+        if not aapt:
+            reasons.append("appPath version unreadable: aapt2 not found")
         else:
-            reasons.append("appPath version unreadable or package differs from appId")
+            code, badging = shell([aapt, "dump", "badging", app_path])
+            if code == 0 and f"name='{target['appId']}'" in badging:
+                expected = (field(badging, r"versionName='([^']*)'"), field(badging, r"versionCode='([^']*)'"))
+            else:
+                reasons.append("appPath version unreadable or package differs from appId")
     return installed, expected
 
 
@@ -481,11 +492,14 @@ def ios(target, shell, reasons, which=shutil.which):
         app = next((a for a in apps.get("result", {}).get("apps", []) if a.get("bundleIdentifier") == target["appId"]), None)
         if app:
             installed = (app.get("version"), app.get("bundleVersion"))
-    try:
-        expected = bundle_version(artifact_plist(target["appPath"]))
-    except (OSError, StopIteration, zipfile.BadZipFile, plistlib.InvalidFileException):
-        expected = None
-        reasons.append("appPath version unreadable")
+    expected = None
+    app_path = local_app_path(target)
+    if app_path:
+        try:
+            expected = bundle_version(artifact_plist(app_path))
+        except (OSError, StopIteration, zipfile.BadZipFile, plistlib.InvalidFileException):
+            expected = None
+            reasons.append("appPath version unreadable")
     return installed, expected
 
 
@@ -503,7 +517,8 @@ def probe(private, shell, authorized, aapt, *, run_dir=None, require_proxy=False
     targets, routes = [], []
     for target in private["targets"]:
         reasons = []
-        if not Path(target["appPath"]).exists():
+        app_path = local_app_path(target)
+        if app_path and not Path(app_path).exists():
             reasons.append("appPath not found; ask the user to provide a local APK/IPA (app repos are read-only, never build or package)")
             installed = expected = None
         elif target["platform"] == "android":
@@ -512,7 +527,10 @@ def probe(private, shell, authorized, aapt, *, run_dir=None, require_proxy=False
             installed, expected = ios(target, shell, reasons, which)
         online = not any(r.startswith(("device not", "simulator not")) for r in reasons)
         if online and installed is None and not any(r.startswith("appPath not found") for r in reasons):
-            reasons.append("app not installed; installing needs user consent")
+            if app_path:
+                reasons.append("app not installed; installing needs user consent")
+            else:
+                reasons.append("app not installed and no local appPath provided; install it on the device (e.g. via TestFlight/store) or provide a local APK/IPA")
         if installed and expected and installed != expected:
             reasons.append(f"installed version {installed[0]} ({installed[1]}) differs from appPath "
                            f"{expected[0]} ({expected[1]})")
@@ -547,7 +565,9 @@ def collect_user_actions(targets, network):
     if any(r.startswith("appPath not found") or "package differs from appId" in r or "appPath version unreadable" in r
            for r in target_reasons):
         actions.append("ask the user to provide a valid local APK/IPA path (app repos are read-only; never edit, prebuild, build, or repackage)")
-    if any("app not installed" in r or "differs from appPath" in r for r in target_reasons):
+    if any("app not installed and no local appPath provided" in r for r in target_reasons):
+        actions.append("ask the user to install the app on the device (e.g. via TestFlight/store) or provide a local APK/IPA (app repos are read-only; never edit, prebuild, build, or repackage)")
+    if any("app not installed; installing needs user consent" in r or "differs from appPath" in r for r in target_reasons):
         actions.append("ask the user to confirm installing the user-provided appPath or provide a matching APK/IPA")
     if any("go-ios not found" in r for r in target_reasons):
         actions.append("ask the user to consent to installing go-ios (npm install -g go-ios), see references/appium.md")
