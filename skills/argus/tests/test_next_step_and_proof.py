@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -302,6 +303,41 @@ class NextStepAndProofTest(unittest.TestCase):
         receipt["runTable"]["readbackHash"] = phase_gate.file_hash(ref)
         write(self.run_dir / "publish.json", receipt)
         self.assertTrue(self.delivery_gaps(), "没有平台记录 ID 的空壳回执不能完成")
+
+    def test_delivery_and_report_block_when_raw_output_exists_without_results_json(self):
+        self.local_delivery()
+        write(self.run_dir / "report.md", "计划 执行 通过 门禁 耗时：unknown")
+        write(self.run_dir / "evidence/playwright-results.json", {"suites": []})
+        self.assertTrue(any("results.json" in gap for gap in self.delivery_gaps()))
+        self.assertTrue(any("results.json" in gap for gap in self.report_gaps()))
+        write(self.run_dir / "results.json", {"schemaVersion": 1, "results": [{"caseId": "TC-1", "status": "passed"}]})
+        self.assertEqual(self.delivery_gaps(), [])
+        self.assertEqual(self.report_gaps(), [])
+
+    def test_phase_gate_cli_prints_next_step_after_execution_and_delivery_pass(self):
+        write(self.run_dir / "manifest.json", {"runId": "r1", "platforms": ["web"], "execution": {"retries": 0}})
+        write(self.run_dir / "evidence/playwright-results.json", {"suites": []})
+        write(self.run_dir / "results.json", {"schemaVersion": 1, "results": [
+            {"caseId": "TC-1", "status": "passed", "attempts": [{"resultHash": "abc"}]}]})
+        exec_proc = subprocess.run(
+            [sys.executable, str(ARGUS_SCRIPTS / "phase_gate.py"), str(self.run_dir), "--phase", "execution"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(exec_proc.returncode, 0, exec_proc.stdout + exec_proc.stderr)
+        self.assertIn("bug-reporter", exec_proc.stdout)
+        self.assertIn("--phase delivery", exec_proc.stdout)
+        self.assertIn("--phase report", exec_proc.stdout)
+
+        self.local_delivery()
+        deliv_proc = subprocess.run(
+            [sys.executable, str(ARGUS_SCRIPTS / "phase_gate.py"), str(self.run_dir), "--phase", "delivery", "--json"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(deliv_proc.returncode, 0, deliv_proc.stdout + deliv_proc.stderr)
+        payload = json.loads(deliv_proc.stdout)
+        self.assertEqual(payload["status"], "PASSED")
+        self.assertIn("--phase report", payload["nextStep"])
+        self.assertIn("report.md", payload["nextStep"])
 
 if __name__ == "__main__":
     unittest.main()

@@ -85,11 +85,11 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 - 按本 run 资源清单幂等清理并读回，只删精确登记的资源（进程中断后也一样，不按前缀批量删）。正常、失败、取消都在用例级 finally/fixture teardown 关闭全部角色 Context，部分创建失败也清理已创建会话；未确认停止的会话保留租约并登记待清理项。
 - 取消时停止派发/子进程，留结果和待清理项。
 - 分片写独立文件，核对完整性后跑 `phase_gate.py --phase execution`。
+- 通过后按 [按终点交付](../argus/references/workflows.md#按终点交付) 与 [三类交付物](../argus/references/report.md#执行后三类交付物) 依次通过 `delivery`、`report` 门禁后交付（缺口与下一步以脚本输出为准）。
 
 ## 完成条件
 
 - 批准范围内的用例有真实断言；失败证据完整，状态按[文件与状态](../argus/references/contracts.md#文件与状态)判定，矩阵完整且无污染。只执行外部用例时结论限于该基线，保留关联缺口与 partial 状态。
 - Git 状态与仓库生成文件没有本次带来的变化。
-- execution 门禁通过后按[执行后的 Bug 与汇总交付](../argus/references/workflows.md#按终点交付)继续，独立调用也以 report 门禁通过为交付完成条件。
 - 未执行或发布未完成的部分明确标为阻断。
 - 临时认证状态只在个人受保护目录按生命周期清理；日志、报告及证据附件移除凭据和认证信息，脱敏不以目录权限代替。

@@ -991,6 +991,8 @@ class Gate:
     # --- 所选交付与读回 ---
     def delivery(self) -> None:
         self._interaction_review()
+        if any((self.run_dir / ref).is_file() for ref in RAW_OUTPUTS.values()):
+            self.need_file("results.json", "存在执行原始输出但缺少执行汇总，请先生成 results.json 并通过 execution 门禁")
         try:
             snapshot = read_json(self.run_dir / "argus-model.json")
             if snapshot["runId"] != (self.manifest or {}).get("runId"):
@@ -1160,6 +1162,17 @@ def complete_design(run_dir):
         return gate
 
 
+def post_pass_next_step(phase: str, run_dir: Path) -> str | None:
+    if phase == "execution":
+        return (
+            f"下一步（尚未完成交付）：按 bug-reporter 写入并读回 Bug 列表与测试汇总表，"
+            f"运行 phase_gate.py {run_dir} --phase delivery；随后更新执行结果表、写 report.md 并运行 --phase report"
+        )
+    if phase == "delivery":
+        return f"下一步（尚未完成报告）：更新执行结果表并写 report.md，然后运行 phase_gate.py {run_dir} --phase report"
+    return None
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Argus 阶段门禁检查")
     parser.add_argument("run_dir", nargs="?", type=Path, help="run 目录")
@@ -1188,9 +1201,12 @@ def main() -> int:
         return 2
 
     status = "PASSED" if not gate.gaps else "BLOCKED"
+    next_step = post_pass_next_step(args.phase, run_dir) if status == "PASSED" else None
     if args.json:
-        print(json.dumps({"phase": args.phase, "status": status, "gaps": gate.gaps},
-                         ensure_ascii=False, indent=2))
+        payload = {"phase": args.phase, "status": status, "gaps": gate.gaps}
+        if next_step:
+            payload["nextStep"] = next_step
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"[{args.phase}] {status}")
         for gap in gate.gaps:
@@ -1198,6 +1214,8 @@ def main() -> int:
         if args.phase == "design" and status == "PASSED":
             doc = load_cases(run_dir)
             print(summary(doc, [run_dir / ref for ref in reversed(review_artifacts(run_dir, doc))]))
+        elif next_step:
+            print(next_step)
     return 0 if status == "PASSED" else 2
 
 

@@ -83,7 +83,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 
 ## 8. 核对结果与交付
 
-- 运行 `phase_gate.py <runDir> --phase execution` 核对覆盖率。通过后按[执行后的 Bug 与汇总交付](../argus/references/workflows.md#按终点交付)继续，独立调用也以 report 门禁通过为交付完成条件。
+- 运行 `results.py <runDir>` 生成 `results.json` 并通过 `execution` 门禁，随后按 [按终点交付](../argus/references/workflows.md#按终点交付) 与 [三类交付物](../argus/references/report.md#执行后三类交付物) 依次通过 `delivery`、`report` 门禁后交付（缺口与下一步以脚本输出为准）。
 - 按平台和设备分别报告。`both` 中任一侧 BLOCKED，合并结果即为 BLOCKED。
 
 ## 完成条件

@@ -283,6 +283,8 @@ class InteractionReviewGateTest(unittest.TestCase):
             "evidenceRefs": self.media[:1], "bugFingerprint": fingerprint}])
         self.assertEqual(self.review_gaps(), [])
         write(self.run / "manifest.json", {"runId": "r1"})
+        write(self.run / "results.json", [{"caseId": t["caseId"], "status": t["outcome"],
+                                          "attempts": [{"resultHash": phase_gate.digest(t)}]} for t in self.tests])
         write(self.run / "argus-model.json", {"runId": "r1", "config": {"delivery": {"mode": "online"}}})
         for stored in ("d" * 64, fingerprint):
             receipt = {"schemaVersion": 1, "runId": "r1", "status": "ONLINE_COMPLETED", "bugCount": 1}

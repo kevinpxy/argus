@@ -293,6 +293,14 @@ class HarnessTest(unittest.TestCase):
         '''))
         result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Argus 执行后必做交付", result.stdout)
+        self.assertIn("results.py", result.stdout)
+        self.assertIn("--phase execution", result.stdout)
+        self.assertIn("--phase delivery", result.stdout)
+        self.assertIn("--phase report", result.stdout)
+        disc = run(SCRIPTS / "discover.py", self.run_dir)
+        self.assertEqual(disc.returncode, 0, disc.stdout + disc.stderr)
+        self.assertNotIn("Argus 执行后必做交付", disc.stdout)
 
     def test_precondition_ids_fixture_records_receipt_or_blocks(self):
         receipt = self.run_dir / "evidence/preconditions/C-DATA.json"
@@ -816,6 +824,13 @@ class ResultsTest(unittest.TestCase):
             (run_dir / "evidence/appium-results.json").write_text(json.dumps(self.raw()))
             result = run(SCRIPTS / "results.py", run_dir)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            payload = json.loads(result.stdout)
+            self.assertEqual(payload["status"], "WRITTEN")
+            steps_text = "\n".join(payload["nextSteps"])
+            self.assertIn("--phase execution", steps_text)
+            self.assertIn("bug-reporter", steps_text)
+            self.assertIn("--phase delivery", steps_text)
+            self.assertIn("--phase report", steps_text)
             written = json.loads((run_dir / "results.json").read_text())
             self.assertEqual(len(written["results"]), 3)
 

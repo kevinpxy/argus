@@ -70,7 +70,9 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 ## 6. 记录 Bug
 
-按 [bug-reporter](../bug-reporter/SKILL.md) 写入并读回本次测试汇总。有产品缺陷时分类、查重并写入明细。发布失败只恢复发布。
+按 [bug-reporter](../bug-reporter/SKILL.md) 写入并读回 Bug 列表与本次测试汇总表；有产品缺陷时分类、查重并写入明细，零缺陷同样写测试汇总。发布失败只恢复发布。
+
+完成标准是 `phase_gate.py --phase delivery` PASSED。
 
 ## 7. 非功能测试（已选才做）
 
@@ -78,7 +80,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 ## 8. 报告与清理
 
-1. 按 [报告要求](references/report.md) 写 report.md，阶段耗时取 `timing.py <runDir> summary`，然后运行 `phase_gate.py --phase report`。
+1. 按 [报告要求](references/report.md) 更新执行结果表并写 report.md，阶段耗时取 `timing.py <runDir> summary`，然后运行 `phase_gate.py --phase report`。
 2. 用 [产物生命周期](references/lifecycle.md) 的清理入口清掉临时浏览器 profile、认证状态和缓存。报告、证据和恢复材料不清理。
 3. 有源码仓库时核对工作区（含未跟踪文件与 `.gitignore` 忽略目录）无本次新增或修改。
 
