@@ -593,6 +593,45 @@ class LifecycleTests(unittest.TestCase):
             gate.scripts()
             self.assertTrue(any(expected in gap for gap in gate.gaps), gate.gaps)
 
+    def test_scripts_gate_accepts_pytest_nodeid_in_same_py_file_and_blocks_wrong_file(self):
+        self.plan["tasks"][0]["specFile"] = "test_query.py"
+        self.plan["tasks"][1]["specFile"] = "test_detail.py"
+        self.write("cases/scripts/plan.json", self.plan)
+        for tid, fname in (("T1", "test_query.py"), ("T2", "test_detail.py")):
+            spec = self.run / f"cases/scripts/{tid}/{fname}"
+            spec.write_text("def test_case():\n    assert True\n", encoding="utf-8")
+            receipt = lifecycle.read(self.run, f"cases/scripts/{tid}/result.json")
+            self.write(f"cases/scripts/{tid}/result.json", {
+                **receipt,
+                "planHash": lifecycle.digest(self.plan),
+                "specFile": fname,
+                "specFileHash": lifecycle.file_hash(spec),
+            })
+            lifecycle.publish(self.run, tid)
+        bound = lifecycle.execution_cases(self.run)
+        self.write("cases/execution-cases.json", bound)
+        self.manifest.update(timing={"review": {"approvedAt": "2026-11-06T10:00:00+08:00"}},
+                             scripts={"generatedAfter": "2026-11-06T10:01:00+08:00"})
+        self.write("manifest.json", self.manifest)
+        self.write("cases/discovered.txt", [
+            {"caseId": "C1", "automationRef": "harness/tests/test_query.py::test_tc001_enter_query"},
+            {"caseId": "C2", "automationRef": "harness/tests/test_detail.py::test_tc002_detail_view"},
+        ])
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertEqual(gate.gaps, [])
+
+        for bad_ref in ("harness/tests/test_detail.py::test_wrong_file", "harness/tests/test_query.py",
+                        "harness/tests/test_query.py::"):
+            with self.subTest(bad_ref=bad_ref):
+                self.write("cases/discovered.txt", [
+                    {"caseId": "C1", "automationRef": bad_ref},
+                    {"caseId": "C2", "automationRef": "harness/tests/test_detail.py::test_tc002_detail_view"},
+                ])
+                gate = Gate(self.run)
+                gate.scripts()
+                self.assertIn("runner 入口与发布脚本不一致", gate.gaps)
+
     def test_crash_after_spec_before_receipt_recovers_without_rewrite(self):
         target = self.run / "harness/tests/1.spec.ts"
         target.parent.mkdir(parents=True)

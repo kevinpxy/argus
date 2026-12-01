@@ -124,6 +124,159 @@ class HarnessTest(unittest.TestCase):
         self.assertIn("missing fault rule covering network-fault case C-FAULT-REAL", problems)
         self.assertNotIn("C-FAULT-REAL (harness/tests/test_stubs.py::test_real_fault_without_rule): placeholder", problems)
 
+    def test_discovery_blocks_fixed_sleep_and_page_source_polling_but_allows_single_snapshot(self):
+        (self.harness / "tests/app_login.py").write_text(textwrap.dedent('''
+            import time
+            from time import sleep as snooze
+
+            def parse_xml(driver):
+                return driver.page_source
+
+            def slow_nav(driver):
+                for _ in range(3):
+                    if "anchor" in driver.page_source:
+                        return
+                    time.sleep(0.5)
+                snooze(0.3)
+        '''))
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import time
+            import pytest
+            import mobile_kit
+            import app_login
+
+            @pytest.mark.case("C-1")
+            def test_sleep_and_loop_source(driver):
+                time.sleep(0.2)
+                for _ in range(2):
+                    _ = app_login.parse_xml(driver)
+                mobile_kit.wait_until(lambda: "done" in driver.page_source)
+                assert True
+
+            @pytest.mark.case("C-2")
+            def test_single_snapshot_ok(driver):
+                snap = driver.page_source
+                for token in ("a", "b"):
+                    assert token in snap
+        '''))
+        result = run(SCRIPTS / "discover.py", self.run_dir)
+        self.assertEqual(result.returncode, 2)
+        problems = json.loads(result.stdout)["problems"]
+        joined = "\n".join(problems)
+        self.assertIn("harness/tests/app_login.py:10: avoid polling page_source", joined)
+        self.assertIn("harness/tests/app_login.py:12: avoid fixed time.sleep()", joined)
+        self.assertIn("harness/tests/app_login.py:13: avoid fixed time.sleep()", joined)
+        self.assertIn("harness/tests/test_sample.py:9: avoid fixed time.sleep()", joined)
+        self.assertIn("harness/tests/test_sample.py:11: avoid polling page_source", joined)
+        self.assertIn("harness/tests/test_sample.py:12: avoid polling page_source", joined)
+        self.assertNotIn("test_sample.py:17", joined)
+
+        # Clean helper + single snapshot outside loops passes discovery.
+        (self.harness / "tests/app_login.py").write_text("def parse_xml(driver):\n    return driver.page_source\n")
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import pytest
+            import app_login
+
+            @pytest.mark.case("C-2")
+            def test_single_snapshot_ok(driver):
+                snap = app_login.parse_xml(driver)
+                assert "ok" in snap
+        '''))
+        clean = run(SCRIPTS / "discover.py", self.run_dir)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+
+    def test_mobile_state_fixture_tracks_reuse_and_auto_invalidates_across_cases(self):
+        (self.run_dir / "capabilities.json").write_text(json.dumps({"available": []}))
+        (self.harness / "tests/conftest.py").write_text(textwrap.dedent('''
+            import pytest
+
+            class Driver:
+                session_id = "sess-1"
+                capabilities = {"platformName": "Android"}
+                page_source = "<page/>"
+                def start_recording_screen(self):
+                    return None
+                def stop_recording_screen(self):
+                    return ""
+                def get_screenshot_as_file(self, path):
+                    return False
+                def get_log(self, kind):
+                    return []
+
+            @pytest.fixture(scope="session")
+            def driver():
+                return Driver()
+
+            @pytest.fixture(scope="session")
+            def target():
+                return {"platform": "android"}
+        '''))
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import pytest
+
+            PREPARES = []
+
+            def ensure_detail(mobile_state, keep=True):
+                return mobile_state.ensure(
+                    ("detail", "demo"),
+                    account=("default", ""),
+                    verify=lambda: True,
+                    prepare=lambda: PREPARES.append(1) or {"n": len(PREPARES)},
+                    keep=keep,
+                )
+
+            @pytest.mark.case("C-1")
+            def test_first_prepares(driver, mobile_state):
+                assert ensure_detail(mobile_state)["n"] == 1
+
+            @pytest.mark.case("C-2")
+            @pytest.mark.needs("ios-device")
+            def test_blocked_keeps_state(driver, mobile_state):
+                assert ensure_detail(mobile_state)["n"] == 1
+
+            @pytest.mark.case("C-3")
+            def test_reuses_after_blocked(driver, mobile_state):
+                assert ensure_detail(mobile_state)["n"] == 1
+
+            @pytest.mark.case("C-4")
+            def test_failure_invalidates(driver, mobile_state):
+                assert ensure_detail(mobile_state)["n"] == 1
+                assert False, "simulated failure"
+
+            @pytest.mark.case("C-5")
+            def test_rebuilds_after_failure(driver, mobile_state):
+                assert ensure_detail(mobile_state)["n"] == 2
+
+            @pytest.mark.case("C-6")
+            def test_keep_false_reuses_then_invalidates(driver, mobile_state):
+                assert ensure_detail(mobile_state, keep=False)["n"] == 2
+
+            @pytest.mark.case("C-7")
+            def test_rebuilds_after_keep_false(driver, mobile_state):
+                assert ensure_detail(mobile_state)["n"] == 3
+
+            @pytest.mark.case("C-8")
+            def test_unmanaged_ui_invalidates(driver):
+                assert driver.session_id == "sess-1"
+
+            @pytest.mark.case("C-9")
+            def test_rebuilds_after_unmanaged_ui(driver, mobile_state):
+                assert ensure_detail(mobile_state)["n"] == 4
+        '''))
+        result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
+        by_id = {row["caseId"]: row for row in raw["runs"][0]["tests"]}
+        self.assertEqual(by_id["C-1"]["stateReuse"], "prepared")
+        self.assertEqual(by_id["C-2"]["outcome"], "blocked")
+        self.assertEqual(by_id["C-3"]["stateReuse"], "reused")
+        self.assertEqual(by_id["C-4"]["outcome"], "failed")
+        self.assertEqual(by_id["C-5"]["stateReuse"], "prepared")
+        self.assertEqual(by_id["C-6"]["stateReuse"], "reused")
+        self.assertEqual(by_id["C-7"]["stateReuse"], "prepared")
+        self.assertNotIn("stateReuse", by_id["C-8"])
+        self.assertEqual(by_id["C-9"]["stateReuse"], "prepared")
+
     def test_network_summary_fixture_reads_case_jsonl(self):
         (self.run_dir / "evidence/network").mkdir(parents=True)
         (self.run_dir / "evidence/network/C-NET.jsonl").write_text(

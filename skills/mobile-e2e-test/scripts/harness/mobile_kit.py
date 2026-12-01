@@ -32,12 +32,19 @@ ANDROID_PERMISSION_BUTTONS = {
 }
 
 
-def locate(driver, spec, timeout=10.0, interval=0.5):
-    """Return the single element matched by the highest-priority strategy in spec."""
+def _ordered_locators(spec):
     unknown = set(spec) - {name for name, _ in STRATEGIES}
     if unknown:
         raise ValueError("unknown locator strategy: " + ", ".join(sorted(unknown)))
     order = [(name, by, spec[name]) for name, by in STRATEGIES if name in spec]
+    if not order:
+        raise ValueError("locator spec cannot be empty")
+    return order
+
+
+def locate(driver, spec, timeout=10.0, interval=0.2):
+    """Return the single element matched by the highest-priority strategy in spec."""
+    order = _ordered_locators(spec)
     deadline = time.monotonic() + timeout
     while True:
         for name, by, value in order:
@@ -49,6 +56,148 @@ def locate(driver, spec, timeout=10.0, interval=0.5):
         if time.monotonic() >= deadline:
             raise LookupError("not found by " + ", ".join(name for name, _, _ in order))
         time.sleep(interval)
+
+
+def wait_any(driver, specs, timeout=10.0, interval=0.2):
+    """Wait until one named anchor in specs matches uniquely; returns (name, element)."""
+    if not isinstance(specs, dict) or not specs:
+        raise ValueError("specs must be a non-empty {name: locator_spec} mapping")
+    ordered = [(label, _ordered_locators(spec)) for label, spec in specs.items()]
+    deadline = time.monotonic() + timeout
+    while True:
+        for label, order in ordered:
+            for name, by, value in order:
+                found = driver.find_elements(by, value)
+                if len(found) == 1:
+                    return label, found[0]
+                if len(found) > 1:
+                    raise LookupError(f"ambiguous locator {label}.{name}: {len(found)} matches")
+        if time.monotonic() >= deadline:
+            raise LookupError("none of the anchors found: " + ", ".join(specs))
+        time.sleep(interval)
+
+
+def wait_gone(driver, spec, timeout=10.0, interval=0.2):
+    """Wait until no strategy in spec matches any element."""
+    order = _ordered_locators(spec)
+    deadline = time.monotonic() + timeout
+    while True:
+        if all(not driver.find_elements(by, value) for _, by, value in order):
+            return True
+        if time.monotonic() >= deadline:
+            raise TimeoutError("still present: " + ", ".join(name for name, _, _ in order))
+        time.sleep(interval)
+
+
+def wait_until(predicate, timeout=10.0, interval=0.2, message="condition not met"):
+    """Poll predicate until it returns a truthy value; raises TimeoutError on deadline."""
+    deadline = time.monotonic() + timeout
+    while True:
+        value = predicate()
+        if value:
+            return value
+        if time.monotonic() >= deadline:
+            raise TimeoutError(message)
+        time.sleep(interval)
+
+
+def hide_keyboard_if_shown(driver):
+    """Dismiss the soft keyboard only when shown, avoiding slow unconditional hideKeyboard calls."""
+    try:
+        if not driver.is_keyboard_shown():
+            return False
+        driver.hide_keyboard()
+        return True
+    except Exception:
+        return False
+
+
+class MobileState:
+    """Tracks reusable read-only UI precondition state across tests in one driver session."""
+
+    def __init__(self):
+        self.key = None
+        self.account = None
+        self.session_id = None
+        self.current_session_id = None
+        self.data = None
+        self.last_outcome = None
+        self.case_reuse = None
+        self._touched_in_case = False
+
+    @staticmethod
+    def account_key(account):
+        if isinstance(account, dict):
+            raw = f"{account.get('username', '')}\0{account.get('tenant', '')}".encode("utf-8")
+            return hashlib.sha256(raw).hexdigest()
+        return account
+
+    def invalidate(self):
+        self._touched_in_case = True
+        self.key = None
+        self.account = None
+        self.session_id = None
+        self.data = None
+
+    def begin_case(self, session_id=None, *, ui_used=True):
+        self.case_reuse = None
+        self._touched_in_case = False
+        if not ui_used:
+            return
+        self.current_session_id = session_id
+        if self.session_id is not None and session_id != self.session_id:
+            self.invalidate()
+            self._touched_in_case = False
+
+    def end_case(self, outcome, *, ui_used=True):
+        if outcome != "passed":
+            self.last_outcome = outcome
+            self.invalidate()
+            return
+        if not ui_used:
+            return
+        self.last_outcome = "passed"
+        if not self._touched_in_case:
+            self.invalidate()
+
+    def can_reuse(self, key, *, account=None, session_id=None):
+        sid = self.current_session_id if session_id is None else session_id
+        return (
+            self.last_outcome == "passed"
+            and self.key is not None
+            and self.key == key
+            and self.account == self.account_key(account)
+            and self.session_id == sid
+        )
+
+    def mark(self, key, *, account=None, session_id=None, data=None):
+        sid = self.current_session_id if session_id is None else session_id
+        self._touched_in_case = True
+        self.key = key
+        self.account = self.account_key(account)
+        self.session_id = sid
+        self.data = data
+
+    def ensure(self, key, *, prepare, verify, account=None, session_id=None, keep=True):
+        sid = self.current_session_id if session_id is None else session_id
+        self._touched_in_case = True
+        if self.can_reuse(key, account=account, session_id=sid):
+            try:
+                verified = verify()
+            except (LookupError, TimeoutError):
+                verified = False
+            if verified:
+                data = self.data if self.data is not None else verified
+                self.case_reuse = "reused"
+                if not keep:
+                    self.invalidate()
+                return data
+        self.invalidate()
+        data = prepare()
+        self.case_reuse = "prepared"
+        if keep:
+            self.mark(key, account=account, session_id=sid, data=data)
+        return data
 
 
 CHECK_KINDS = {"exact_text", "unobscured", "aligned"}

@@ -3,7 +3,8 @@
 
 Usage: python3 discover.py <runDir> [--python <harness interpreter>]
 Exit codes: 0 = written, 2 = BLOCKED (missing/duplicate case markers, placeholder stubs,
-missing/invalid network-rules.json for network capabilities, or collection error).
+fixed time.sleep or page_source polling loops, missing/invalid network-rules.json for
+network capabilities, or collection error).
 """
 import argparse
 import ast
@@ -94,6 +95,119 @@ def _check_stubs(run_dir, rows, problems):
             )
 
 
+def _reads_page_source(node):
+    return any(isinstance(sub, ast.Attribute) and sub.attr == "page_source" for sub in ast.walk(node))
+
+
+def _check_wait_and_source(run_dir, problems):
+    """Block fixed time.sleep() and polling page_source inside loops or wait_until predicates."""
+    tests_dir = run_dir / "harness/tests"
+    if not tests_dir.is_dir():
+        return
+    trees = {}
+    ps_funcs = {}
+    for path in sorted(p for p in tests_dir.rglob("*.py") if "__pycache__" not in p.parts):
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except (OSError, SyntaxError):
+            continue
+        trees[path] = tree
+        ps_funcs[path.stem] = {
+            node.name for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _reads_page_source(node)
+        }
+
+    for path, tree in trees.items():
+        rel = path.relative_to(run_dir).as_posix()
+        time_mods, sleep_names, mod_aliases, imported_ps = set(), set(), {}, set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    bound = alias.asname or alias.name.split(".")[0]
+                    if alias.name == "time":
+                        time_mods.add(bound)
+                    mod_aliases[bound] = alias.name.split(".")[-1]
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                mod = node.module.split(".")[-1]
+                for alias in node.names:
+                    bound = alias.asname or alias.name
+                    if node.module == "time" and alias.name == "sleep":
+                        sleep_names.add(bound)
+                    if alias.name in ps_funcs.get(mod, ()):
+                        imported_ps.add(bound)
+        local_ps = ps_funcs.get(path.stem, set())
+        seen = set()
+
+        def report(lineno, kind, message):
+            key = (lineno, kind)
+            if key not in seen:
+                seen.add(key)
+                problems.append(f"{rel}:{lineno}: {message}")
+
+        def is_sleep_call(call):
+            func = call.func
+            if isinstance(func, ast.Name) and func.id in sleep_names:
+                return True
+            return isinstance(func, ast.Attribute) and func.attr == "sleep" \
+                and isinstance(func.value, ast.Name) and func.value.id in time_mods
+
+        def is_wait_until_call(call):
+            func = call.func
+            if isinstance(func, ast.Name) and func.id == "wait_until":
+                return True
+            return isinstance(func, ast.Attribute) and func.attr == "wait_until"
+
+        def is_ps_ref(expr):
+            if isinstance(expr, ast.Name) and expr.id in (local_ps | imported_ps):
+                return True
+            if isinstance(expr, ast.Attribute) and isinstance(expr.value, ast.Name):
+                return expr.attr in ps_funcs.get(mod_aliases.get(expr.value.id, ""), ())
+            return False
+
+        def walk(node, in_loop=False):
+            if isinstance(node, ast.Call):
+                if is_sleep_call(node):
+                    report(node.lineno, "sleep",
+                           "avoid fixed time.sleep(); use mobile_kit.locate / wait_any / wait_gone / wait_until instead")
+                if in_loop and is_ps_ref(node.func):
+                    report(node.lineno, "page_source",
+                           "avoid polling page_source inside loops or wait_until; wait on native locators with "
+                           "mobile_kit.locate / wait_any / wait_gone and read page_source at most once on a stable screen")
+                if is_wait_until_call(node):
+                    pred = node.args[0] if node.args else next(
+                        (kw.value for kw in node.keywords if kw.arg == "predicate"), None
+                    )
+                    if isinstance(pred, ast.Lambda):
+                        walk(pred.body, in_loop=True)
+                    elif pred is not None and is_ps_ref(pred):
+                        report(pred.lineno, "page_source",
+                               "avoid polling page_source inside loops or wait_until; wait on native locators with "
+                               "mobile_kit.locate / wait_any / wait_gone and read page_source at most once on a stable screen")
+                    for arg in node.args[1:]:
+                        walk(arg, in_loop=in_loop)
+                    for kw in node.keywords:
+                        if kw.arg != "predicate":
+                            walk(kw.value, in_loop=in_loop)
+                    walk(node.func, in_loop=in_loop)
+                    return
+            elif isinstance(node, ast.Attribute) and node.attr == "page_source" and in_loop:
+                report(node.lineno, "page_source",
+                       "avoid polling page_source inside loops or wait_until; wait on native locators with "
+                       "mobile_kit.locate / wait_any / wait_gone and read page_source at most once on a stable screen")
+            if isinstance(node, (ast.For, ast.AsyncFor, ast.While)):
+                for child in ast.iter_child_nodes(node):
+                    walk(child, in_loop=True)
+                return
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for child in ast.iter_child_nodes(node):
+                    walk(child, in_loop=False)
+                return
+            for child in ast.iter_child_nodes(node):
+                walk(child, in_loop=in_loop)
+
+        walk(tree)
+
+
 def _check_network_rules(run_dir, rows, problems):
     observe_cases = [r["caseId"] for r in rows if "network-observe" in (r.get("needs") or [])]
     fault_cases = [r["caseId"] for r in rows if "network-fault" in (r.get("needs") or [])]
@@ -136,6 +250,7 @@ def discover(run_dir, python):
     if not collected["tests"]:
         problems.append("no tests collected")
     _check_stubs(run_dir, collected["tests"], problems)
+    _check_wait_and_source(run_dir, problems)
     _check_network_rules(run_dir, collected["tests"], problems)
     rows = []
     for test in collected["tests"]:

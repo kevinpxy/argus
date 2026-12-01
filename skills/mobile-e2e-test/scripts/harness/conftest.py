@@ -63,6 +63,7 @@ def pytest_configure(config):
     config.argus_tests = {}
     config.argus_started = now()
     config.argus_script_hash = script_hash()
+    config.argus_mobile_state = mobile_kit.MobileState()
 
 
 def pytest_collection_modifyitems(session, config, items):
@@ -153,10 +154,17 @@ def accounts(pytestconfig, private):
     return keyed
 
 
+@pytest.fixture(scope="session")
+def mobile_state(pytestconfig):
+    """Session-scoped read-only precondition state tracker with automatic failure/session invalidation."""
+    return pytestconfig.argus_mobile_state
+
+
 @pytest.fixture
-def login_as(driver, accounts):
+def login_as(driver, accounts, mobile_state):
     """login_as(role, tenant="") runs the app-specific tests/app_login.py login(driver, account)."""
     def login(role, tenant=""):
+        mobile_state.invalidate()
         importlib.import_module("app_login").login(driver, accounts[(role, tenant)])
     return login
 
@@ -206,6 +214,9 @@ def case_evidence(request):
     try:
         session = request.getfixturevalue("driver") if "driver" in request.fixturenames else None
         request.node.argus_ui_driver_used = session is not None
+        state = getattr(request.config, "argus_mobile_state", None)
+        if state is not None:
+            state.begin_case(getattr(session, "session_id", None), ui_used=session is not None)
         caps = getattr(session, "capabilities", {})
         port = caps.get("mjpegServerPort", caps.get("appium:mjpegServerPort"))
         if str(caps.get("platformName", "")).lower() == "android" and port:
@@ -332,6 +343,16 @@ def pytest_runtest_makereport(item, call):
             record["outcome"] = "failed" if report.when == "call" else "error"
         if call.excinfo:
             record.setdefault("error", f"{call.excinfo.typename}: {call.excinfo.value}"[:1000])
+    state = getattr(item.config, "argus_mobile_state", None)
+    if state is not None:
+        if report.when == "call" and state.case_reuse:
+            record["stateReuse"] = state.case_reuse
+        if report.failed:
+            state.end_case("failed", ui_used=record["uiDriverUsed"])
+        elif report.when == "call" and report.passed:
+            state.end_case("passed", ui_used=record["uiDriverUsed"])
+        elif report.when == "call" and report.skipped:
+            state.end_case("skipped", ui_used=record["uiDriverUsed"])
     if report.when == "call" and (report.failed or report.skipped):
         session = item.funcargs.get("driver") if hasattr(item, "funcargs") else None
         if session:

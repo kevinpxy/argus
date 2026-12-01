@@ -672,6 +672,17 @@ def skill_hashes() -> dict[str, str]:
     return result
 
 
+def automation_ref_matches(discovered_ref, bound_ref) -> bool:
+    """Playwright uses specFile::caseTitle; pytest uses specFile::nodeid from @pytest.mark.case."""
+    if not isinstance(discovered_ref, str) or not isinstance(bound_ref, str):
+        return False
+    if discovered_ref == bound_ref:
+        return True
+    d_file, d_sep, d_test = discovered_ref.partition("::")
+    b_file, b_sep, _ = bound_ref.partition("::")
+    return bool(d_sep and b_sep and d_file.endswith(".py") and d_file == b_file and d_test.strip())
+
+
 def stringify(value) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True)
 
@@ -898,7 +909,7 @@ class Gate:
         discovered = read_json(self.run_dir / "cases/discovered.txt") or []
         bound = read_json(self.run_dir / "cases/execution-cases.json") or []
         refs = {c["caseId"]: c["automationRef"] for c in bound}
-        self.need(all(item.get("automationRef") == refs.get(item.get("caseId"))
+        self.need(all(automation_ref_matches(item.get("automationRef"), refs.get(item.get("caseId")))
                       for item in discovered if isinstance(item, dict)), "runner 入口与发布脚本不一致")
         declared = {r["caseId"]: r.get("requiredChecks", []) for r in discovered if isinstance(r, dict) and "caseId" in r}
         counts = {c["caseId"]: len(c["assertions"]) for c in cases}

@@ -73,6 +73,125 @@ class LocateTest(unittest.TestCase):
             mobile_kit.locate(FakeDriver({}), {"accessibility": "x"}, timeout=0)
         with self.assertRaisesRegex(ValueError, "unknown locator"):
             mobile_kit.locate(FakeDriver({}), {"css": "x"}, timeout=0)
+        with self.assertRaisesRegex(ValueError, "empty"):
+            mobile_kit.locate(FakeDriver({}), {}, timeout=0)
+
+    def test_wait_any_returns_first_unique_anchor_and_rejects_ambiguous_or_missing(self):
+        driver = FakeDriver({("id", "result-anchor"): ["res-el"]})
+        name, el = mobile_kit.wait_any(
+            driver,
+            {"detail": {"id": "detail-anchor"}, "result": {"id": "result-anchor"}},
+            timeout=0,
+        )
+        self.assertEqual((name, el), ("result", "res-el"))
+        with self.assertRaisesRegex(LookupError, "ambiguous.*result.id"):
+            mobile_kit.wait_any(FakeDriver({("id", "dup"): ["a", "b"]}), {"result": {"id": "dup"}}, timeout=0)
+        with self.assertRaisesRegex(LookupError, "none of the anchors found: a, b"):
+            mobile_kit.wait_any(FakeDriver({}), {"a": {"id": "x"}, "b": {"accessibility": "y"}}, timeout=0)
+        with self.assertRaisesRegex(ValueError, "non-empty"):
+            mobile_kit.wait_any(FakeDriver({}), {}, timeout=0)
+
+    def test_wait_gone_polls_until_element_disappears_or_times_out(self):
+        remaining = [["sheet"], ["sheet"], []]
+        driver = type("D", (), {"find_elements": lambda self, by, val: remaining.pop(0) if remaining else []})()
+        self.assertTrue(mobile_kit.wait_gone(driver, {"id": "sheet"}, timeout=1.0, interval=0.0))
+        with self.assertRaisesRegex(TimeoutError, "still present: id"):
+            mobile_kit.wait_gone(FakeDriver({("id", "sheet"): ["s"]}), {"id": "sheet"}, timeout=0)
+
+    def test_wait_until_returns_truthy_value_or_raises_timeout(self):
+        values = ["", None, "个体-法人"]
+        self.assertEqual(mobile_kit.wait_until(lambda: values.pop(0), timeout=1.0, interval=0.0), "个体-法人")
+        with self.assertRaisesRegex(TimeoutError, "clipboard unchanged"):
+            mobile_kit.wait_until(lambda: False, timeout=0, message="clipboard unchanged")
+
+    def test_hide_keyboard_if_shown_skips_command_when_hidden(self):
+        hidden_calls = []
+        hidden_driver = type("D", (), {
+            "is_keyboard_shown": lambda self: False,
+            "hide_keyboard": lambda self: hidden_calls.append("hide"),
+        })()
+        self.assertFalse(mobile_kit.hide_keyboard_if_shown(hidden_driver))
+        self.assertEqual(hidden_calls, [])
+
+        shown_driver = type("D", (), {
+            "is_keyboard_shown": lambda self: True,
+            "hide_keyboard": lambda self: hidden_calls.append("hide"),
+        })()
+        self.assertTrue(mobile_kit.hide_keyboard_if_shown(shown_driver))
+        self.assertEqual(hidden_calls, ["hide"])
+
+
+class MobileStateTest(unittest.TestCase):
+    def test_reuses_readonly_state_across_passed_cases_and_invalidates_on_drift_failure_or_change(self):
+        state = mobile_kit.MobileState()
+        prepared = []
+        account = {"username": "tester", "password": "secret-value", "tenant": "t1"}
+
+        def prepare():
+            prepared.append(len(prepared) + 1)
+            return {"snapshot": len(prepared)}
+
+        # Case 1: cold start prepares and caches without retaining raw password.
+        state.begin_case("sess-1")
+        out1 = state.ensure(("detail", "测试"), prepare=prepare, verify=lambda: True, account=account)
+        self.assertEqual((out1, state.case_reuse, len(prepared)), ({"snapshot": 1}, "prepared", 1))
+        self.assertNotIn("secret-value", str(state.account))
+        state.end_case("passed")
+
+        # Case 2: consecutive read-only case reuses when live anchor verifies.
+        state.begin_case("sess-1")
+        out2 = state.ensure(("detail", "测试"), prepare=prepare, verify=lambda: True, account=account)
+        self.assertEqual((out2, state.case_reuse, len(prepared)), ({"snapshot": 1}, "reused", 1))
+        state.end_case("passed")
+
+        # Case 3: pure non-UI case does not disturb or inherit UI state.
+        state.begin_case(ui_used=False)
+        self.assertIsNone(state.case_reuse)
+        state.end_case("passed", ui_used=False)
+
+        # Case 4: live anchor mismatch (LookupError) forces rebuild.
+        state.begin_case("sess-1")
+        def missing_anchor():
+            raise LookupError("not on detail")
+        out4 = state.ensure(("detail", "测试"), prepare=prepare, verify=missing_anchor, account=account)
+        self.assertEqual((out4, state.case_reuse, len(prepared)), ({"snapshot": 2}, "prepared", 2))
+        state.end_case("passed")
+
+        # Case 5: mutating case with keep=False reuses precondition then invalidates for next case.
+        state.begin_case("sess-1")
+        out5 = state.ensure(("detail", "测试"), prepare=prepare, verify=lambda: True, account=account, keep=False)
+        self.assertEqual((out5, state.case_reuse, len(prepared)), ({"snapshot": 2}, "reused", 2))
+        state.end_case("passed")
+
+        state.begin_case("sess-1")
+        out6 = state.ensure(("detail", "测试"), prepare=prepare, verify=lambda: True, account=account)
+        self.assertEqual((out6, state.case_reuse, len(prepared)), ({"snapshot": 3}, "prepared", 3))
+        state.end_case("failed")
+
+        # Case 7: after failure, next case must rebuild.
+        state.begin_case("sess-1")
+        out7 = state.ensure(("detail", "测试"), prepare=prepare, verify=lambda: True, account=account)
+        self.assertEqual((out7, state.case_reuse, len(prepared)), ({"snapshot": 4}, "prepared", 4))
+        state.end_case("passed")
+
+        # Case 8: session change or account change invalidates.
+        state.begin_case("sess-2")
+        out8 = state.ensure(("detail", "测试"), prepare=prepare, verify=lambda: True, account=account)
+        self.assertEqual((out8, state.case_reuse, len(prepared)), ({"snapshot": 5}, "prepared", 5))
+        state.end_case("passed")
+
+        state.begin_case("sess-2")
+        other = {"username": "other", "password": "pw", "tenant": "t1"}
+        out9 = state.ensure(("detail", "测试"), prepare=prepare, verify=lambda: True, account=other)
+        self.assertEqual((out9, state.case_reuse, len(prepared)), ({"snapshot": 6}, "prepared", 6))
+        state.end_case("passed")
+
+        # Case 10: UI test that did not declare/touch mobile_state invalidates automatically.
+        state.begin_case("sess-2")
+        state.end_case("passed", ui_used=True)
+        state.begin_case("sess-2")
+        out11 = state.ensure(("detail", "测试"), prepare=prepare, verify=lambda: True, account=other)
+        self.assertEqual((out11, state.case_reuse, len(prepared)), ({"snapshot": 7}, "prepared", 7))
 
 
 class MobileAssertionsTest(unittest.TestCase):
