@@ -32,8 +32,8 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 
 按 [Appium 安装](references/appium.md) 安装或核验缺失的 Appium 组件。
 
-- Android 使用 Appium UiAutomator2。检查 ADB 授权、指定设备序列号、系统版本、application ID、APK 和已装 App 版本。
-- iOS 使用 Appium XCUITest 和 WebDriverAgent，分预签名 WDA 与 Xcode 两种模式，按 [私有配置](references/private-config.md#字段) 选择。检查 driver、UDID、系统版本、开发者模式、信任、WDA 安装或签名、bundle ID 和已装 App 版本。
+- Android 使用 Appium UiAutomator2。检查 ADB 授权、指定设备序列号、系统版本、application ID、APK 和已装 App 版本；经用户授权安装或更新 APK 时使用 [android-apk-install](../android-apk-install/SKILL.md)。
+- iOS 使用 Appium XCUITest 和 WebDriverAgent，分预签名 WDA 与 Xcode 两种模式，按 [私有配置](references/private-config.md#字段) 选择。检查 driver、UDID、系统版本、开发者模式、信任、WDA 安装或签名、bundle ID 和已装 App 版本；经用户授权安装或更新 IPA/预签名 WDA 时使用 [ios-ipa-install](../ios-ipa-install/SKILL.md)。
 - 使用配置中指定的设备；缺少前置条件时该平台 BLOCKED。
 - 按 [执行骨架](references/harness.md#探测与租约) 探测设备并启动 Appium server。
 

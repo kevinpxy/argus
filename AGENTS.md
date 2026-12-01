@@ -81,7 +81,7 @@ plugin.json         # 插件元数据（同步 .claude-plugin / .codex-plugin / 
 
 ### 推荐 scope（落定到 Argus）
 
-- **技能级改动**：使用对应技能目录名，如 `argus`、`prd-to-cases`、`cases-to-xmind`、`prd-rewrite`、`setup-argus`、`decision-router`、`bug-reporter`、`web-e2e-test`、`mobile-e2e-test`、`performance-test`、`security-test`、`coverage-check`、`skill-review`。
+- **技能级改动**：使用对应技能目录名，如 `argus`、`prd-to-cases`、`cases-to-xmind`、`prd-rewrite`、`setup-argus`、`decision-router`、`bug-reporter`、`web-e2e-test`、`mobile-e2e-test`、`android-apk-install`、`ios-ipa-install`、`performance-test`、`security-test`、`coverage-check`、`skill-review`。
 - **仓库级改动**：跨技能或根配置变更可使用 `plugin`、`docs`、`ci`，或省略 scope。
 
 ### 示例

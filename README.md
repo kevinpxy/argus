@@ -177,6 +177,8 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 | [decision-router](skills/decision-router/SKILL.md) | 平台、形式化、配置变更与失败归因的路由规则 |
 | [web-e2e-test](skills/web-e2e-test/SKILL.md) | 执行 Web、H5 和 API 测试 |
 | [mobile-e2e-test](skills/mobile-e2e-test/SKILL.md) | 使用 Appium 执行 Android 和 iOS 本地真机测试 |
+| [android-apk-install](skills/android-apk-install/SKILL.md) | 辅助安装：将用户指定的 APK 保留数据装到 ADB 连接的 Android 真机 |
+| [ios-ipa-install](skills/ios-ipa-install/SKILL.md) | 辅助安装：用 go-ios 免 Xcode 预检签名并将 IPA 或预签名 WDA 装到 iPhone |
 | [bug-reporter](skills/bug-reporter/SKILL.md) | 查重、记录缺陷并交付测试结果 |
 | [performance-test](skills/performance-test/SKILL.md) | 执行选定的 API 压测和数据库基准测试 |
 | [security-test](skills/security-test/SKILL.md) | 执行选定的安全测试 |
@@ -205,6 +207,8 @@ skills/
   decision-router/    语义判断与路由
   web-e2e-test/       Web 和 API 测试
   mobile-e2e-test/    移动端真机测试
+  android-apk-install/ Android APK 辅助安装
+  ios-ipa-install/    iOS IPA / WDA 辅助安装
   bug-reporter/       缺陷记录与交付
   skill-review/       Skill 改动自检（仓库维护）
   performance-test/   性能测试
