@@ -16,6 +16,13 @@ CASE_TABLES = {".xlsx", ".xmind", ".csv"}
 DELIVERABLES = {".xlsx", ".csv", ".md"}
 UNPASSED = {"failed", "error", "flaky", "blocked"}
 NOT_RUN = {"skipped", "cancelled", "not_run", "notrun"}
+EXCLUDED_STATUSES = {"not_run", "notrun"}
+CONCRETE_PLATFORMS = {"android", "ios", "web", "api"}
+MOBILE_OS = {"android", "ios"}
+REGRESSION_MODES = {"regression", "partial"}
+REGRESSION_ENTRIES = {"regression", "display-regression"}
+DISPLAY_REGRESSION_SKIP = "展示回归，预期来自缺陷说明"
+PRD_VERSION = re.compile(r"^V\d", re.IGNORECASE)
 BEIJING = timezone(timedelta(hours=8))
 MARKER = ".run.json"
 HISTORY = "历史"
@@ -52,9 +59,50 @@ def files(directory, suffixes):
     return sorted(p for p in directory.iterdir() if p.is_file() and not p.is_symlink() and p.suffix in suffixes)
 
 
-def platform_of(manifest):
+def platform_of(manifest, run_dir=None):
     workflow = (manifest.get("scope") or {}).get("workflow") or {}
-    return workflow.get("device") or (manifest.get("platforms") or [None])[0]
+    device = str(workflow.get("device") or "").strip().lower()
+    if device:
+        return device
+    target = manifest.get("target") or {}
+    target_plat = str(target.get("platform") or "").strip().lower()
+    if target_plat in CONCRETE_PLATFORMS:
+        return target_plat
+    if run_dir is not None:
+        run_dir = Path(run_dir)
+        probe_targets = load(run_dir / "evidence" / "probe.json").get("targets") or []
+        by_device = {
+            str(t["deviceId"]): str(t.get("platform") or "").strip().lower()
+            for t in probe_targets
+            if isinstance(t, dict) and t.get("deviceId")
+            and str(t.get("platform") or "").strip().lower() in MOBILE_OS
+        }
+        raw_runs = load(run_dir / "evidence" / "appium-results.json").get("runs") or []
+        used = {str(r["device"]) for r in raw_runs if isinstance(r, dict) and r.get("device")}
+        if not used and target.get("deviceId"):
+            used = {str(target["deviceId"])}
+        matched = {by_device[d] for d in used if d in by_device}
+        if len(matched) == 1:
+            return next(iter(matched))
+        sessions = run_dir / "evidence" / "sessions"
+        if sessions.is_dir():
+            seen = {
+                str((load(p).get("capabilities") or {}).get("platformName") or "").strip().lower()
+                for p in files(sessions, {".json"})
+            } & MOBILE_OS
+            if len(seen) == 1:
+                return next(iter(seen))
+        ready = {
+            str(t.get("platform") or "").strip().lower()
+            for t in probe_targets
+            if isinstance(t, dict) and t.get("status") == "READY"
+        } & MOBILE_OS
+        if len(ready) == 1:
+            return next(iter(ready))
+    wf_plat = str(workflow.get("platform") or "").strip().lower()
+    if wf_plat in CONCRETE_PLATFORMS:
+        return wf_plat
+    return (manifest.get("platforms") or [None])[0]
 
 
 def beijing(created_at):
@@ -98,12 +146,125 @@ def summary(results):
             "passed": statuses.count("passed"), "unpassed": sum(s in UNPASSED for s in statuses)}
 
 
-def is_partial(run_dir, results):
-    """执行结果没覆盖 cases.json 全部用例时视为部分执行；缺少任一方时按全量处理。"""
-    cases = load(run_dir / "cases" / "cases.json").get("cases") or []
-    case_ids = {str(c["id"]) for c in cases if isinstance(c, dict) and c.get("id")}
-    executed = {str(item.get("caseId")) for item in results}
-    return bool(results and case_ids) and not case_ids <= executed
+def explicit_scope_mode(manifest):
+    scope = (manifest or {}).get("scope") or {}
+    workflow = scope.get("workflow") or {}
+    mode = str(workflow.get("mode") or scope.get("mode") or "").strip().lower()
+    if mode in REGRESSION_MODES:
+        return "regression"
+    if mode == "full":
+        return "full"
+    entry = str(workflow.get("entry") or "").strip().lower()
+    if entry in REGRESSION_ENTRIES or bool((manifest or {}).get("regression")):
+        return "regression"
+    return None
+
+
+def is_display_regression(cases_doc):
+    skipped = str(((cases_doc or {}).get("codeSurvey") or {}).get("skipped") or "")
+    return DISPLAY_REGRESSION_SKIP in skipped
+
+
+def case_ids_of(doc):
+    cases = (doc or {}).get("cases") or []
+    return {str(c["id"]) for c in cases if isinstance(c, dict) and c.get("id")}
+
+
+def safe_sibling(run_dir, name):
+    name = str(name or "").strip()
+    if not name or name in {".", ".."} or "/" in name or "\\" in name or "\x00" in name:
+        return None
+    runs_root = Path(run_dir).resolve().parent
+    candidate = runs_root / name
+    if candidate.is_symlink() or not candidate.is_dir():
+        return None
+    resolved = candidate.resolve()
+    if resolved.parent != runs_root or resolved == Path(run_dir).resolve():
+        return None
+    return resolved
+
+
+def suite_baseline(run_dir):
+    """同方案下已确立的全量用例基线（排除自身与回归 run）；用于识别单条/子集回归。"""
+    resolved = Path(run_dir).resolve()
+    runs_root = resolved.parent
+    if runs_root.name != "runs" or not runs_root.is_dir():
+        return set(), ""
+    best = None
+    for other in runs_root.iterdir():
+        if other.is_symlink() or not other.is_dir() or other.resolve() == resolved:
+            continue
+        other_doc = load(other / "cases" / "cases.json")
+        other_ids = case_ids_of(other_doc)
+        if not other_ids:
+            continue
+        other_manifest = load(other / "manifest.json")
+        if explicit_scope_mode(other_manifest) == "regression" or is_display_regression(other_doc):
+            continue
+        gates = other_manifest.get("gates") or {}
+        established = (
+            (gates.get("design") or {}).get("status") == "PASSED"
+            or (gates.get("humanCaseReview") or {}).get("status") == "PASSED"
+            or (other / "results.json").is_file()
+            or (other / "report.md").is_file()
+        )
+        rank = (established, len(other_ids), str(other_manifest.get("createdAt") or ""))
+        if best is None or rank > best[0]:
+            best = (rank, other_ids, str(other_doc.get("version") or "").strip())
+    return (best[1], best[2]) if best else (set(), "")
+
+
+def is_newer_full_version(current_version, baseline_version):
+    cur = str(current_version or "").strip()
+    base = str(baseline_version or "").strip()
+    return bool(PRD_VERSION.match(cur)) and cur.casefold() != base.casefold()
+
+
+def is_regression_run(run_dir, manifest, cases_doc):
+    """判定该 run 本身是否为回归/子集任务（即便尚未生成 results.json）。"""
+    mode = explicit_scope_mode(manifest)
+    if mode == "regression" or is_display_regression(cases_doc):
+        return True
+    if mode == "full":
+        return False
+    own_ids = case_ids_of(cases_doc)
+    reused_from = ((manifest or {}).get("source") or {}).get("reusedFrom")
+    parent = safe_sibling(run_dir, reused_from) if reused_from else None
+    if parent is not None:
+        parent_ids = case_ids_of(load(parent / "cases" / "cases.json"))
+        if parent_ids and own_ids and not parent_ids <= own_ids:
+            return True
+    base_ids, base_version = suite_baseline(run_dir)
+    if base_ids and own_ids and len(own_ids) < len(base_ids):
+        if not is_newer_full_version((cases_doc or {}).get("version"), base_version):
+            return True
+    return False
+
+
+def is_partial(run_dir, results, manifest=None, cases_doc=None):
+    """回归任务，或执行结果未覆盖本 run / 复用来源全部用例时视为部分执行。"""
+    manifest = load(run_dir / "manifest.json") if manifest is None else manifest
+    cases_doc = load(run_dir / "cases" / "cases.json") if cases_doc is None else cases_doc
+    if is_regression_run(run_dir, manifest, cases_doc):
+        return True
+    if not results:
+        return False
+    executed = {
+        str(item.get("caseId"))
+        for item in results
+        if isinstance(item, dict) and item.get("caseId")
+        and str(item.get("status") or "").strip().lower() not in EXCLUDED_STATUSES
+    }
+    own_ids = case_ids_of(cases_doc)
+    if own_ids and not own_ids <= executed:
+        return True
+    reused_from = ((manifest or {}).get("source") or {}).get("reusedFrom")
+    parent = safe_sibling(run_dir, reused_from) if reused_from else None
+    if parent is not None:
+        parent_ids = case_ids_of(load(parent / "cases" / "cases.json"))
+        if parent_ids and not parent_ids <= executed:
+            return True
+    return False
 
 
 def archive(platform_dir, label):
@@ -148,15 +309,19 @@ def publish(run_dir, view_root=None):
         view_root.mkdir(parents=True, exist_ok=True)
         (view_root / ".gitignore").write_text("*\n", encoding="utf-8")
 
-    for table in files(run_dir / "cases", CASE_TABLES):
-        if table.stem != "results":
-            for stale in files(suite_dir, {table.suffix}):
-                if stale.name.startswith("用例-评审版") and stale.name != case_name(table):
-                    stale.unlink()
-            written.append(copy(table, suite_dir / case_name(table)))
-
-    platform = platform_of(manifest)
+    cases_doc = load(run_dir / "cases" / "cases.json")
     results = load(run_dir / "results.json").get("results") or []
+    partial = is_partial(run_dir, results, manifest, cases_doc)
+
+    if not partial:
+        for table in files(run_dir / "cases", CASE_TABLES):
+            if table.stem != "results":
+                for stale in files(suite_dir, {table.suffix}):
+                    if stale.name.startswith("用例-评审版") and stale.name != case_name(table):
+                        stale.unlink()
+                written.append(copy(table, suite_dir / case_name(table)))
+
+    platform = platform_of(manifest, run_dir)
     items = deliverables(run_dir)
     if platform and (items or results):
         platform_dir = suite_dir / platform
@@ -165,7 +330,7 @@ def publish(run_dir, view_root=None):
                    "label": f"{moment.strftime('%Y%m%d-%H%M') if moment else 'unknown'}-{run_dir.name[:8]}",
                    **summary(results)}
         previous = load(platform_dir / MARKER)
-        if is_partial(run_dir, results):
+        if partial:
             target = platform_dir / REGRESSION / current["label"]
             shutil.rmtree(target, ignore_errors=True)
             written += write_platform(target, run_dir, items, results)

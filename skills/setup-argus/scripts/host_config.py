@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_schema import CASE_FORMATS, ConfigError, agent_settings, load_json, load_override, merge, model_catalog_entries, public
 from discovery import (codex_session, host_agent_slots, inspect_config, mapping_markdown, model_mapping,
                        publication_status, resolve_declared)
-from ensure_run import STAGES, ensure_run, parse_answers
+from ensure_run import DEVICES, RUN_MODES, STAGES, ensure_run, parse_answers
 from preflight import run_preflight
 from workspace import HOSTS, configure, host_config_files, runtime_directory
 
@@ -25,6 +25,8 @@ def main():
                         "save: persist confirmed settings without a run; doctor: read-only report")
     p.add_argument("--stage", choices=STAGES, help="ensure-run/preflight: the workflow stage about to start")
     p.add_argument("--platform", choices=["web", "mobile", "api", "both"], help="ensure-run/preflight: target platform for explore/execute")
+    p.add_argument("--device", choices=list(DEVICES), help="ensure-run: target mobile OS for view grouping (android or ios)")
+    p.add_argument("--mode", choices=list(RUN_MODES), help="ensure-run: run scope mode (full or regression)")
     p.add_argument("--skills", default="", help="ensure-run/preflight: comma-separated skills (web,mobile,mysql,performance,security)")
     p.add_argument("--detected-channels", help="ensure-run/preflight: comma-separated available online bug channels (feishu_cli,wecom_cli)")
     p.add_argument("--answers", help="ensure-run: JSON object of question id to chosen label or value")
@@ -95,10 +97,12 @@ def main():
                                         session, records, args.runtime_dir, args.state_dir, args.project_id,
                                         session_id, args.new_task, args.run_id, args.config_only,
                                         args.case_format, args.suite, available_channels=explicit_channels,
-                                        skills=skills), ensure_ascii=False, indent=2))
+                                        skills=skills, device=args.device, mode=args.mode), ensure_ascii=False, indent=2))
             return 0
         if args.case_format is not None:
             raise ConfigError("--case-format is only valid for ensure-run")
+        if args.device is not None or args.mode is not None:
+            raise ConfigError("--device and --mode are only valid for ensure-run")
         save = args.command == "save"
         if not save and (overrides or project_overrides):
             raise ConfigError("doctor is read-only; use save for overrides")

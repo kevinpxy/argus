@@ -472,6 +472,25 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(report["effective"]["caseFormat"], "xmind")
         self.assertNotIn("caseFormat", json.loads(self.config.read_text())["projects"]["app"])
 
+    def test_ensure_run_records_device_and_mode_into_manifest_workflow(self):
+        code, reg = self.run_ensure("--stage", "cases", "--mode", "regression",
+                                    "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}', session=None)
+        self.assertEqual((code, reg["status"]), (0, "READY"), reg)
+        manifest_path = Path(reg["manifestPath"])
+        self.assertEqual(json.loads(manifest_path.read_text())["scope"]["workflow"], {"mode": "regression"})
+
+        exec_answers = '{"human_case_review": "yes", "parallel_enabled": "no", "bug_destination": "local", "local_format": "xlsx"}'
+        code, exec_run = self.run_ensure("--stage", "execute", "--platform", "mobile", "--device", "android",
+                                         "--run-id", reg["runId"], "--answers", exec_answers, session=None, suite=None)
+        self.assertEqual((code, exec_run["status"]), (0, "READY"), exec_run)
+        self.assertEqual(json.loads(manifest_path.read_text())["scope"]["workflow"],
+                         {"mode": "regression", "device": "android"})
+
+        code, bad = self.run_ensure("--stage", "execute", "--platform", "web", "--device", "android",
+                                    "--new-task", session=None)
+        self.assertEqual(code, 2)
+        self.assertIn("mobile", bad["reason"])
+
 
 if __name__ == "__main__":
     unittest.main()

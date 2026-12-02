@@ -27,10 +27,10 @@ description: Prepares Argus for a project once, then readies each new run by ask
 
 ```bash
 python3 <本目录>/scripts/host_config.py ensure-run --host <当前宿主> --stage <阶段> \
-  --suite <用例方案> [--platform web|mobile|api|both] [--skills <技能>] [--case-format xlsx|xmind|csv] [--project-id <ID>] [--session-id <ID> | --run-id <ID>] [--new-task] [--answers '<JSON>']
+  --suite <用例方案> [--platform web|mobile|api|both] [--device android|ios] [--mode full|regression] [--skills <技能>] [--case-format xlsx|xmind|csv] [--project-id <ID>] [--session-id <ID> | --run-id <ID>] [--new-task] [--answers '<JSON>']
 ```
 
-`--suite` 取需求或功能名，同一需求的用例设计、各端执行和回归都用同一个名称，新建 run 时必填，续接已有 run 时可省略。阶段取调用方的下一步：用例设计或导入 `cases`，页面探索 `explore`，仅生成脚本 `scripts`，执行 `execute`，仅发布缺陷 `publish`。`explore` 和 `execute` 带上 `--platform`。单次改格式加 `--case-format`（仅作用于新 run）。同一任务的各阶段复用同一个 run：Codex 自动读取会话 ID；其他宿主能拿到可验证的会话 ID 时传 `--session-id`，否则首次调用后把返回的 runId 作为 `--run-id` 传给后续阶段。同一会话开始独立新任务时加 `--new-task`（不与 `--run-id` 同用）。非 Codex 宿主能从会话信息确认本轮模型与强度时加 `--session-model`/`--session-effort`，未传记为 unknown。
+`--suite` 取需求或功能名，同一需求的用例设计、各端执行和回归都用同一个名称，新建 run 时必填，续接已有 run 时可省略。阶段取调用方的下一步：用例设计或导入 `cases`，页面探索 `explore`，仅生成脚本 `scripts`，执行 `execute`，仅发布缺陷 `publish`。`explore` 和 `execute` 带上 `--platform`；移动端指定具体端时加 `--device android|ios`，缺陷回归加 `--mode regression` 供产物视图归组。单次改格式加 `--case-format`（仅作用于新 run）。同一任务的各阶段复用同一个 run：Codex 自动读取会话 ID；其他宿主能拿到可验证的会话 ID 时传 `--session-id`，否则首次调用后把返回的 runId 作为 `--run-id` 传给后续阶段。同一会话开始独立新任务时加 `--new-task`（不与 `--run-id` 同用）。非 Codex 宿主能从会话信息确认本轮模型与强度时加 `--session-model`/`--session-effort`，未传记为 unknown。
 
 返回的 `status` 决定下一步：`NEEDS_INPUT` 进第 3 步，`READY` 进第 4 步，`BLOCKED` 时按返回的 stage 与 reason 排查本地配置。
 

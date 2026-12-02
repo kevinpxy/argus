@@ -343,19 +343,31 @@ def effective(config):
 
 
 PLATFORMS = {"web": ["web"], "api": ["web"], "mobile": ["mobile"], "both": ["web", "mobile"]}
+DEVICES = ("android", "ios")
+RUN_MODES = ("full", "regression")
 
 
-def write_manifest(run_dir, run_id, project_id, run_config_hash, platform):
-    """run 身份由脚本落盘；已有 manifest 原样保留，调用方只补 source、requiredMatrix 等业务字段。"""
+def write_manifest(run_dir, run_id, project_id, run_config_hash, platform, device=None, mode=None):
+    """run 身份由脚本落盘；已有 manifest 原样保留，仅在显式传入 device/mode 时补齐 workflow 标识。"""
     path = run_dir / "manifest.json"
+    workflow_patch = {k: v for k, v in (("device", device), ("mode", mode)) if v}
     if not path.exists():
         manifest = {"schemaVersion": 1, "runId": run_id, "projectId": project_id,
                     "runConfigHash": run_config_hash, "state": "initialized",
                     "createdAt": datetime.now(timezone.utc).isoformat()}
         if platform:
             manifest["platforms"] = PLATFORMS[platform]
+        if workflow_patch:
+            manifest["scope"] = {"workflow": workflow_patch}
         write_json(path, manifest)
         path.chmod(0o600)
+    elif workflow_patch:
+        manifest = json.loads(path.read_text())
+        workflow = manifest.setdefault("scope", {}).setdefault("workflow", {})
+        updated = {**workflow, **workflow_patch}
+        if updated != workflow:
+            manifest["scope"]["workflow"] = updated
+            write_json(path, manifest)
     return path
 
 
@@ -379,13 +391,20 @@ def suite_history(run_dir):
 
 def ensure_run(project, host, stage, platform, answers, session, records, runtime_dir=None, state_dir=None,
                project_id=None, session_id=None, new_task=False, run_id=None, config_only=False, case_format=None,
-               suite=None, available_channels=None, skills=()):
+               suite=None, available_channels=None, skills=(), device=None, mode=None):
     """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。
     config_only 用于单独 setup：只保存设置并报告私有文件，不创建 run。"""
     if stage in TARGET_STAGES and platform is None:
         raise ConfigError("platform is required for this stage")
     if run_id is not None and new_task:
         raise ConfigError("--run-id cannot be combined with --new-task")
+    if device is not None:
+        if device not in DEVICES:
+            raise ConfigError("device must be one of android, ios")
+        if platform in {"web", "api"}:
+            raise ConfigError("--device is only valid for mobile platform")
+    if mode is not None and mode not in RUN_MODES:
+        raise ConfigError("mode must be one of full, regression")
     if case_format is not None:
         if case_format not in CASE_FORMATS:
             raise ConfigError("caseFormat must be one of xlsx, xmind, csv")
@@ -499,7 +518,8 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
     config, sources, _, snapshot, run_id, reused = configure_session(
         project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id, case_format, suite)
     run_config_hash = hashlib.sha256(snapshot.read_bytes()).hexdigest()
-    manifest = write_manifest(snapshot.parent, run_id, project_id, run_config_hash, platform)
+    manifest = write_manifest(snapshot.parent, run_id, project_id, run_config_hash, platform,
+                              device=device, mode=mode)
     frozen = load_json(snapshot)
     manifest_data = json.loads(manifest.read_text())
     if reused and stage in BUG_STAGES:
