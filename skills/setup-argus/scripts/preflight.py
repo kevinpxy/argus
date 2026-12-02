@@ -105,7 +105,11 @@ def run_preflight(project: Path, host: str, stage: str, platform: str | None = N
     if missing_req_deps:
         reasons.append("missing_dependencies")
 
-    ui_info = build_config_ui(project, host, stage, platform, pid, runtime_dir, state_dir, reasons, skills=eff_skills)
+    project_exists = not paths["projectDir"].is_symlink() and paths["projectDir"].is_dir()
+    ui_info = build_config_ui(
+        project, host, stage, platform, pid if project_exists else None,
+        runtime_dir, state_dir, reasons, skills=eff_skills,
+    )
     _, summary_parts = recommended_patches(project, stage, runtime, project_entry, case_format)
     use_preset = (len(questions) > 3
                   or (stage in BUG_STAGES and "mode" not in project_entry.get("delivery", {}) and len(questions) >= 3)

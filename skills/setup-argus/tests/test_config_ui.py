@@ -217,6 +217,23 @@ class ConfigUiTests(unittest.TestCase):
         self.assertIn("web-form", report["configUi"]["webFormCommand"])
         self.assertIn("wizard", report["configUi"]["wizardCommand"])
 
+    def test_web_form_fails_fast_before_starting_server_on_invalid_project_id(self):
+        with mock.patch.object(config_ui, "create_web_server") as mocked_server:
+            with self.assertRaises(config_ui.ConfigError):
+                config_ui.run_web_form(
+                    self.project, "claude", "execute", "web",
+                    self.runtime_dir, self.state_dir, project_id="nonexistent-proj",
+                    open_browser=False,
+                )
+        mocked_server.assert_not_called()
+
+    def test_config_ui_page_disables_save_until_state_loaded_and_guards_null_state(self):
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        self.assertRegex(html, r'id="btnSave"[^>]*disabled')
+        self.assertRegex(html, r'id="btnDefaults"[^>]*disabled')
+        self.assertIn("if (!STATE)", html)
+        self.assertIn("配置加载失败", html)
+
 
 if __name__ == "__main__":
     unittest.main()

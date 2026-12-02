@@ -512,6 +512,8 @@ class WebFormApp:
                     return (*self._json_response(200, state), False)
                 except ConfigError as exc:
                     return (*self._json_response(400, {"error": str(exc)}), False)
+                except (ValueError, OSError):
+                    return (*self._json_response(500, {"error": "读取配置失败，请检查本机配置目录"}), False)
             return (*self._json_response(404, {"error": "not found"}), False)
         if method == "POST":
             if not self._authorized(path, headers, check_origin=True):
@@ -539,6 +541,8 @@ class WebFormApp:
                     return (*self._json_response(200, receipt), True)
                 except ConfigError as exc:
                     return (*self._json_response(400, {"error": str(exc)}), False)
+                except (ValueError, OSError):
+                    return (*self._json_response(500, {"error": "保存配置失败，请检查本机配置目录"}), False)
             if parsed.path == "/api/cancel":
                 self.receipt = {"schemaVersion": 1, "status": "CANCELLED", "mode": "web-form"}
                 self.done.set()
@@ -738,6 +742,7 @@ def run_web_form(project: Path, host: str, stage: str, platform: str | None,
                  project_id: str | None = None, skills: tuple[str, ...] = (),
                  port: int = 0, timeout: int = 600, open_browser: bool = True,
                  allow_fallback: bool = True) -> tuple[int, dict]:
+    load_form_state(project, host, stage, platform, runtime_dir, state_dir, project_id, skills)
     if open_browser and not _can_open_browser():
         reason = "headless-environment-no-display"
         if allow_fallback and sys.stdin.isatty():

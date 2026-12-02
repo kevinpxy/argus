@@ -46,7 +46,44 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(report["detectedCapabilities"]["onlineBugChannels"], [])
         self.assertIn("web-form", report["recommendedAction"]["webFormCommand"])
         self.assertIn("wizard", report["recommendedAction"]["wizardCommand"])
+        self.assertNotIn("--project-id", report["recommendedAction"]["webFormCommand"])
+        self.assertNotIn("--project-id", report["recommendedAction"]["wizardCommand"])
         self.assertFalse(self.state_dir.exists())
+
+    def test_preflight_web_form_command_loads_state_on_unallocated_project(self):
+        import shlex
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        import config_ui
+
+        code, report = self.run_cli("preflight", "--stage", "execute", "--platform", "web",
+                                    "--detected-channels", "")
+        self.assertEqual(code, 0, report)
+        self.assertFalse(self.state_dir.exists())
+
+        tokens = shlex.split(report["recommendedAction"]["webFormCommand"])
+        cli_args = tokens[2:]
+        p = config_ui.argparse.ArgumentParser()
+        p.add_argument("mode")
+        p.add_argument("--host")
+        p.add_argument("--project", type=Path)
+        p.add_argument("--stage")
+        p.add_argument("--platform")
+        p.add_argument("--project-id")
+        p.add_argument("--runtime-dir", type=Path)
+        p.add_argument("--state-dir", type=Path)
+        p.add_argument("--skills", default="")
+        parsed = p.parse_args(cli_args)
+        skills = tuple(s.strip() for s in parsed.skills.split(",") if s.strip())
+
+        app = config_ui.WebFormApp(
+            parsed.project, parsed.host, parsed.stage, parsed.platform,
+            parsed.runtime_dir, parsed.state_dir, parsed.project_id, skills,
+        )
+        status, _, body, _ = app.handle("GET", f"/api/state?token={app.token}", {})
+        self.assertEqual(status, 200, body.decode("utf-8"))
+        state = json.loads(body.decode("utf-8"))
+        self.assertEqual(state["projectId"], report["projectId"])
+        self.assertTrue(state["sections"]["web"])
 
     def test_preflight_reports_performance_and_security_private_authorizations(self):
         code, report = self.run_cli("preflight", "--stage", "execute", "--platform", "api",
@@ -66,6 +103,7 @@ class PreflightTests(unittest.TestCase):
         code, report = self.run_cli("preflight", "--stage", "cases")
         self.assertEqual((code, report["status"]), (0, "READY"))
         self.assertEqual(report["recommendedAction"]["mode"], "ready")
+        self.assertIn("--project-id", report["configUi"]["webFormCommand"])
 
 
 if __name__ == "__main__":
