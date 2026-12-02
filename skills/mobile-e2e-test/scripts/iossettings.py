@@ -4,6 +4,7 @@
 Used by devicenet.py; needs WDA answering on 127.0.0.1:<wdaLocalPort> (wda.py start). UI labels for English and
 Chinese system languages live in LABELS; when a device shows other text, extend LABELS rather than the flows.
 """
+import http.client
 import json
 import time
 import urllib.error
@@ -25,6 +26,7 @@ ELEMENT_NAMES = {
     "airplane": ("com.apple.settings.airplaneMode",),
 }
 MAX_SWIPES = 5
+LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 class SettingsError(RuntimeError):
@@ -35,10 +37,16 @@ def http_json(method, url, body=None, timeout=30):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read() or b"{}")
+        with LOCAL_OPENER.open(req, timeout=timeout) as resp:
+            raw = resp.read()
     except urllib.error.HTTPError as exc:
-        return json.loads(exc.read() or b"{}")
+        raw = exc.read()
+    except http.client.HTTPException as exc:
+        raise SettingsError(f"WDA transport error on {method} {url}: {exc}") from exc
+    try:
+        return json.loads(raw or b"{}")
+    except json.JSONDecodeError as exc:
+        raise SettingsError(f"WDA returned invalid JSON on {method} {url}: {exc}") from exc
 
 
 def _predicate(kind, labels, names=()):
@@ -59,7 +67,7 @@ class Wda:
     def ready(self):
         try:
             return bool(self.request("GET", self.base + "/status").get("value", {}).get("ready", True))
-        except OSError:
+        except (SettingsError, OSError, http.client.HTTPException, ValueError):
             return False
 
     def call(self, method, path, body=None):
@@ -78,8 +86,16 @@ class Wda:
             raise SettingsError("WDA did not create a session")
         return self
 
-    def __exit__(self, *exc):
-        self.request("DELETE", f"{self.base}/session/{self.sid}")
+    def __exit__(self, exc_type, exc, tb):
+        if not self.sid:
+            return
+        try:
+            self.request("DELETE", f"{self.base}/session/{self.sid}")
+        except (SettingsError, OSError, http.client.HTTPException, ValueError):
+            if exc_type is None:
+                raise
+        finally:
+            self.sid = None
 
     def relaunch(self, bundle_id):
         self.call("POST", "/wda/apps/terminate", {"bundleId": bundle_id})
