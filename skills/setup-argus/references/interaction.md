@@ -1,10 +1,16 @@
 # 结构化设置问答
 
-本文是 Argus 阻塞问答的唯一规则来源。`host_config.py ensure-run` 返回的设置问题，以及测试中缺失必需信息或产物时，均用宿主的真实问答工具向用户询问并等待提供；用户只选选项或用自然语言回答，JSON、问题 ID 和 CLI 参数由 Agent 处理。doctor 只读，不提问。
+本文是 Argus 阻塞问答与本机配置收集的唯一规则来源。`host_config.py preflight` / `ensure-run` 返回的缺项，以及测试中缺失必需信息或产物时，按本文分流收集并等待完成；用户只操作配置页、选选项或用自然语言回答，JSON、问题 ID 和 CLI 参数由 Agent 处理。doctor 和 preflight 只读，不提问。
 
 ## 问题去重与恢复
 
-去重和暂存由 ensure-run 负责：已明确保存的值（包括 `false`）不再提问，推荐项和默认值仍需回答；依赖后续轮次的中间回答暂存在 `projectDir/setup-answers.json`。中断或部分回答后重跑 ensure-run，它只返回仍缺的问题。修改已保存的设置走 [完整 setup](full-setup.md) 或 [配置变更路由](../../decision-router/references/config-changes.md)。
+去重、预设折叠与暂存以 ensure-run 输出为准：已明确保存的值（包括 `false`）不再提问，推荐项和默认值仍需确认；中间回答暂存在 `projectDir/setup-answers.json`。修改已保存的设置走 [完整 setup](full-setup.md) 或 [配置变更路由](../../decision-router/references/config-changes.md)。
+
+- **对话意图预填。** 用户已明确表达的非红线偏好（如用例格式、本地 Excel、平台）直接映射进 `--answers`，在摘要中回显采用结果；关闭人工评审门禁、压测/主动安全授权与组件安装授权仍须单独明示确认。
+
+## 本机配置页优先（默认）
+
+按 `preflight` 的 `recommendedAction` 或 `ensure-run` 的 `configUi` 分流：需要本机填写私有文件或多项待配置时，优先运行 `configUi.webFormCommand` 拉起一页式本机配置页（保存后自动退出并仅返回脱敏回执）；端口受限或无桌面环境时，脚本自动降级为终端向导 `config_ui.py wizard`（非交互会话返回 `FALLBACK_REQUIRED` 与可复制命令，由用户在本机终端执行 `webFormCommand` 或 `wizardCommand`，或按下方宿主问答补齐非敏感项、私有文件留本机编辑）。
 
 ## 每轮等待实际回答
 
@@ -35,9 +41,9 @@ ensure-run 只返回当前阶段缺的问题，依赖上一轮的问题放到后
 
 **模型自定义。** 选「逐角色自定义」后 ensure-run 返回 `guides`，按 [自定义映射](models.md#自定义映射) 提问，用 `host_config.py save --overrides` 保存后重跑 ensure-run。
 
-**Bug 记录通道。** 复用 setup 已选格式；首次需要本地表格且缺格式时，请用户单选。问卷由 [bug-questions.json](bug-questions.json) 定义、`bug_questions.py` 逐层展开，含义见 [通道规范](../../bug-reporter/references/channels.md)。向用户显示表格平台名，技术通道留在内部配置。问卷完成只代表选项已收集，通道仍为 NOT_VERIFIED，发布阶段才检查所选平台的 CLI、身份、权限与读回。
+**Bug 记录通道。** 复用 setup 已选格式；首次需要本地表格且缺格式时，请用户单选。问卷由 [bug-questions.json](bug-questions.json) 定义、`bug_questions.py` 按本机探测动态排序并逐层展开（带 `inputType` 的项直接接收链接或名称），含义见 [通道规范](../../bug-reporter/references/channels.md)。向用户显示表格平台名，技术通道留在内部配置。问卷完成只代表选项已收集，通道仍为 NOT_VERIFIED，发布阶段才检查所选平台的 CLI、身份、权限与读回。
 
-**私有文件。** 测试目标和账号密码由用户在 [Web 私有配置](storage.md#web-私有配置) 等本机文件中填写，只问是否已填好。默认答案只来自 Argus 保存的配置，项目的 Playwright 配置、`.env` 和共享账号都不算。
+**私有文件。** 测试目标、账号密码和专项授权边界由用户在 [本机配置页](#本机配置页优先默认)、终端向导或 [Web 私有配置](storage.md#web-私有配置) 等本机 0600 文件中填写，聊天只核对状态与缺失字段名。默认答案只来自 Argus 保存的配置，项目的 Playwright 配置、`.env` 和共享账号都不算。
 
 ## 回复后的恢复
 

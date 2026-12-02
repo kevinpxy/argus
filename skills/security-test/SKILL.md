@@ -9,7 +9,7 @@ description: Runs authorized ZAP passive or explicitly approved active scans and
 
 读 [共享契约](../argus/references/contracts.md)。
 
-输入：目标主机/路径/排除项、身份、有效窗口、请求上限和授权记录。默认 ZAP baseline 爬取+被动扫描，仍有真实流量。主动扫描必须单独有绑定目标的授权。
+输入：目标主机/路径/排除项、身份、有效窗口、请求上限和授权记录。先运行 `host_config.py preflight --stage execute --skills security` 核对 `security-private.json` 与 ZAP 缺口，缺授权范围或窗口时按 [本机配置页优先](../setup-argus/references/interaction.md#本机配置页优先默认) 补齐。默认 ZAP baseline 爬取+被动扫描，仍有真实流量。主动扫描必须单独有绑定目标的授权。
 
 ## 1. 冻结并落实扫描范围
 

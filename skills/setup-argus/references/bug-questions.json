@@ -16,17 +16,14 @@
       {"value": "ask", "label": "询问后处理", "description": "暂停并选择本地记录、其他通道或停止。"},
       {"value": "local", "label": "自动本地记录", "description": "保存本地正式表格，明确保留在线待同步状态。"},
       {"value": "stop", "label": "停止发布", "description": "保留证据和待处理记录，不自动切换。"}]},
-    "target_url": {"header": "现有表格", "question": "请通过自定义答案粘贴完整表格链接，或选择改为新建。", "options": [
-      {"value": "paste", "label": "粘贴表格链接", "description": "在自定义答案输入链接；仅选此项还不算提供链接。"},
-      {"value": "create", "label": "改为新建", "description": "不再要求现有链接，转到新建表格的名称选择。"}]},
-    "table_name": {"header": "表格名称", "question": "新建表格使用哪个名称？自定义名称请直接在自定义答案中填写。", "options": [
-      {"value": "suggested", "label": "使用建议名称", "description": "使用本轮展示的项目建议名称。"},
-      {"value": "custom", "label": "自定义名称", "description": "在自定义答案填写名称；仅选此项时继续等待实际名称。"}]},
+    "target_url": {"header": "现有表格", "inputType": "url", "question": "请直接输入现有表格的完整链接（https://...），或选择改为新建。", "options": [
+      {"value": "create", "label": "改为新建", "description": "不再要求现有链接，转到新建表格。"}]},
+    "table_name": {"header": "表格名称", "inputType": "text", "question": "新建表格使用哪个名称？可直接输入自定义名称，或使用建议名称。", "options": [
+      {"value": "suggested", "label": "使用建议名称（推荐）", "description": "使用本轮展示的项目建议名称。"}]},
     "summary_location": {"header": "测试汇总", "question": "测试汇总放在哪里？", "options": [
       {"value": "same_document", "label": "同一文档内", "description": "检查或按所选创建范围建立测试汇总子表。"},
-      {"value": "separate", "label": "独立汇总表", "description": "下一轮通过输入框提供独立汇总表链接。"}]},
-    "summary_url": {"header": "汇总表链接", "question": "请通过自定义答案粘贴独立测试汇总表链接。", "options": [
-      {"value": "paste", "label": "粘贴汇总链接", "description": "仅选择按钮不算提供链接，需要输入实际地址。"},
+      {"value": "separate", "label": "独立汇总表", "description": "下一轮输入独立汇总表链接。"}]},
+    "summary_url": {"header": "汇总表链接", "inputType": "url", "question": "请直接输入独立测试汇总表的完整链接（https://...），或选择改为同一文档。", "options": [
       {"value": "same_document", "label": "改为同一文档", "description": "使用 Bug 文档内的测试汇总。"}]},
     "evidence_policy": {"header": "证据保存", "question": "在线记录如何附带截图、Trace 或日志？", "options": [
       {"value": "attachments", "label": "上传附件", "description": "验证附件权限并读回，上传失败时再询问替代方式。"},

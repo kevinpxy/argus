@@ -9,7 +9,7 @@ description: Runs scoped k6 API load and isolated sysbench MySQL benchmarks. Use
 
 读 [共享契约](../argus/references/contracts.md)。
 
-输入：已授权主机/接口/数据库、测试窗口、最大并发/时长、数据与停止条件、业务 SLO。缺少范围和上限先补齐，不能默认对生产发压。
+输入：已授权主机/接口/数据库、测试窗口、最大并发/时长、数据与停止条件、业务 SLO。先运行 `host_config.py preflight --stage execute --skills performance` 核对 `performance-private.json` 与工具缺口，缺范围、非生产确认或上限时按 [本机配置页优先](../setup-argus/references/interaction.md#本机配置页优先默认) 补齐，只对经确认的非生产隔离环境发压。
 
 ## 1. 核对工具与环境
 

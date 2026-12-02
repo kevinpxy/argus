@@ -84,7 +84,7 @@ description: "Turns a PRD into human-review test cases (Excel, XMind or CSV) in 
 1. 用户本次请求点名的格式。
 2. 由 argus 调用时取 ensure-run 报告的 `effective.caseFormat`（项目级保存，见 [问答顺序](../setup-argus/references/interaction.md#问答顺序)）。
 3. 修订、重新评审或补充用例时，同一功能已交付过评审表：省略 `--format`，render 沿用出表目录已有的格式。原文件不在当前出表目录时，沿用对话里上次交付的格式，或把 `--out` 指回原出表目录。
-4. 首次单独使用：出表前按 [工具选择](../setup-argus/references/interaction.md#工具选择) 用宿主的选择工具问一次，三选一：
+4. 首次单独使用：优先经 `host_config.py preflight --stage cases` 复用当前项目已保存的 `caseFormat`；仍未设置时，出表前按 [工具选择](../setup-argus/references/interaction.md#工具选择) 用宿主的选择工具问一次并经 `ensure-run --stage cases --config-only --answers '{"case_format": "..."}'` 持久化，三选一：
 
 | 选项 | `--format` | 产出「功能名称用例(V版本).<扩展名>」 |
 | --- | --- | --- |

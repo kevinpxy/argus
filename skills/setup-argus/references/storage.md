@@ -16,6 +16,8 @@ Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外，
   web-private.json
   mobile-private.json
   mysql-private.json
+  performance-private.json
+  security-private.json
   suites/<用例方案>/runs/<runId>/
     argus-model.json
     manifest.json

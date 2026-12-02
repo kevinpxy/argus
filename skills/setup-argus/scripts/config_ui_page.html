@@ -1,0 +1,719 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Argus 本机配置</title>
+<style>
+  :root {
+    --bg: #f6f8fa; --card: #ffffff; --border: #d0d7de; --text: #1f2328; --muted: #59636e;
+    --accent: #0969da; --accent-hover: #0550ae; --ok: #1a7f37; --ok-bg: #dafbe1;
+    --warn: #9a6700; --warn-bg: #fff8c5; --err: #cf222e; --err-bg: #ffebe9;
+    --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    background: var(--bg); color: var(--text); line-height: 1.5; padding-bottom: 84px; }
+  .wrap { max-width: 860px; margin: 24px auto; padding: 0 16px; }
+  header { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 20px 24px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+  header h1 { margin: 0 0 6px; font-size: 20px; }
+  .meta { font-size: 13px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
+  .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; }
+  .badge-ok { background: var(--ok-bg); color: var(--ok); }
+  .badge-warn { background: var(--warn-bg); color: var(--warn); }
+  .badge-err { background: var(--err-bg); color: var(--err); }
+  .badge-info { background: #ddf4ff; color: var(--accent); }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+    padding: 20px 24px; margin-bottom: 16px; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .card h2 { margin: 0; font-size: 16px; }
+  .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
+  .field label { font-size: 13px; font-weight: 600; }
+  input[type="text"], input[type="url"], input[type="password"], input[type="number"], select, textarea {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+    font-size: 14px; font-family: inherit; background: #fff; color: var(--text);
+  }
+  input:focus, select:focus, textarea:focus { outline: 2px solid rgba(9,105,218,0.25); border-color: var(--accent); }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+  .check input { width: 16px; height: 16px; }
+  .btn { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border); background: #fff;
+    color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: #f3f4f6; }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-danger { color: var(--err); border-color: #f0b6b9; }
+  .btn-sm { padding: 5px 10px; font-size: 12px; }
+  .subpanel { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 8px; padding: 14px; margin-top: 10px; }
+  .item-row { display: grid; grid-template-columns: 110px 1fr 1fr 1fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .mobile-row { display: grid; grid-template-columns: 105px 1.2fr 1.2fr 1fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .role-row { display: grid; grid-template-columns: 150px 1fr 130px; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .banner { padding: 12px 16px; border-radius: 8px; margin-bottom: 14px; font-size: 13px; display: none; }
+  .banner.show { display: block; }
+  .banner-err { background: var(--err-bg); color: var(--err); border: 1px solid #ff818266; }
+  .banner-ok { background: var(--ok-bg); color: var(--ok); border: 1px solid #4ac26b66; }
+  .banner-info { background: #ddf4ff; color: var(--accent); border: 1px solid #54aeff66; }
+  footer { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,0.96);
+    border-top: 1px solid var(--border); padding: 12px 16px; backdrop-filter: blur(8px); }
+  .footer-inner { max-width: 860px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .sec-note { font-size: 12px; color: var(--muted); }
+  .hidden { display: none !important; }
+  .done-screen { text-align: center; padding: 48px 24px; }
+  .done-screen h2 { font-size: 22px; margin-bottom: 8px; }
+  @media (max-width: 680px) {
+    .item-row, .mobile-row, .role-row { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <header>
+    <div>
+      <h1>Argus 本机配置</h1>
+      <div class="meta" id="metaLine">正在加载配置…</div>
+    </div>
+    <div class="row">
+      <button type="button" class="btn" id="btnDefaults">填入推荐默认</button>
+    </div>
+  </header>
+
+  <div id="msgBanner" class="banner"></div>
+
+  <form id="configForm" novalidate>
+    <section class="card" id="secPrefs">
+      <div class="card-head">
+        <h2>1. 流程与交付偏好</h2>
+        <span class="badge badge-info">写入本机 argus-model.json</span>
+      </div>
+      <div class="grid">
+        <div class="field" id="wrapViewInProject">
+          <label for="viewInProject">产物同步到项目 .argus/</label>
+          <select id="viewInProject">
+            <option value="true">是（推荐，自带 .gitignore 不入仓）</option>
+            <option value="false">否（仅保留在本机 Argus 目录）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="caseFormat">用例评审表格式</label>
+          <select id="caseFormat">
+            <option value="xlsx">Excel（推荐）</option>
+            <option value="xmind">XMind</option>
+            <option value="csv">CSV</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="requireHumanCaseReview">人工用例评审门禁</label>
+          <select id="requireHumanCaseReview">
+            <option value="true">开启（推荐，评审通过后才验证）</option>
+            <option value="false">关闭（跳过人工评审，记录本次关闭授权）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="parallelEnabled">测试并行执行</label>
+          <select id="parallelEnabled">
+            <option value="false">否（推荐，固定串行）</option>
+            <option value="true">是（需准备专用并发账号池）</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="modelMode">子 Agent 模型映射</label>
+        <select id="modelMode">
+          <option value="inherit">全部继承当前会话（推荐）</option>
+          <option value="custom">逐角色自定义</option>
+        </select>
+        <div id="customRolesPanel" class="subpanel hidden">
+          <div class="field">
+            <label for="defaultEffort">默认推理强度</label>
+            <input type="text" id="defaultEffort" placeholder="session / model-default / high / medium / low">
+          </div>
+          <div id="rolesList"></div>
+          <p class="hint">模型留空或填 inherit-parent 表示继承当前会话。</p>
+        </div>
+      </div>
+
+      <div id="bugSection" class="subpanel">
+        <div class="card-head" style="margin-bottom:8px;">
+          <strong style="font-size:14px;">Bug 与测试汇总交付</strong>
+          <span class="badge badge-info" id="detectedChannelsBadge">检测中…</span>
+        </div>
+        <div class="grid">
+          <div class="field">
+            <label for="deliveryMode">记录位置</label>
+            <select id="deliveryMode">
+              <option value="local">本地表格</option>
+              <option value="online">在线表格</option>
+              <option value="both">在线和本地</option>
+            </select>
+          </div>
+          <div class="field" id="wrapLocalFormat">
+            <label for="localFormat">本地表格格式</label>
+            <select id="localFormat">
+              <option value="xlsx">Excel（推荐）</option>
+              <option value="csv">CSV</option>
+            </select>
+          </div>
+        </div>
+        <div id="onlineBugFields" class="hidden">
+          <div class="grid">
+            <div class="field">
+              <label for="onlineProvider">在线平台</label>
+              <select id="onlineProvider">
+                <option value="feishu">飞书表格</option>
+                <option value="wecom">企业微信表格</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="tableAction">表格操作</label>
+              <select id="tableAction">
+                <option value="create">新建表格</option>
+                <option value="existing">复用现有表格</option>
+                <option value="import">导入文件</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="onFailure">无权限或失败时</label>
+              <select id="onFailure">
+                <option value="ask">询问后处理</option>
+                <option value="local">自动本地记录</option>
+                <option value="stop">停止发布</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid">
+            <div class="field" id="wrapTargetUrl">
+              <label for="targetUrl">现有表格链接</label>
+              <input type="url" id="targetUrl" placeholder="https://...">
+            </div>
+            <div class="field" id="wrapTableName">
+              <label for="tableName">新建表格名称</label>
+              <input type="text" id="tableName" placeholder="留空使用项目建议名称">
+            </div>
+            <div class="field">
+              <label for="summaryLocation">测试汇总位置</label>
+              <select id="summaryLocation">
+                <option value="same_document">同一文档内</option>
+                <option value="separate">独立汇总表</option>
+              </select>
+            </div>
+            <div class="field hidden" id="wrapSummaryUrl">
+              <label for="summaryUrl">独立汇总表链接</label>
+              <input type="url" id="summaryUrl" placeholder="https://...">
+            </div>
+            <div class="field">
+              <label for="evidencePolicy">证据保存方式</label>
+              <select id="evidencePolicy">
+                <option value="attachments">上传附件</option>
+                <option value="links">可访问的证据链接</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card hidden" id="secWeb">
+      <div class="card-head">
+        <h2>2. Web 测试目标与账号</h2>
+        <span class="badge badge-warn" id="webStatusBadge">web-private.json (0600)</span>
+      </div>
+      <div class="field">
+        <label for="webBaseUrl">测试站点地址（baseUrl）</label>
+        <div class="row">
+          <input type="url" id="webBaseUrl" placeholder="https://test.example.com" style="flex:1;">
+          <button type="button" class="btn btn-sm" id="btnProbeWeb">测试连通性</button>
+        </div>
+        <p class="hint" id="webProbeResult">仅允许授权测试环境，地址不可含用户名或密码。</p>
+      </div>
+      <div class="field">
+        <label for="webAllowedHosts">允许跨域跳转主机（allowedHosts，选填）</label>
+        <input type="text" id="webAllowedHosts" placeholder="多个主机用逗号分隔，例如 sso.example.com, api.example.com">
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="webPublicOnly"> 公开页面，无需登录账号（保存为空 accounts: {}）</label>
+      </div>
+      <div id="webAccountsWrap">
+        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
+          <strong style="font-size:13px;">角色账号（凭据仅存本机 0600 文件，不进聊天）</strong>
+          <button type="button" class="btn btn-sm" id="btnAddWebAccount">+ 添加角色</button>
+        </div>
+        <div id="webAccountsList"></div>
+      </div>
+    </section>
+
+    <section class="card hidden" id="secMobile">
+      <div class="card-head">
+        <h2>3. 移动端真机配置</h2>
+        <div class="row">
+          <button type="button" class="btn btn-sm" id="btnDetectDevices">探测已连接真机</button>
+          <span class="badge badge-warn" id="mobileStatusBadge">mobile-private.json (0600)</span>
+        </div>
+      </div>
+      <p class="hint" id="deviceDetectResult" style="margin-bottom:10px;"></p>
+      <div class="grid">
+        <div class="field">
+          <label for="appiumUrl">Appium Server 地址</label>
+          <input type="url" id="appiumUrl" placeholder="http://127.0.0.1:4723">
+        </div>
+        <div class="field">
+          <label for="mobileServiceUrl">业务服务地址（service.baseUrl）</label>
+          <input type="url" id="mobileServiceUrl" placeholder="https://api-test.example.com">
+        </div>
+      </div>
+      <div class="row" style="justify-content:space-between; margin:8px 0;">
+        <strong style="font-size:13px;">真机目标（targets）</strong>
+        <button type="button" class="btn btn-sm" id="btnAddMobileTarget">+ 添加设备</button>
+      </div>
+      <div id="mobileTargetsList"></div>
+      <div class="row" style="justify-content:space-between; margin:12px 0 8px;">
+        <strong style="font-size:13px;">移动端登录账号（无需登录可留空删除）</strong>
+        <button type="button" class="btn btn-sm" id="btnAddMobileAccount">+ 添加角色</button>
+      </div>
+      <div id="mobileAccountsList"></div>
+    </section>
+
+    <section class="card hidden" id="secMysql">
+      <div class="card-head">
+        <h2>4. MySQL 只读核验（可选）</h2>
+        <label class="check"><input type="checkbox" id="enableMysql"> 启用并保存 mysql-private.json</label>
+      </div>
+      <div id="mysqlFields" class="hidden">
+        <div class="grid">
+          <div class="field"><label for="mysqlHost">主机（host）</label><input type="text" id="mysqlHost" placeholder="127.0.0.1"></div>
+          <div class="field"><label for="mysqlPort">端口（port）</label><input type="number" id="mysqlPort" value="3306" min="1" max="65535"></div>
+          <div class="field"><label for="mysqlDatabase">数据库名（database）</label><input type="text" id="mysqlDatabase"></div>
+          <div class="field"><label for="mysqlUser">只读用户名（username）</label><input type="text" id="mysqlUser"></div>
+          <div class="field"><label for="mysqlPassword">密码（password）</label><input type="password" id="mysqlPassword" placeholder="输入密码"></div>
+          <div class="field"><label for="mysqlCaFile">TLS CA 证书路径（选填）</label><input type="text" id="mysqlCaFile" placeholder="/path/to/ca.pem"></div>
+        </div>
+        <label class="check"><input type="checkbox" id="mysqlTls" checked> 启用 TLS 加密连接</label>
+      </div>
+    </section>
+
+    <section class="card hidden" id="secPerf">
+      <div class="card-head">
+        <h2>性能测试授权边界</h2>
+        <span class="badge badge-warn">performance-private.json (0600)</span>
+      </div>
+      <div class="grid">
+        <div class="field"><label for="perfHost">授权压测目标（targetHost）</label><input type="url" id="perfHost" placeholder="https://perf-test.example.com"></div>
+        <div class="field"><label for="perfWindow">授权测试窗口（window）</label><input type="text" id="perfWindow" placeholder="如 2026-12-02 14:00-18:00 +08:00"></div>
+        <div class="field"><label for="perfMaxVUs">最大并发 VU（maxVUs）</label><input type="number" id="perfMaxVUs" value="10" min="1"></div>
+        <div class="field"><label for="perfMaxDuration">最大持续时长（maxDuration）</label><input type="text" id="perfMaxDuration" value="60s"></div>
+        <div class="field"><label for="perfSloP95">P95 延迟阈值 ms（选填）</label><input type="number" id="perfSloP95" min="1" placeholder="如 500"></div>
+        <div class="field"><label for="perfSloErr">最大错误率（选填，0-1）</label><input type="text" id="perfSloErr" placeholder="如 0.01"></div>
+      </div>
+      <label class="check"><input type="checkbox" id="perfNonProd"> 确认上述目标为非生产隔离测试环境（必选）</label>
+    </section>
+
+    <section class="card hidden" id="secSec">
+      <div class="card-head">
+        <h2>安全测试授权边界</h2>
+        <span class="badge badge-warn">security-private.json (0600)</span>
+      </div>
+      <div class="grid">
+        <div class="field"><label for="secHosts">授权扫描主机（allowedHosts，逗号分隔）</label><input type="text" id="secHosts" placeholder="test.example.com"></div>
+        <div class="field"><label for="secExcludes">排除路径（excludePaths，逗号分隔，选填）</label><input type="text" id="secExcludes" placeholder="/logout, /admin/delete"></div>
+        <div class="field"><label for="secMode">扫描模式</label>
+          <select id="secMode"><option value="passive">被动扫描（默认）</option><option value="active">主动扫描（需单独授权）</option></select>
+        </div>
+        <div class="field"><label for="secWindow">有效授权窗口（validWindow）</label><input type="text" id="secWindow" placeholder="如 2026-12-02 14:00-18:00 +08:00"></div>
+        <div class="field"><label for="secRps">请求速率上限 req/s</label><input type="number" id="secRps" value="5" min="1"></div>
+      </div>
+      <label class="check hidden" id="wrapSecActiveAuth"><input type="checkbox" id="secActiveAuth"> 已取得针对绑定目标的主动安全扫描明确授权</label>
+    </section>
+  </form>
+</div>
+
+<footer id="footerBar">
+  <div class="footer-inner">
+    <span class="sec-note">仅监听本机 127.0.0.1 · 凭据直写 0600 文件 · 保存后服务自动退出</span>
+    <div class="row">
+      <button type="button" class="btn" id="btnCancel">取消</button>
+      <button type="button" class="btn btn-primary" id="btnSave">保存配置并返回 Argus</button>
+    </div>
+  </div>
+</footer>
+
+<script>
+const TOKEN = new URLSearchParams(location.search).get("token") || "";
+let STATE = null;
+
+function $(id) { return document.getElementById(id); }
+
+function showBanner(type, text) {
+  const el = $("msgBanner");
+  el.className = "banner show banner-" + type;
+  el.textContent = text;
+}
+function hideBanner() { $("msgBanner").className = "banner"; }
+
+async function api(path, body) {
+  const opts = { headers: { "X-Argus-Token": TOKEN } };
+  if (body !== undefined) {
+    opts.method = "POST";
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path + "?token=" + encodeURIComponent(TOKEN), opts);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || ("请求失败: " + res.status));
+  return data;
+}
+
+function addAccountRow(containerId, role, acc) {
+  const row = document.createElement("div");
+  row.className = "item-row";
+  const hasPw = Boolean(acc && acc.hasPassword);
+  row.innerHTML = `
+    <input type="text" class="acc-role" placeholder="角色如 default" value="${esc(role || "")}">
+    <input type="text" class="acc-user" placeholder="用户名" value="${esc(acc && acc.username || "")}">
+    <input type="password" class="acc-pass" placeholder="${hasPw ? "已保存（留空保留）" : "密码"}">
+    <input type="text" class="acc-tenant" placeholder="租户（选填）" value="${esc(acc && acc.tenant || "")}">
+    <button type="button" class="btn btn-sm btn-danger">删除</button>
+  `;
+  row.dataset.hasPassword = hasPw ? "1" : "0";
+  row.querySelector("button").onclick = () => row.remove();
+  $(containerId).appendChild(row);
+}
+
+function addMobileTargetRow(t) {
+  const row = document.createElement("div");
+  row.className = "mobile-row";
+  row.innerHTML = `
+    <select class="mob-platform">
+      <option value="">选择平台</option>
+      <option value="android"${t && t.platform === "android" ? " selected" : ""}>Android</option>
+      <option value="ios"${t && t.platform === "ios" ? " selected" : ""}>iOS</option>
+    </select>
+    <input type="text" class="mob-device" placeholder="设备 ID / UDID" value="${esc(t && t.deviceId || "")}">
+    <input type="text" class="mob-app" placeholder="应用包名 / Bundle ID" value="${esc(t && t.appId || "")}">
+    <input type="text" class="mob-path" placeholder="本机安装包路径（选填）" value="${esc(t && t.appPath || "")}">
+    <button type="button" class="btn btn-sm btn-danger">删除</button>
+  `;
+  row.querySelector("button").onclick = () => row.remove();
+  $("mobileTargetsList").appendChild(row);
+}
+
+function esc(s) {
+  return String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function syncVisibility() {
+  $("customRolesPanel").classList.toggle("hidden", $("modelMode").value !== "custom");
+  const mode = $("deliveryMode").value;
+  const isOnline = mode === "online" || mode === "both";
+  $("onlineBugFields").classList.toggle("hidden", !isOnline);
+  const action = $("tableAction").value;
+  $("wrapTargetUrl").classList.toggle("hidden", action !== "existing");
+  $("wrapTableName").classList.toggle("hidden", action === "existing");
+  $("wrapSummaryUrl").classList.toggle("hidden", $("summaryLocation").value !== "separate");
+  const needsLocal = mode === "local" || mode === "both" || action === "import" || $("onFailure").value === "local";
+  $("wrapLocalFormat").classList.toggle("hidden", !needsLocal);
+  $("webAccountsWrap").classList.toggle("hidden", $("webPublicOnly").checked);
+  $("mysqlFields").classList.toggle("hidden", !$("enableMysql").checked);
+  $("wrapSecActiveAuth").classList.toggle("hidden", $("secMode").value !== "active");
+}
+
+function renderState(s) {
+  STATE = s;
+  $("metaLine").innerHTML = `
+    <span>项目：<strong>${esc(s.projectId)}</strong></span>
+    <span>阶段：<strong>${esc(s.stage)}</strong></span>
+    ${s.platform ? `<span>平台：<strong>${esc(s.platform)}</strong></span>` : ""}
+    <span>宿主：<strong>${esc(s.host)}</strong></span>
+  `;
+  $("wrapViewInProject").classList.toggle("hidden", !s.isGit);
+  $("viewInProject").value = String(s.prefs.viewInProject !== false);
+  $("caseFormat").value = s.prefs.caseFormat || "xlsx";
+  $("requireHumanCaseReview").value = String(s.prefs.requireHumanCaseReview !== false);
+  $("parallelEnabled").value = String(Boolean(s.prefs.parallelEnabled));
+
+  const roles = s.prefs.roles || {};
+  const isCustom = Object.values(roles).some(r => r && r.model && r.model !== "inherit-parent")
+    || (s.prefs.defaultEffort && s.prefs.defaultEffort !== "session");
+  $("modelMode").value = isCustom ? "custom" : "inherit";
+  $("defaultEffort").value = s.prefs.defaultEffort || "session";
+  $("rolesList").innerHTML = "";
+  for (const [role, desc] of Object.entries(s.rolePurposes || {})) {
+    const cur = roles[role] || {};
+    const div = document.createElement("div");
+    div.className = "role-row";
+    div.innerHTML = `
+      <label>${esc(role)}<div class="hint">${esc(desc)}</div></label>
+      <input type="text" class="role-model" data-role="${esc(role)}" placeholder="inherit-parent" value="${esc(cur.model || "inherit-parent")}">
+      <input type="text" class="role-effort" data-role="${esc(role)}" placeholder="默认强度" value="${esc(cur.effort || "")}">
+    `;
+    $("rolesList").appendChild(div);
+  }
+
+  const ch = s.detectedChannels || [];
+  $("detectedChannelsBadge").textContent = ch.length ? ("已检测到：" + ch.join(", ")) : "未检测到在线表格 CLI（推荐本地 Excel）";
+  $("deliveryMode").value = s.prefs.deliveryMode || (ch.length ? "online" : "local");
+  $("localFormat").value = s.prefs.localFormat || "xlsx";
+  $("onlineProvider").value = s.prefs.onlineProvider || (ch.includes("wecom_cli") && !ch.includes("feishu_cli") ? "wecom" : "feishu");
+  $("tableAction").value = s.prefs.tableAction || "create";
+  $("onFailure").value = s.prefs.onFailure || "ask";
+  $("targetUrl").value = s.prefs.targetUrl || "";
+  $("tableName").value = s.prefs.tableName || (s.projectId + " Bug 记录");
+  $("summaryLocation").value = s.prefs.summaryLocation || "same_document";
+  $("summaryUrl").value = s.prefs.summaryUrl || "";
+  $("evidencePolicy").value = s.prefs.evidencePolicy || "attachments";
+
+  if (s.sections.web) {
+    $("secWeb").classList.remove("hidden");
+    const w = s.privateData.web || {};
+    $("webBaseUrl").value = w.baseUrl || "";
+    $("webAllowedHosts").value = (w.allowedHosts || []).join(", ");
+    const accs = w.accounts;
+    const isPublic = accs && Object.keys(accs).length === 0 && w._exists;
+    $("webPublicOnly").checked = Boolean(isPublic);
+    $("webAccountsList").innerHTML = "";
+    const entries = accs && Object.keys(accs).length ? Object.entries(accs) : [["default", {}]];
+    for (const [role, acc] of entries) addAccountRow("webAccountsList", role, acc);
+  }
+
+  if (s.sections.mobile) {
+    $("secMobile").classList.remove("hidden");
+    const m = s.privateData.mobile || {};
+    $("appiumUrl").value = (m.appium && m.appium.serverUrl) || "http://127.0.0.1:4723";
+    $("mobileServiceUrl").value = (m.service && m.service.baseUrl) || "";
+    $("mobileTargetsList").innerHTML = "";
+    const targets = (m.targets && m.targets.length) ? m.targets : [{}];
+    for (const t of targets) addMobileTargetRow(t);
+    $("mobileAccountsList").innerHTML = "";
+    const maccs = m.accounts && Object.keys(m.accounts).length ? Object.entries(m.accounts) : [["default", {}]];
+    for (const [role, acc] of maccs) addAccountRow("mobileAccountsList", role, acc);
+  }
+
+  if (s.sections.mysql) {
+    $("secMysql").classList.remove("hidden");
+    const db = s.privateData.mysql || {};
+    $("enableMysql").checked = Boolean(db._exists);
+    $("mysqlHost").value = db.host || "";
+    $("mysqlPort").value = db.port || 3306;
+    $("mysqlDatabase").value = db.database || "";
+    $("mysqlUser").value = db.username || "";
+    $("mysqlPassword").placeholder = db.hasPassword ? "已保存（留空保留）" : "输入密码";
+    $("mysqlTls").checked = db.tls ? db.tls.enabled !== false : true;
+    $("mysqlCaFile").value = (db.tls && db.tls.caFile) || "";
+  }
+
+  if (s.sections.performance) {
+    $("secPerf").classList.remove("hidden");
+    const p = s.privateData.performance || {};
+    $("perfHost").value = p.targetHost || "";
+    $("perfWindow").value = p.window || "";
+    $("perfMaxVUs").value = p.maxVUs || 10;
+    $("perfMaxDuration").value = p.maxDuration || "60s";
+    $("perfSloP95").value = (p.slo && p.slo.p95Ms) || "";
+    $("perfSloErr").value = (p.slo && p.slo.errorRateMax != null) ? p.slo.errorRateMax : "";
+    $("perfNonProd").checked = Boolean(p.nonProductionConfirmed);
+  }
+
+  if (s.sections.security) {
+    $("secSec").classList.remove("hidden");
+    const sc = s.privateData.security || {};
+    $("secHosts").value = (sc.allowedHosts || []).join(", ");
+    $("secExcludes").value = (sc.excludePaths || []).join(", ");
+    $("secMode").value = sc.scanMode || "passive";
+    $("secWindow").value = sc.validWindow || "";
+    $("secRps").value = sc.maxRequestsPerSecond || 5;
+    $("secActiveAuth").checked = Boolean(sc.activeScanAuthorized);
+  }
+
+  syncVisibility();
+}
+
+function collectAccounts(containerId) {
+  const accounts = {};
+  for (const row of $(containerId).querySelectorAll(".item-row")) {
+    const role = row.querySelector(".acc-role").value.trim();
+    if (!role) continue;
+    const item = {
+      username: row.querySelector(".acc-user").value.trim(),
+      password: row.querySelector(".acc-pass").value,
+      keepExistingPassword: row.dataset.hasPassword === "1" && !row.querySelector(".acc-pass").value,
+    };
+    const tenant = row.querySelector(".acc-tenant").value.trim();
+    if (tenant) item.tenant = tenant;
+    accounts[role] = item;
+  }
+  return accounts;
+}
+
+function buildPayload() {
+  const payload = {
+    prefs: {
+      viewInProject: $("viewInProject").value === "true",
+      caseFormat: $("caseFormat").value,
+      requireHumanCaseReview: $("requireHumanCaseReview").value === "true",
+      parallelEnabled: $("parallelEnabled").value === "true",
+      modelMode: $("modelMode").value,
+      defaultEffort: $("defaultEffort").value.trim() || "session",
+      roles: {},
+      deliveryMode: $("deliveryMode").value,
+      localFormat: $("localFormat").value,
+      onlineProvider: $("onlineProvider").value,
+      tableAction: $("tableAction").value,
+      onFailure: $("onFailure").value,
+      targetUrl: $("targetUrl").value.trim(),
+      tableName: $("tableName").value.trim(),
+      summaryLocation: $("summaryLocation").value,
+      summaryUrl: $("summaryUrl").value.trim(),
+      evidencePolicy: $("evidencePolicy").value,
+    },
+    privateData: {},
+  };
+  if (payload.prefs.modelMode === "custom") {
+    for (const input of $("rolesList").querySelectorAll(".role-model")) {
+      const role = input.dataset.role;
+      const effort = $("rolesList").querySelector(`.role-effort[data-role="${role}"]`).value.trim();
+      payload.prefs.roles[role] = { model: input.value.trim() || "inherit-parent", ...(effort ? { effort } : {}) };
+    }
+  }
+  if (STATE.sections.web) {
+    const hosts = $("webAllowedHosts").value.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
+    payload.privateData.web = {
+      baseUrl: $("webBaseUrl").value.trim(),
+      allowedHosts: hosts,
+      accounts: $("webPublicOnly").checked ? {} : collectAccounts("webAccountsList"),
+    };
+  }
+  if (STATE.sections.mobile) {
+    const targets = [];
+    for (const row of $("mobileTargetsList").querySelectorAll(".mobile-row")) {
+      const platform = row.querySelector(".mob-platform").value;
+      const deviceId = row.querySelector(".mob-device").value.trim();
+      const appId = row.querySelector(".mob-app").value.trim();
+      const appPath = row.querySelector(".mob-path").value.trim();
+      if (platform || deviceId || appId) {
+        targets.push({ platform, deviceId, appId, ...(appPath ? { appPath } : {}) });
+      }
+    }
+    payload.privateData.mobile = {
+      appium: { serverUrl: $("appiumUrl").value.trim() || "http://127.0.0.1:4723" },
+      service: { baseUrl: $("mobileServiceUrl").value.trim() },
+      targets,
+      accounts: collectAccounts("mobileAccountsList"),
+    };
+  }
+  if (STATE.sections.mysql && $("enableMysql").checked) {
+    payload.privateData.mysql = {
+      host: $("mysqlHost").value.trim(),
+      port: Number($("mysqlPort").value) || 3306,
+      database: $("mysqlDatabase").value.trim(),
+      username: $("mysqlUser").value.trim(),
+      password: $("mysqlPassword").value,
+      keepExistingPassword: Boolean(STATE.privateData.mysql && STATE.privateData.mysql.hasPassword && !$("mysqlPassword").value),
+      tls: { enabled: $("mysqlTls").checked, caFile: $("mysqlCaFile").value.trim() },
+    };
+  }
+  if (STATE.sections.performance) {
+    payload.privateData.performance = {
+      targetHost: $("perfHost").value.trim(),
+      nonProductionConfirmed: $("perfNonProd").checked,
+      maxVUs: Number($("perfMaxVUs").value) || 0,
+      maxDuration: $("perfMaxDuration").value.trim(),
+      window: $("perfWindow").value.trim(),
+      slo: {
+        p95Ms: $("perfSloP95").value ? Number($("perfSloP95").value) : null,
+        errorRateMax: $("perfSloErr").value ? Number($("perfSloErr").value) : null,
+      },
+    };
+  }
+  if (STATE.sections.security) {
+    payload.privateData.security = {
+      allowedHosts: $("secHosts").value.split(/[\s,]+/).map(s => s.trim()).filter(Boolean),
+      excludePaths: $("secExcludes").value.split(/[\s,]+/).map(s => s.trim()).filter(Boolean),
+      scanMode: $("secMode").value,
+      activeScanAuthorized: $("secActiveAuth").checked,
+      validWindow: $("secWindow").value.trim(),
+      maxRequestsPerSecond: Number($("secRps").value) || 5,
+    };
+  }
+  return payload;
+}
+
+["modelMode", "deliveryMode", "tableAction", "summaryLocation", "onFailure", "webPublicOnly", "enableMysql", "secMode"]
+  .forEach(id => $(id).addEventListener("change", syncVisibility));
+
+$("btnAddWebAccount").onclick = () => addAccountRow("webAccountsList", "", {});
+$("btnAddMobileAccount").onclick = () => addAccountRow("mobileAccountsList", "", {});
+$("btnAddMobileTarget").onclick = () => addMobileTargetRow({});
+
+$("btnDefaults").onclick = () => {
+  $("viewInProject").value = "true";
+  $("caseFormat").value = "xlsx";
+  $("requireHumanCaseReview").value = "true";
+  $("parallelEnabled").value = "false";
+  $("modelMode").value = "inherit";
+  $("deliveryMode").value = "local";
+  $("localFormat").value = "xlsx";
+  syncVisibility();
+  showBanner("info", "已填入安全推荐默认偏好；如有测试目标或账号，请补充后点击保存。");
+};
+
+$("btnProbeWeb").onclick = async () => {
+  const url = $("webBaseUrl").value.trim();
+  if (!url) { $("webProbeResult").textContent = "请先填写测试站点地址。"; return; }
+  $("webProbeResult").textContent = "正在探测…";
+  try {
+    const res = await api("/api/probe", { kind: "url", url });
+    $("webProbeResult").textContent = res.ok ? `连通正常（HTTP ${res.status}）` : `连通异常：${res.error}`;
+  } catch (e) {
+    $("webProbeResult").textContent = "探测失败：" + e.message;
+  }
+};
+
+$("btnDetectDevices").onclick = async () => {
+  $("deviceDetectResult").textContent = "正在探测已连接真机…";
+  try {
+    const res = await api("/api/probe", { kind: "devices" });
+    const devices = res.devices || [];
+    if (!devices.length) {
+      $("deviceDetectResult").textContent = "未检测到已授权的 Android/iOS 真机，请确认数据线连接与信任状态。";
+      return;
+    }
+    $("deviceDetectResult").textContent = `检测到 ${devices.length} 台设备，已自动填入空白目标。`;
+    const rows = $("mobileTargetsList").querySelectorAll(".mobile-row");
+    const firstEmpty = rows.length === 1 && !rows[0].querySelector(".mob-device").value.trim();
+    if (firstEmpty) $("mobileTargetsList").innerHTML = "";
+    for (const d of devices) addMobileTargetRow({ platform: d.platform, deviceId: d.deviceId, appId: "" });
+  } catch (e) {
+    $("deviceDetectResult").textContent = "探测失败：" + e.message;
+  }
+};
+
+$("btnSave").onclick = async () => {
+  hideBanner();
+  $("btnSave").disabled = true;
+  try {
+    const res = await api("/api/save", buildPayload());
+    $("footerBar").classList.add("hidden");
+    $("app").innerHTML = `
+      <div class="card done-screen">
+        <h2>配置已保存</h2>
+        <p class="hint" style="font-size:14px;">项目 <strong>${esc(res.projectId)}</strong> 配置已安全写入本机（私有文件权限 0600），本机配置服务已关闭。</p>
+        <p class="hint" style="font-size:14px;">现在可以关闭此标签页，回到对话继续执行。</p>
+      </div>`;
+  } catch (e) {
+    showBanner("err", e.message);
+    $("btnSave").disabled = false;
+  }
+};
+
+$("btnCancel").onclick = async () => {
+  try { await api("/api/cancel", {}); } catch (_) {}
+  $("footerBar").classList.add("hidden");
+  $("app").innerHTML = `<div class="card done-screen"><h2>已取消</h2><p class="hint" style="font-size:14px;">未修改任何配置，可关闭此标签页。</p></div>`;
+};
+
+api("/api/state").then(renderState).catch(e => showBanner("err", "加载配置失败：" + e.message));
+</script>
+</body>
+</html>

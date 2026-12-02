@@ -23,7 +23,7 @@
 ## 前置补齐与复用
 
 1. 已有 run 先按 [引导式恢复](resume.md) 核对，完整有效的交接直接消费，已生成的用例、已验证的地图和已完成的执行都复用。用户要求重新生成用例时，新 run 基于当前 PRD 与最新源码基线独立产出，独立性以 `design` 门禁校验为准。
-2. 新任务走 [新 run 复用入口](../../setup-argus/SKILL.md#2-调用-ensure-run)，只问当前阶段缺的配置。用例设计不需要可达环境、账号、浏览器、设备或 Bug 发布通道；进入执行时带同一 `--run-id` 调用 `ensure-run --stage execute --platform <平台>`，补齐本次执行和交付所需的选择。
+2. 新任务走 [新 run 复用入口](../../setup-argus/SKILL.md#2-调用-ensure-run)（含 `preflight` 与 [本机配置页优先](../../setup-argus/references/interaction.md#本机配置页优先默认)）。用例设计不需要可达环境、账号、浏览器、设备或 Bug 发布通道；进入执行时带同一 `--run-id` 调用 `ensure-run --stage execute --platform <平台>`，补齐本次执行和交付所需的选择。
 3. 外部 Excel/Markdown/JSON 交给 prd-to-cases 的接入分支补齐结构和来源证据，审批、回执和 discovery 由后续阶段真实产生。缺关键步骤或预期时交付问题清单，保持 BLOCKED。
 4. 只补当前终点需要且尚未完成的前置。用例、矩阵或预期变化回设计和评审；真实依赖未知保留 unknown。
 5. 前置需要真实页面交互、数据库、负载、安全扫描或外部写入时核对具体授权。只生成脚本且未授权接触目标时，只消费已有有效地图；缺地图就说明所需目标与操作并保持阻断。

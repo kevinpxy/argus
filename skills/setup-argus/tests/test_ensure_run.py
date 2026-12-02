@@ -76,6 +76,13 @@ class EnsureRunTests(unittest.TestCase):
 
     def test_execute_stage_collects_answers_across_rounds_and_reports_private_files(self):
         code, report = self.run_ensure("--stage", "execute", "--platform", "web")
+        self.assertEqual(self.ids(report), ["setup_preset"])
+        self.assertEqual(report["configUi"]["preferredMode"], "web-form")
+        self.assertEqual(report["privateFiles"][0]["status"], "MISSING")
+        self.assertFalse((self.project_dir / "web-private.json").exists())
+
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web", "--answers",
+                                       '{"setup_preset": "custom"}')
         first_round = self.ids(report)
         self.assertLessEqual(len(first_round), 3)
         self.assertEqual(first_round[:3], ["model_mapping", "human_case_review", "parallel_enabled"])
@@ -106,6 +113,30 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(files["mysql-private.json"]["status"], "NOT_CONFIGURED")
         self.assertFalse(files["mysql-private.json"]["blocking"])
         self.assertFalse((self.project_dir / "mysql-private.json").exists())
+
+    def test_setup_preset_recommended_completes_execute_stage_in_one_round(self):
+        code, prompt = self.run_ensure("--stage", "execute", "--platform", "web")
+        self.assertEqual((code, prompt["status"], self.ids(prompt)), (0, "NEEDS_INPUT", ["setup_preset"]))
+        labels = [o["label"] for o in prompt["questions"][0]["options"]]
+        self.assertEqual(labels[0], "打开本地配置页（推荐）")
+
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web",
+                                       "--answers", '{"setup_preset": "recommended"}')
+        self.assertEqual((code, report["status"]), (0, "READY"), report)
+        self.assertIs(report["effective"]["requireHumanCaseReview"], True)
+        self.assertIs(report["effective"]["parallelEnabled"], False)
+        self.assertEqual(report["effective"]["deliveryMode"], "local")
+        self.assertEqual(report["effective"]["localFormat"], "xlsx")
+        self.assertFalse((self.project_dir / "setup-answers.json").exists())
+
+    def test_setup_preset_web_form_returns_runnable_guide_without_locking_pending(self):
+        code, report = self.run_ensure("--stage", "execute", "--platform", "web",
+                                       "--answers", '{"setup_preset": "web_form"}')
+        self.assertEqual((code, report["status"]), (0, "NEEDS_INPUT"))
+        self.assertEqual(report["questions"], [])
+        self.assertEqual(report["guides"][0]["mode"], "web-form")
+        self.assertIn("config_ui.py", report["guides"][0]["command"])
+        self.assertFalse((self.project_dir / "setup-answers.json").exists())
 
     def test_same_run_uses_first_explicit_publication_without_changing_snapshot(self):
         _, design = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')

@@ -24,7 +24,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 - 按 [私有工作区](../setup-argus/references/storage.md) 使用 `projectDir/web-private.json`，由执行进程读取 base URL 及每个角色/租户的专用账号；目标只来自这份文件，项目配置、环境变量文件和共享账号都不作来源。测试范围取本 run 已登记的用户授权；直接调用同样建立 run。
 - 首次目标操作前冻结目标指纹、探测证据和预算并通过 target 门禁。
-- 缺少必需字段时只告知文件绝对路径与字段名，等用户自行编辑后重试，未补齐则 blocked。聊天和工具输出不得索取或回显账号密码。
+- 缺少必需字段时按 [本机配置页优先](../setup-argus/references/interaction.md#本机配置页优先默认) 补齐并重试，未补齐则 blocked。账号密码只留在 0600 私有文件中，聊天与工具输出仅报告状态和缺失字段名。
 - 未配置 allowedHosts 时只允许 base URL 的精确主机；配置后按显式白名单校验 base URL 和每跳重定向。超出授权目标即停止。
 - 确认真实登录角色、租户、服务健康、构建版本。目标不可达或启动/网络故障记 error/BLOCKED，测试只面向已授权的远端目标。
 

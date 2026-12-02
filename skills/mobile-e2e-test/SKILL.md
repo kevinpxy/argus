@@ -18,7 +18,7 @@ description: Executes supplied cases or an Argus baseline on authorized local An
 
 ## 2. 填写并校验私有配置
 
-按 [移动端私有配置](references/private-config.md) 填写 `projectDir/mobile-private.json`，复用、设备与 App 识别、账号和缺字段的询问方式都以该文档为准。然后校验：
+按 [移动端私有配置](references/private-config.md) 填写 `projectDir/mobile-private.json`，复用、设备与 App 识别、账号和缺字段的询问方式都以该文档为准；缺多项字段或账号时按 [本机配置页优先](../setup-argus/references/interaction.md#本机配置页优先默认) 一页补齐。然后校验：
 
 ```text
 python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json

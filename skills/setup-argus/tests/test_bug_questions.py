@@ -82,6 +82,25 @@ class OnlineBugTableTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^invalid wizard state$"):
             next_questions({"schemaVersion": 1, "answers": []})
 
+    def test_dynamic_channel_ordering_recommends_local_when_none_and_online_when_detected(self):
+        no_cli = next_questions({"schemaVersion": 1, "suggestedTableName": "app Bug 记录",
+                                 "availableChannels": [], "answers": {}})
+        self.assertEqual(no_cli["questions"][0]["options"][0]["label"], "本地表格（推荐）")
+        with_wecom = next_questions({"schemaVersion": 1, "suggestedTableName": "app Bug 记录",
+                                     "availableChannels": ["wecom_cli"], "answers": {}})
+        self.assertEqual(with_wecom["questions"][0]["options"][0]["label"], "在线表格（推荐）")
+        platform_q = next_questions({"schemaVersion": 1, "suggestedTableName": "app Bug 记录",
+                                     "availableChannels": ["wecom_cli"],
+                                     "answers": {"bug_destination": "在线表格（推荐）"}})
+        self.assertEqual(platform_q["questions"][0]["options"][0]["label"], "企业微信表格（推荐）")
+        self.assertIn("已检测到可用", platform_q["questions"][0]["options"][0]["description"])
+
+    def test_free_text_questions_expose_input_type_without_dummy_paste_option(self):
+        res = ask(ONLINE)
+        by_id = {q["id"]: q for q in res["questions"]}
+        self.assertEqual(by_id["target_url"]["inputType"], "url")
+        self.assertEqual([o["label"] for o in by_id["target_url"]["options"]], ["改为新建"])
+
 
 if __name__ == "__main__":
     unittest.main()

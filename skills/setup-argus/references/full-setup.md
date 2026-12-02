@@ -13,7 +13,7 @@
 
 ## 2. 收集选择
 
-- 首次配置运行 `ensure-run --stage execute --platform <范围> --config-only`（只保存设置、不建 run，返回 CONFIGURED），范围未知时先结构化询问 Web、移动端、两者或仅 API。它只返回尚未保存的设置（见 [问答顺序](interaction.md#问答顺序)），按 [阻塞问答](interaction.md) 逐轮收集。
+- 首次配置先运行 `host_config.py preflight --stage execute --platform <范围>`（范围未知时先结构化询问 Web、移动端、两者或仅 API），按 [本机配置页优先](interaction.md#本机配置页优先默认) 一页补齐，或用 `ensure-run --stage execute --platform <范围> --config-only`（只保存设置、不建 run，返回 CONFIGURED）逐轮收集。
 - 修改已保存的设置时，按 [问答顺序](interaction.md#问答顺序) 只问要改的项，确认后按 [结构与保存](config.md#结构与保存) 用 `host_config.py save` 保存，Bug 记录片段见 [Bug 记录设置](config.md#bug-记录设置)。
 - 保存模型选择时，`save` 带上 `--model-catalog`（宿主发现值）校验模型、每模型强度、执行模式和图片能力，`--session-effort` 传本轮真实强度，`--format markdown` 生成完整映射表。
 - reset 或切换模型只更新当前 Agent 配置中所选的覆盖，已有快照保持原样，需要重验时用新 run。

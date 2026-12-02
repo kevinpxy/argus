@@ -13,16 +13,20 @@ from config_schema import CASE_FORMATS, ConfigError, agent_settings, load_json, 
 from discovery import (codex_session, host_agent_slots, inspect_config, mapping_markdown, model_mapping,
                        publication_status, resolve_declared)
 from ensure_run import STAGES, ensure_run, parse_answers
+from preflight import run_preflight
 from workspace import HOSTS, configure, host_config_files, runtime_directory
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("command", choices=["ensure-run", "save", "doctor"],
+    p.add_argument("command", choices=["ensure-run", "preflight", "save", "doctor"],
                    help="ensure-run: create or reuse a run, asking only for this stage's missing settings; "
+                        "preflight: read-only check of missing settings, private files and dependencies; "
                         "save: persist confirmed settings without a run; doctor: read-only report")
-    p.add_argument("--stage", choices=STAGES, help="ensure-run: the workflow stage about to start")
-    p.add_argument("--platform", choices=["web", "mobile", "api", "both"], help="ensure-run: target platform for explore/execute")
+    p.add_argument("--stage", choices=STAGES, help="ensure-run/preflight: the workflow stage about to start")
+    p.add_argument("--platform", choices=["web", "mobile", "api", "both"], help="ensure-run/preflight: target platform for explore/execute")
+    p.add_argument("--skills", default="", help="ensure-run/preflight: comma-separated skills (web,mobile,mysql,performance,security)")
+    p.add_argument("--detected-channels", help="ensure-run/preflight: comma-separated available online bug channels (feishu_cli,wecom_cli)")
     p.add_argument("--answers", help="ensure-run: JSON object of question id to chosen label or value")
     p.add_argument("--host", choices=[*HOSTS, "unknown"], default="unknown", help="Use session metadata, not model-name guesses")
     p.add_argument("--config", type=Path, action="append", help="Explicit config source(s), in documented low-to-high precedence")
@@ -67,6 +71,21 @@ def main():
         project_overrides = load_override(args.project_overrides)
         catalog = load_json(args.model_catalog) if args.model_catalog else None
         stage = "workspace-and-argus-config"
+        skills = tuple(s.strip() for s in (args.skills or "").split(",") if s.strip())
+        explicit_channels = (
+            [c.strip() for c in args.detected_channels.split(",") if c.strip()]
+            if args.detected_channels is not None else None
+        )
+        if args.command == "preflight":
+            if args.stage is None or overrides or project_overrides:
+                raise ConfigError("preflight takes --stage and is read-only")
+            stage = "preflight"
+            print(json.dumps(run_preflight(
+                args.project, args.host, args.stage, args.platform,
+                args.runtime_dir, args.state_dir, args.project_id,
+                skills=skills, available_channels=explicit_channels,
+                case_format=args.case_format), ensure_ascii=False, indent=2))
+            return 0
         if args.command == "ensure-run":
             if args.stage is None or overrides or project_overrides:
                 raise ConfigError("ensure-run takes --stage and rejects overrides")
@@ -75,7 +94,8 @@ def main():
             print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform, parse_answers(args.answers),
                                         session, records, args.runtime_dir, args.state_dir, args.project_id,
                                         session_id, args.new_task, args.run_id, args.config_only,
-                                        args.case_format, args.suite), ensure_ascii=False, indent=2))
+                                        args.case_format, args.suite, available_channels=explicit_channels,
+                                        skills=skills), ensure_ascii=False, indent=2))
             return 0
         if args.case_format is not None:
             raise ConfigError("--case-format is only valid for ensure-run")
