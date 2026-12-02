@@ -9,8 +9,10 @@ set-proxy verifies proxy liveness and Android 7+ APK user CA trust (for HTTPS ta
 network-observe / network-fault to <runDir>/capabilities.json only when the readback matches and
 proxy.caInstalled is true; clear-proxy restores the recorded previous value and removes them.
 iOS goes through WDA (wda.py start first): set-proxy fills Settings > Wi-Fi > Configure Proxy and proves it by
-opening a probe URL in Safari that must reach the run's mitmdump; airplane flips the Settings switch; offline
-holds a go-ios 100%-loss device condition until online.
+opening HTTP then HTTPS probe URLs in Safari that must reach the run's mitmdump; the HTTPS probe proves CA trust
+(proxy.caInstalled is ignored on iOS), and when it fails Safari is sent to mitm.it for the profile while the user
+finishes install + trust on the device. airplane flips the Settings switch; offline holds a go-ios 100%-loss
+device condition until online.
 """
 import argparse
 import json
@@ -35,6 +37,15 @@ MODES = {"offline": ["svc wifi disable", "svc data disable", "cmd connectivity a
          "online": ["cmd connectivity airplane-mode disable", "svc wifi enable", "svc data enable"]}
 IOS_NETWORK = "evidence/network/ios-network-{device}.json"
 LOSS_CONDITION = ("SlowNetworkCondition", "SlowNetwork100PctLoss")
+CA_DOWNLOAD_URL = "http://mitm.it/cert/pem"
+# Non-supervised iPhones only accept a CA after on-device confirmation (passcode + trust switch); no host tool can do it.
+IOS_CA_STEPS = [
+    f"Safari on the device was sent to {CA_DOWNLOAD_URL} through the proxy: tap Allow to download the profile "
+    "(if no prompt appears, open http://mitm.it in Safari while the Wi-Fi proxy is set and choose iOS)",
+    "Settings > General > VPN & Device Management (通用 > VPN与设备管理) > mitmproxy > Install, enter the passcode",
+    "Settings > General > About > Certificate Trust Settings (通用 > 关于本机 > 证书信任设置) > turn on mitmproxy",
+    "rerun devicenet.py set-proxy; it re-probes HTTPS and enables network capabilities once the handshake succeeds",
+]
 
 
 def ios_wda(target):
@@ -104,12 +115,20 @@ def set_proxy(run_dir, target, proxy, shell, *, tcp_check=None, service_url=None
     return report
 
 
+def wait_probe(run_dir, token, probe_wait):
+    deadline = time.monotonic() + probe_wait
+    while not probe_seen(run_dir, token) and time.monotonic() < deadline:
+        time.sleep(0.5)
+    return probe_seen(run_dir, token)
+
+
 def set_ios_proxy(run_dir, target, proxy, client, probe_wait):
     device, record_path = target["deviceId"], Path(run_dir) / RECORD
     update_capabilities(run_dir, False)
     if not client.ready():
         return {"status": "BLOCKED", "reason": "WDA not reachable on wdaLocalPort; start it with wda.py start"}
     token = f"{device}-{time.time_ns()}"
+    tls_token = f"{token}-tls"
     try:
         with client:
             previous, mode = iossettings.set_wifi_proxy(client, proxy["host"], proxy["port"])
@@ -119,19 +138,27 @@ def set_ios_proxy(run_dir, target, proxy, client, probe_wait):
                                             "wanted": f"{proxy['host']}:{proxy['port']}", "readback": mode,
                                             "caInstalled": proxy["caInstalled"]})
             client.open_url(f"http://{PROBE_HOST}/{token}")
+            reached = mode == "manual" and wait_probe(run_dir, token, probe_wait)
+            trusted = False
+            if reached:
+                # proxy.caInstalled is only a declaration; an HTTPS probe proves the device trusts the mitmproxy CA.
+                client.open_url(f"https://{PROBE_HOST}/{tls_token}")
+                trusted = wait_probe(run_dir, tls_token, probe_wait)
+                if not trusted:
+                    client.open_url(CA_DOWNLOAD_URL)
     except (iossettings.SettingsError, OSError) as exc:
         return {"status": "BLOCKED", "reason": str(exc)}
-    deadline = time.monotonic() + probe_wait
-    while not probe_seen(run_dir, token) and time.monotonic() < deadline:
-        time.sleep(0.5)
-    if mode != "manual" or not probe_seen(run_dir, token):
+    if not reached:
         return {"status": "BLOCKED", "readback": mode,
                 "reason": "Safari probe did not reach the proxy; check Wi-Fi proxy and that the device shares the host network"}
-    enabled = proxy["caInstalled"] is True
-    update_capabilities(run_dir, enabled)
-    warnings = [] if enabled else ["CA certificate not installed: HTTPS traffic is not observable"]
-    return {"status": "SET", "readback": mode, "probe": token, "warnings": warnings,
-            "capabilities": list(NETWORK_CAPS) if enabled else []}
+    if not trusted:
+        return {"status": "BLOCKED", "readback": mode, "probe": token,
+                "reason": "device does not trust the mitmproxy CA: the HTTPS probe failed the TLS handshake, "
+                          "so HTTPS requests cannot be observed or faulted (proxy.caInstalled is not proof)",
+                "userActionRequired": IOS_CA_STEPS}
+    update_capabilities(run_dir, True)
+    return {"status": "SET", "readback": mode, "probe": token, "tlsProbe": tls_token, "warnings": [],
+            "capabilities": list(NETWORK_CAPS)}
 
 
 def clear_proxy(run_dir, target, shell, *, wda=ios_wda):

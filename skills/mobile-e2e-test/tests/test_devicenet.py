@@ -79,10 +79,12 @@ class DeviceNetTest(unittest.TestCase):
                                   "cmd connectivity airplane-mode enable",
                                   "cmd connectivity airplane-mode disable", "svc wifi enable", "svc data enable"])
 
-    def ios_device(self, reaches_proxy=True, **state):
+    def ios_device(self, reaches_proxy=True, trusts_ca=True, **state):
         device = FakeSettingsDevice(**state)
 
         def proxy_sees(url):
+            if url.startswith("https://") and not trusts_ca:
+                return
             if reaches_proxy and device.proxy["mode"] == "manual":
                 path = self.run_dir / netproxy.PROBES
                 path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,7 +99,8 @@ class DeviceNetTest(unittest.TestCase):
         report = devicenet.set_proxy(self.run_dir, self.ios, self.proxy, None, tcp_check=lambda *_: True, wda=wda)
         self.assertEqual((report["status"], report["readback"]), ("SET", "manual"), report)
         self.assertEqual(device.proxy, {"mode": "manual", "host": "192.0.2.10", "port": "8080"})
-        self.assertEqual(device.opened, [f"http://{netproxy.PROBE_HOST}/{report['probe']}"])
+        self.assertEqual(device.opened, [f"http://{netproxy.PROBE_HOST}/{report['probe']}",
+                                         f"https://{netproxy.PROBE_HOST}/{report['tlsProbe']}"])
         self.assertEqual(self.capabilities(), ["network-fault", "network-observe"])
 
         again = devicenet.set_proxy(self.run_dir, self.ios, self.proxy, None, tcp_check=lambda *_: True, wda=wda)
@@ -116,6 +119,18 @@ class DeviceNetTest(unittest.TestCase):
         self.assertTrue((self.run_dir / devicenet.RECORD).is_file(), "record kept so clear-proxy can restore")
         devicenet.clear_proxy(self.run_dir, self.ios, None, wda=wda)
         self.assertEqual(device.proxy["mode"], "off")
+
+    def test_ios_proxy_blocks_and_guides_ca_install_when_https_probe_is_untrusted(self):
+        device, wda = self.ios_device(trusts_ca=False)
+        report = devicenet.set_proxy(self.run_dir, self.ios, self.proxy, None, tcp_check=lambda *_: True, wda=wda,
+                                     probe_wait=0.1)
+        self.assertEqual(report["status"], "BLOCKED")
+        self.assertIn("does not trust the mitmproxy CA", report["reason"])
+        self.assertEqual(report["userActionRequired"], devicenet.IOS_CA_STEPS)
+        self.assertEqual(device.opened[-1], devicenet.CA_DOWNLOAD_URL)
+        self.assertEqual(device.proxy["mode"], "manual", "proxy stays set so mitm.it can serve the profile")
+        self.assertEqual(self.capabilities(), [])
+        self.assertTrue((self.run_dir / devicenet.RECORD).is_file(), "record kept so clear-proxy can restore")
 
     def test_ios_proxy_blocks_when_wda_is_down(self):
         class Down:

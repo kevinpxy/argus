@@ -318,6 +318,12 @@ class ArgusNetwork:
             self._case_counts = {}
         return marker[0]
 
+    def http_connect(self, flow):
+        # The probe host does not resolve; answer CONNECT locally so the TLS probe reaches the client handshake.
+        if flow.request.pretty_host == PROBE_HOST:
+            from mitmproxy import http
+            flow.response = http.Response.make(200)
+
     async def request(self, flow):
         from mitmproxy import http
         if flow.request.pretty_host == PROBE_HOST:

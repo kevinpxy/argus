@@ -27,8 +27,8 @@
 ## 2. 启动代理并指向设备
 
 1. 确认 `mobile-private.json` 的 `proxy` 已按 `probe.py` 补齐，端口已登记进探测租约。
-2. 观测 HTTPS 需要设备信任 mitmproxy CA，且 Android 7+（`targetSdkVersion >= 24`）测试包须通过 `networkSecurityConfig` 信任用户 CA（root 设备装入系统证书时传 `--system-ca`）。测试包未信任用户 CA 时保持 [只读与权限隔离](../../argus/references/contracts.md#文件与状态)，停止代理配置并按 `probe.py` 返回的 `userActionRequired` 与 [阻塞问答](../../setup-argus/references/interaction.md) 请用户选择：提供支持用户 CA 的新包、确认 `--system-ca` 或显式跳过代理（`--allow-missing-proxy`，相关用例保留 BLOCKED）。安装证书和改代理前向用户说明设备、改动项和恢复方式，取得同意；装好后把 `proxy.caInstalled` 设为 true。iOS 普通真机的 CA 只能由用户在设备上安装描述文件并在「证书信任设置」里开启信任，每台设备做一次。
-3. 按 [启动与运行](harness.md#启动与运行) 启动代理并指向设备，校验项与能力写入 `capabilities.json` 以脚本输出为准。代理仅拦截 `network-rules.json` 声明的主机，其余 HTTPS 流量直通（由 `netproxy.py start` 自动设置）。iOS 的 `set-proxy` 经 WDA 填写 Wi-Fi 代理并用 Safari 探测核对，前提是 WDA 已在 `wdaLocalPort` 应答（预签名 WDA 模式先跑 `wda.py start`）且设备与主机同网；设置页文案与设备不符时补充 `scripts/iossettings.py` 的 `LABELS`。
+2. 观测 HTTPS 需要设备信任 mitmproxy CA，且 Android 7+（`targetSdkVersion >= 24`）测试包须通过 `networkSecurityConfig` 信任用户 CA（root 设备装入系统证书时传 `--system-ca`）。测试包未信任用户 CA 时保持 [只读与权限隔离](../../argus/references/contracts.md#文件与状态)，停止代理配置并按 `probe.py` 返回的 `userActionRequired` 与 [阻塞问答](../../setup-argus/references/interaction.md) 请用户选择：提供支持用户 CA 的新包、确认 `--system-ca` 或显式跳过代理（`--allow-missing-proxy`，相关用例保留 BLOCKED）。安装证书和改代理前向用户说明设备、改动项和恢复方式，取得同意；装好后把 `proxy.caInstalled` 设为 true。iOS 普通真机的 CA 只能由用户在设备上安装描述文件、输入锁屏密码并在「证书信任设置」里开启信任，脚本无法代劳，每台设备做一次。`caInstalled` 只是声明，iOS 以 `set-proxy` 的 HTTPS 探针为准：握手失败时输出 BLOCKED 并让 Safari 经代理打开 `http://mitm.it/cert/pem` 下载描述文件，按 `userActionRequired` 请用户完成安装与信任后重跑 `set-proxy`；期间保持代理设置，结束仍由 `clear-proxy` 恢复。
+3. 按 [启动与运行](harness.md#启动与运行) 启动代理并指向设备，校验项与能力写入 `capabilities.json` 以脚本输出为准。代理仅拦截 `network-rules.json` 声明的主机，其余 HTTPS 流量直通（由 `netproxy.py start` 自动设置）。iOS 的 `set-proxy` 经 WDA 填写 Wi-Fi 代理，并用 Safari 先后以 HTTP、HTTPS 探测核对代理可达与 CA 信任，前提是 WDA 已在 `wdaLocalPort` 应答（预签名 WDA 模式先跑 `wda.py start`）且设备与主机同网；设置页文案与设备不符时补充 `scripts/iossettings.py` 的 `LABELS`。
 
 ## 3. 读取记录
 
