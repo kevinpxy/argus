@@ -233,6 +233,44 @@ class ConfigUiTests(unittest.TestCase):
         self.assertRegex(html, r'id="btnDefaults"[^>]*disabled')
         self.assertIn("if (!STATE)", html)
         self.assertIn("配置加载失败", html)
+        self.assertIn("XMind（推荐）", html)
+        self.assertNotIn('data-val="both"', html)
+        self.assertIn("/api/pick-file", html)
+
+    def test_state_exposes_local_project_dir_xmind_default_and_pick_file_endpoint(self):
+        app = config_ui.WebFormApp(
+            self.project, "claude", "execute", "mobile",
+            self.runtime_dir, self.state_dir, port=43212,
+        )
+        token = app.token
+        base = "http://127.0.0.1:43212"
+
+        code, _, state_bytes, _ = app.handle("GET", f"/api/state?token={token}", {})
+        self.assertEqual(code, 200)
+        state = json.loads(state_bytes.decode("utf-8"))
+        self.assertEqual(state["projectDir"], str(self.project_dir))
+        self.assertEqual(state["prefs"]["caseFormat"], "xmind")
+
+        code, _, _, _ = app.handle(
+            "POST", f"/api/pick-file?token={token}",
+            {"Origin": "https://evil.example"}, b'{"kind":"app"}',
+        )
+        self.assertEqual(code, 403)
+
+        code, _, _, _ = app.handle(
+            "POST", f"/api/pick-file?token={token}",
+            {"Origin": base}, b'{"kind":"invalid"}',
+        )
+        self.assertEqual(code, 400)
+
+        with mock.patch.object(config_ui, "pick_local_file", return_value={"ok": True, "path": "/tmp/demo.apk"}) as mocked_pick:
+            code, _, body, _ = app.handle(
+                "POST", f"/api/pick-file?token={token}",
+                {"Origin": base}, b'{"kind":"app"}',
+            )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body.decode("utf-8")), {"ok": True, "path": "/tmp/demo.apk"})
+        mocked_pick.assert_called_once_with("app")
 
 
 if __name__ == "__main__":

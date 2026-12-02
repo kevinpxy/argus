@@ -3,337 +3,2226 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Argus 本机配置</title>
+<script>
+(function(){
+  var m = "system";
+  try {
+    var s = localStorage.getItem("argus-config-theme-mode");
+    if (s === "system" || s === "light" || s === "dark") m = s;
+  } catch (_) {}
+  var dark = m === "dark" || (m === "system" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  document.documentElement.setAttribute("data-theme-mode", m);
+})();
+</script>
 <style>
   :root {
-    --bg: #f6f8fa; --card: #ffffff; --border: #d0d7de; --text: #1f2328; --muted: #59636e;
-    --accent: #0969da; --accent-hover: #0550ae; --ok: #1a7f37; --ok-bg: #dafbe1;
-    --warn: #9a6700; --warn-bg: #fff8c5; --err: #cf222e; --err-bg: #ffebe9;
-    --radius: 10px;
+    color-scheme: light;
+    --bg: #f3f2ee;
+    --surface: #ffffff;
+    --surface-subtle: #f7f6f2;
+    --surface-hover: #eeede7;
+    --border: #e1dfd6;
+    --border-strong: #c8c5b9;
+    --text: #16181c;
+    --text-secondary: #484e57;
+    --text-muted: #626973;
+
+    --accent: #0f766e;
+    --accent-hover: #115e59;
+    --accent-ink: #ffffff;
+    --accent-soft: #e6f4f1;
+    --accent-border: #a7dbd3;
+    --accent-ring: rgba(15, 118, 110, 0.28);
+
+    --ok: #15803d;
+    --ok-bg: #e8f6ed;
+    --ok-border: #b3e2c3;
+
+    --warn: #92400e;
+    --warn-bg: #fef5e7;
+    --warn-surface: #fffbf2;
+    --warn-border: #efc98c;
+    --warn-dot: #d97706;
+
+    --err: #b91c1c;
+    --err-bg: #fef2f2;
+    --err-border: #f3b4b4;
+
+    --info: #0c5c70;
+    --info-bg: #e7f3f6;
+    --info-border: #b1dbe5;
+
+    --rail-bg: #ebe9e2;
+    --rail-surface: #f5f4ef;
+    --rail-hover: #e2dfd6;
+    --rail-border: #d7d4c9;
+    --rail-border-hover: #bdb9ac;
+    --rail-text: #16181c;
+    --rail-secondary: #3f454e;
+    --rail-muted: #5d6470;
+    --rail-accent: #0f766e;
+    --rail-accent-bg: rgba(15, 118, 110, 0.11);
+    --rail-accent-border: rgba(15, 118, 110, 0.28);
+    --rail-dot-ready: #15803d;
+    --rail-dot-pending: #d97706;
+    --rail-dot-error: #dc2626;
+    --rail-dot-optional: #7b828e;
+
+    --dock-bg: rgba(255, 255, 255, 0.94);
+    --seg-active-bg: #ffffff;
+    --seg-active-border: #c8c5b9;
+    --shadow-dock: 0 -6px 24px rgba(22, 24, 28, 0.06);
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
+    --rail-w: 276px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --ease: cubic-bezier(0.22, 1, 0.36, 1);
   }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
-    background: var(--bg); color: var(--text); line-height: 1.5; padding-bottom: 84px; }
-  .wrap { max-width: 860px; margin: 24px auto; padding: 0 16px; }
-  header { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 20px 24px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
-  header h1 { margin: 0 0 6px; font-size: 20px; }
-  .meta { font-size: 13px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
-  .badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; }
-  .badge-ok { background: var(--ok-bg); color: var(--ok); }
-  .badge-warn { background: var(--warn-bg); color: var(--warn); }
-  .badge-err { background: var(--err-bg); color: var(--err); }
-  .badge-info { background: #ddf4ff; color: var(--accent); }
-  .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
-    padding: 20px 24px; margin-bottom: 16px; }
-  .card-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 14px; }
-  .card h2 { margin: 0; font-size: 16px; }
-  .hint { font-size: 12px; color: var(--muted); margin: 4px 0 0; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
-  .field { display: flex; flex-direction: column; gap: 5px; margin-bottom: 12px; }
-  .field label { font-size: 13px; font-weight: 600; }
-  input[type="text"], input[type="url"], input[type="password"], input[type="number"], select, textarea {
-    width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
-    font-size: 14px; font-family: inherit; background: #fff; color: var(--text);
+
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1216;
+    --surface: #161a20;
+    --surface-subtle: #1c2129;
+    --surface-hover: #232a34;
+    --border: #272e39;
+    --border-strong: #3a4454;
+    --text: #edf0f5;
+    --text-secondary: #b5becb;
+    --text-muted: #8b95a5;
+
+    --accent: #2dd4bf;
+    --accent-hover: #5eead4;
+    --accent-ink: #052925;
+    --accent-soft: rgba(45, 212, 191, 0.12);
+    --accent-border: rgba(45, 212, 191, 0.34);
+    --accent-ring: rgba(45, 212, 191, 0.32);
+
+    --ok: #4ade80;
+    --ok-bg: rgba(74, 222, 128, 0.12);
+    --ok-border: rgba(74, 222, 128, 0.32);
+
+    --warn: #fbbf24;
+    --warn-bg: rgba(251, 191, 36, 0.12);
+    --warn-surface: rgba(251, 191, 36, 0.06);
+    --warn-border: rgba(251, 191, 36, 0.3);
+    --warn-dot: #f59e0b;
+
+    --err: #f87171;
+    --err-bg: rgba(248, 113, 113, 0.13);
+    --err-border: rgba(248, 113, 113, 0.34);
+
+    --info: #38bdf8;
+    --info-bg: rgba(56, 189, 248, 0.12);
+    --info-border: rgba(56, 189, 248, 0.3);
+
+    --rail-bg: #0b0e12;
+    --rail-surface: #131820;
+    --rail-hover: #1b222c;
+    --rail-border: #222934;
+    --rail-border-hover: #3b4657;
+    --rail-text: #f3f5f8;
+    --rail-secondary: #c1c8d4;
+    --rail-muted: #8590a0;
+    --rail-accent: #2dd4bf;
+    --rail-accent-bg: rgba(45, 212, 191, 0.14);
+    --rail-accent-border: rgba(45, 212, 191, 0.32);
+    --rail-dot-ready: #34d399;
+    --rail-dot-pending: #f59e0b;
+    --rail-dot-error: #f87171;
+    --rail-dot-optional: #6b7280;
+
+    --dock-bg: rgba(22, 26, 32, 0.94);
+    --seg-active-bg: #27303c;
+    --seg-active-border: #465366;
+    --shadow-dock: 0 -8px 28px rgba(0, 0, 0, 0.38);
   }
-  input:focus, select:focus, textarea:focus { outline: 2px solid rgba(9,105,218,0.25); border-color: var(--accent); }
-  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-  .check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
-  .check input { width: 16px; height: 16px; }
-  .btn { padding: 8px 14px; border-radius: 6px; border: 1px solid var(--border); background: #fff;
-    color: var(--text); font-size: 13px; font-weight: 600; cursor: pointer; }
-  .btn:hover { background: #f3f4f6; }
-  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-  .btn-primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .btn-primary:hover { background: var(--accent-hover); }
-  .btn-danger { color: var(--err); border-color: #f0b6b9; }
-  .btn-sm { padding: 5px 10px; font-size: 12px; }
-  .subpanel { background: #f6f8fa; border: 1px solid #e1e4e8; border-radius: 8px; padding: 14px; margin-top: 10px; }
-  .item-row { display: grid; grid-template-columns: 110px 1fr 1fr 1fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
-  .mobile-row { display: grid; grid-template-columns: 105px 1.2fr 1.2fr 1fr auto; gap: 8px; align-items: center; margin-bottom: 8px; }
-  .role-row { display: grid; grid-template-columns: 150px 1fr 130px; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; }
-  .banner { padding: 12px 16px; border-radius: 8px; margin-bottom: 14px; font-size: 13px; display: none; }
-  .banner.show { display: block; }
-  .banner-err { background: var(--err-bg); color: var(--err); border: 1px solid #ff818266; }
-  .banner-ok { background: var(--ok-bg); color: var(--ok); border: 1px solid #4ac26b66; }
-  .banner-info { background: #ddf4ff; color: var(--accent); border: 1px solid #54aeff66; }
-  footer { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,0.96);
-    border-top: 1px solid var(--border); padding: 12px 16px; backdrop-filter: blur(8px); }
-  .footer-inner { max-width: 860px; margin: 0 auto; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-  .sec-note { font-size: 12px; color: var(--muted); }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+
+  body {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.5;
+    background: var(--bg);
+    color: var(--text);
+    caret-color: var(--accent);
+    accent-color: var(--accent);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 999px; }
+  ::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+  :focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
   .hidden { display: none !important; }
-  .done-screen { text-align: center; padding: 48px 24px; }
-  .done-screen h2 { font-size: 22px; margin-bottom: 8px; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+  }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+  .tabular { font-variant-numeric: tabular-nums; }
+
+  /* ===== Layout Shell ===== */
+  .shell {
+    display: grid;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    min-height: 100vh;
+  }
+
+  /* ===== Left Navigation Rail ===== */
+  .rail {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    background: var(--rail-bg);
+    color: var(--rail-text);
+    border-right: 1px solid var(--rail-border);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    z-index: 20;
+  }
+
+  .rail-top {
+    padding: 20px 18px 16px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    border-bottom: 1px solid var(--rail-border);
+  }
+
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .brand-mark {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background: var(--rail-accent-bg);
+    border: 1px solid var(--rail-accent-border);
+    color: var(--rail-accent);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .brand-name {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    color: var(--rail-text);
+    line-height: 1.1;
+  }
+
+  .brand-sub {
+    font-size: 11px;
+    color: var(--rail-muted);
+    margin-top: 2px;
+  }
+
+  .theme-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    border: 1px solid var(--rail-border);
+    background: var(--rail-surface);
+    flex-shrink: 0;
+  }
+
+  .theme-opt {
+    width: 28px;
+    height: 28px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--rail-muted);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+    padding: 0;
+    transition: background 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
+  }
+  .theme-opt:hover:not([aria-checked="true"]) {
+    background: var(--rail-hover);
+    color: var(--rail-text);
+  }
+  .theme-opt[aria-checked="true"] {
+    background: var(--rail-accent-bg);
+    border-color: var(--rail-accent-border);
+    color: var(--rail-accent);
+  }
+
+  .rail-meta {
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--rail-border);
+  }
+
+  .meta-ledger {
+    display: grid;
+    grid-template-columns: 52px minmax(0, 1fr);
+    gap: 6px 10px;
+    font-size: 12px;
+  }
+
+  .meta-ledger dt {
+    color: var(--rail-muted);
+    margin: 0;
+    font-weight: 500;
+  }
+
+  .meta-ledger dd {
+    margin: 0;
+    color: var(--rail-text);
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .meta-loading {
+    font-size: 12px;
+    color: var(--rail-muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .rail-nav-wrap {
+    padding: 16px 12px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .rail-nav-title {
+    padding: 0 8px 8px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--rail-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .nav-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  .nav-link {
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    padding: 9px 10px;
+    color: var(--rail-secondary);
+    font-family: inherit;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    transition: background 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
+  }
+
+  .nav-link:hover {
+    background: var(--rail-hover);
+    color: var(--rail-text);
+  }
+
+  .nav-link.active {
+    background: var(--rail-accent-bg);
+    border-color: var(--rail-accent-border);
+    color: var(--rail-text);
+    font-weight: 600;
+  }
+
+  .nav-link-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+
+  .nav-link-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    background: var(--rail-muted);
+  }
+  .status-dot.ready { background: var(--rail-dot-ready); }
+  .status-dot.pending { background: var(--rail-dot-pending); }
+  .status-dot.error { background: var(--rail-dot-error); }
+  .status-dot.optional { background: transparent; border: 1.5px solid var(--rail-dot-optional); }
+
+  .nav-state {
+    font-size: 11px;
+    color: var(--rail-muted);
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .nav-link.active .nav-state { color: var(--rail-accent); }
+
+  .rail-foot {
+    padding: 14px 18px 18px;
+    border-top: 1px solid var(--rail-border);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .sec-seal {
+    background: var(--rail-surface);
+    border: 1px solid var(--rail-border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+
+  .sec-seal svg {
+    color: var(--rail-accent);
+    flex-shrink: 0;
+    margin-top: 2px;
+  }
+
+  .sec-seal-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--rail-text);
+  }
+
+  .sec-seal-desc {
+    font-size: 11px;
+    color: var(--rail-muted);
+    margin-top: 2px;
+    line-height: 1.45;
+  }
+
+  .shortcut-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--rail-muted);
+    padding: 0 2px;
+  }
+
+  .kbd {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: var(--rail-surface);
+    border: 1px solid var(--rail-border);
+    color: var(--rail-secondary);
+  }
+
+  /* ===== Main Workspace ===== */
+  .main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 104px;
+  }
+
+  .workspace-inner {
+    width: 100%;
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 28px 28px 0;
+  }
+
+  .page-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+  }
+
+  .page-head h1 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    line-height: 1.25;
+  }
+
+  .page-subtitle {
+    margin: 5px 0 0;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* ===== Banners ===== */
+  .banner {
+    display: none;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: var(--radius-md);
+    margin-bottom: 16px;
+    font-size: 13px;
+    line-height: 1.5;
+    border: 1px solid transparent;
+  }
+  .banner.show { display: flex; }
+  .banner svg { flex-shrink: 0; margin-top: 2px; }
+  .banner-body { flex: 1; min-width: 0; }
+  .banner-err { background: var(--err-bg); color: var(--err); border-color: var(--err-border); }
+  .banner-ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
+  .banner-info { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
+
+  /* ===== Skeleton Loader ===== */
+  .skeleton-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .skeleton-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 22px 24px;
+  }
+  .skel-line {
+    height: 14px;
+    border-radius: 6px;
+    background: linear-gradient(90deg, var(--surface-subtle) 25%, var(--surface-hover) 50%, var(--surface-subtle) 75%);
+    background-size: 200% 100%;
+    animation: skelShimmer 1.3s infinite linear;
+  }
+  .skel-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 16px;
+    margin-top: 18px;
+  }
+  .skel-box {
+    height: 40px;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(90deg, var(--surface-subtle) 25%, var(--surface-hover) 50%, var(--surface-subtle) 75%);
+    background-size: 200% 100%;
+    animation: skelShimmer 1.3s infinite linear;
+  }
+  @keyframes skelShimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  /* ===== Panels (Flat, Single-Elevation, Tiered Headers) ===== */
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    margin-bottom: 18px;
+    overflow: hidden;
+    scroll-margin-top: 24px;
+  }
+
+  .panel-head {
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: nowrap;
+    background: var(--surface);
+  }
+
+  .panel--private .panel-head {
+    background: var(--warn-surface);
+  }
+
+  .panel--guardrail {
+    border-color: var(--warn-border);
+  }
+  .panel--guardrail .panel-head {
+    background: var(--warn-bg);
+    border-bottom-color: var(--warn-border);
+  }
+
+  .panel-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .panel-icon {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    display: grid;
+    place-items: center;
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    border: 1px solid var(--border);
+    flex-shrink: 0;
+  }
+  .panel--private .panel-icon,
+  .panel--guardrail .panel-icon {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--warn);
+  }
+
+  .panel h2 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.3;
+  }
+
+  .panel-desc {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .panel-body {
+    padding: 20px 24px 22px;
+  }
+
+  .sub-divider {
+    margin: 22px -24px 0;
+    padding: 20px 24px 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .sub-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+
+  .sub-head h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--text);
+  }
+
+  /* ===== Badges ===== */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 1.3;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .badge-neutral { background: var(--surface-subtle); color: var(--text-secondary); border-color: var(--border); }
+  .badge-ok { background: var(--ok-bg); color: var(--ok); border-color: var(--ok-border); }
+  .badge-warn { background: var(--warn-bg); color: var(--warn); border-color: var(--warn-border); }
+  .badge-err { background: var(--err-bg); color: var(--err); border-color: var(--err-border); }
+  .badge-info { background: var(--info-bg); color: var(--info); border-color: var(--info-border); }
+
+  /* ===== Form Grid & Fields ===== */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px 18px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px 14px;
+  }
+  .span-2 { grid-column: 1 / -1; }
+
+  .field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .field + .field { margin-top: 16px; }
+  .grid .field + .field, .grid-3 .field + .field { margin-top: 0; }
+
+  .field-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .field-key {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  .hint {
+    font-size: 12px;
+    color: var(--text-muted);
+    margin: 2px 0 0;
+    line-height: 1.45;
+  }
+
+  .field-error {
+    font-size: 12px;
+    color: var(--err);
+    margin: 2px 0 0;
+    display: none;
+  }
+  .field.has-error .field-error { display: block; }
+
+  input[type="text"],
+  input[type="url"],
+  input[type="password"],
+  input[type="number"],
+  select,
+  textarea {
+    width: 100%;
+    min-height: 38px;
+    padding: 7px 11px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    font-family: inherit;
+    background: var(--surface);
+    color: var(--text);
+    transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease), background 150ms var(--ease);
+  }
+
+  input::placeholder, textarea::placeholder {
+    color: var(--text-muted);
+    opacity: 0.85;
+  }
+
+  input:hover:not(:disabled), select:hover:not(:disabled), textarea:hover:not(:disabled) {
+    border-color: var(--text-muted);
+  }
+
+  input:focus, select:focus, textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-ring);
+  }
+
+  input.is-invalid, select.is-invalid {
+    border-color: var(--err);
+    box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.16);
+  }
+
+  input[type="url"], input[type="number"], .input-mono {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .select-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .select-wrap select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 32px;
+    cursor: pointer;
+  }
+  .select-caret {
+    position: absolute;
+    right: 10px;
+    pointer-events: none;
+    color: var(--text-muted);
+  }
+
+  /* ===== Segmented Controls ===== */
+  .seg-native {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .seg-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 3px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+
+  .seg-btn {
+    flex: 1 1 auto;
+    min-height: 32px;
+    padding: 5px 10px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
+  }
+
+  .seg-btn:hover:not([aria-checked="true"]) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .seg-btn[aria-checked="true"] {
+    background: var(--seg-active-bg);
+    color: var(--text);
+    border-color: var(--seg-active-border);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(22, 24, 28, 0.08);
+  }
+
+  .seg-btn[aria-checked="true"].seg-danger {
+    background: var(--warn-bg);
+    color: var(--warn);
+    border-color: var(--warn-border);
+  }
+
+  /* ===== Toggle / Guardrail Checkboxes ===== */
+  .toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 11px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    cursor: pointer;
+    transition: border-color 150ms var(--ease), background 150ms var(--ease);
+  }
+  .toggle-row:hover { border-color: var(--border-strong); }
+
+  .toggle-row--guardrail {
+    margin-top: 16px;
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--warn);
+  }
+
+  .toggle-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .toggle-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .toggle-row--guardrail .toggle-title { color: var(--warn); }
+  .toggle-sub {
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .toggle-row--guardrail .toggle-sub { color: var(--warn); opacity: 0.88; }
+
+  .switch {
+    position: relative;
+    width: 40px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+  .switch input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    margin: 0;
+    cursor: pointer;
+    z-index: 2;
+  }
+  .switch-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--border-strong);
+    transition: background 160ms var(--ease);
+  }
+  .switch-track::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 999px;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transition: transform 160ms var(--ease);
+  }
+  .switch input:checked + .switch-track {
+    background: var(--accent);
+  }
+  .switch input:checked + .switch-track::after {
+    transform: translateX(18px);
+  }
+  .switch input:focus-visible + .switch-track {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .check-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .check-box input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  /* ===== Buttons ===== */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 38px;
+    padding: 7px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease), transform 120ms var(--ease);
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--text-muted); }
+  .btn:active:not(:disabled) { transform: translateY(0.5px); }
+  .btn:disabled { opacity: 0.48; cursor: not-allowed; }
+
+  .btn-primary {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-ink);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+
+  .btn-ghost {
+    background: var(--surface);
+    border-color: var(--border);
+    color: var(--text-secondary);
+  }
+  .btn-ghost:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+  }
+
+  .btn-danger-icon {
+    min-height: 36px;
+    min-width: 36px;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    display: grid;
+    place-items: center;
+    transition: background 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
+  }
+  .btn-danger-icon:hover {
+    background: var(--err-bg);
+    border-color: var(--err-border);
+    color: var(--err);
+  }
+
+  .btn-sm {
+    min-height: 34px;
+    padding: 5px 11px;
+    font-size: 12px;
+  }
+
+  .input-action-row {
+    display: flex;
+    gap: 8px;
+    align-items: stretch;
+  }
+  .input-action-row > input { flex: 1; min-width: 0; }
+
+  .probe-status {
+    margin-top: 6px;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-muted);
+    min-height: 18px;
+  }
+  .probe-status.ok { color: var(--ok); }
+  .probe-status.err { color: var(--err); }
+  .probe-status.info { color: var(--info); }
+
+  /* ===== Dynamic Tabular Lists (Accounts, Mobile Targets, Roles) ===== */
+  .list-table {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    background: var(--surface);
+  }
+
+  .list-head {
+    display: grid;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--surface-subtle);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+
+  .acc-cols {
+    grid-template-columns: 102px minmax(0, 0.95fr) minmax(0, 1.38fr) minmax(0, 0.82fr) 36px;
+  }
+
+  .mob-cols {
+    grid-template-columns: 100px minmax(0, 1fr) minmax(0, 1.05fr) minmax(0, 1.32fr) 36px;
+  }
+
+  .role-cols {
+    grid-template-columns: 180px minmax(0, 1fr) 136px;
+  }
+
+  .item-row, .mobile-row, .role-row {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    align-items: center;
+    border-bottom: 1px solid var(--border);
+  }
+  .item-row:last-child, .mobile-row:last-child, .role-row:last-child {
+    border-bottom: 0;
+  }
+
+  .cell-label {
+    display: none;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+    margin-bottom: 4px;
+  }
+
+  .role-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .role-name {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .role-desc {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.35;
+  }
+
+  .pw-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .pw-wrap input {
+    padding-right: 36px;
+  }
+  .pw-wrap.has-saved input {
+    padding-right: 84px;
+  }
+  .pw-saved-tag {
+    position: absolute;
+    right: 34px;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--ok-bg);
+    color: var(--ok);
+    border: 1px solid var(--ok-border);
+    pointer-events: none;
+  }
+  .pw-toggle {
+    position: absolute;
+    right: 4px;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-muted);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+  .pw-toggle:hover { color: var(--text); background: var(--surface-hover); }
+
+  .empty-row {
+    padding: 18px 14px;
+    text-align: center;
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+
+  .inline-warn-note {
+    margin-top: 8px;
+    padding: 9px 12px;
+    border-radius: var(--radius-sm);
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    color: var(--warn);
+    font-size: 12px;
+    line-height: 1.5;
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .inline-warn-note svg { flex-shrink: 0; margin-top: 2px; }
+
+  .path-box {
+    margin-top: 8px;
+    padding: 9px 11px;
+    border-radius: var(--radius-sm);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .path-box-info {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .path-box-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-muted);
+  }
+  .path-box-val {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text);
+    word-break: break-all;
+    line-height: 1.4;
+  }
+
+  .path-pick-wrap {
+    display: flex;
+    align-items: stretch;
+    gap: 6px;
+    min-width: 0;
+  }
+  .path-pick-wrap input {
+    flex: 1;
+    min-width: 0;
+  }
+  .btn-pick {
+    flex-shrink: 0;
+    min-height: 38px;
+    padding: 0 10px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 150ms var(--ease), color 150ms var(--ease), border-color 150ms var(--ease);
+  }
+  .btn-pick:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text);
+    border-color: var(--text-muted);
+  }
+  .btn-pick:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  /* ===== Sticky Bottom Action Dock ===== */
+  .dock {
+    position: fixed;
+    left: var(--rail-w);
+    right: 0;
+    bottom: 0;
+    z-index: 30;
+    background: var(--dock-bg);
+    border-top: 1px solid var(--border);
+    box-shadow: var(--shadow-dock);
+  }
+
+  .dock-error {
+    display: none;
+    background: var(--err-bg);
+    color: var(--err);
+    border-bottom: 1px solid var(--err-border);
+    padding: 9px 28px;
+    font-size: 13px;
+  }
+  .dock-error.show { display: block; }
+  .dock-error-inner {
+    max-width: 764px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .dock-error-msg {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .dock-error-close {
+    border: 0;
+    background: transparent;
+    color: var(--err);
+    cursor: pointer;
+    padding: 4px;
+    border-radius: 4px;
+  }
+
+  .dock-inner {
+    max-width: 820px;
+    margin: 0 auto;
+    padding: 12px 28px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .readiness-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 550;
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 150ms var(--ease), background 150ms var(--ease);
+  }
+  .readiness-pill:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+  .readiness-pill.all-ready {
+    background: var(--ok-bg);
+    border-color: var(--ok-border);
+    color: var(--ok);
+  }
+  .readiness-pill.has-pending {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--warn);
+  }
+
+  .dock-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  /* ===== Spinner ===== */
+  .spin {
+    width: 14px;
+    height: 14px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 999px;
+    display: inline-block;
+    animation: spin 650ms linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ===== Receipt / Done Screen ===== */
+  .receipt-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 36px 32px;
+    max-width: 560px;
+    margin: 48px auto;
+  }
+  .receipt-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    margin-bottom: 16px;
+  }
+  .receipt-icon.ok { background: var(--ok-bg); color: var(--ok); border: 1px solid var(--ok-border); }
+  .receipt-icon.muted { background: var(--surface-subtle); color: var(--text-secondary); border: 1px solid var(--border); }
+  .receipt-card h2 {
+    margin: 0 0 6px;
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+  }
+  .receipt-card h2:focus { outline: none; }
+  .receipt-sub {
+    margin: 0 0 20px;
+    font-size: 13px;
+    color: var(--text-secondary);
+    line-height: 1.55;
+  }
+  .receipt-list {
+    margin: 0 0 20px;
+    padding: 14px 16px;
+    border-radius: var(--radius-md);
+    background: var(--surface-subtle);
+    border: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr);
+    gap: 8px 12px;
+    font-size: 13px;
+  }
+  .receipt-list dt { margin: 0; color: var(--text-muted); }
+  .receipt-list dd { margin: 0; color: var(--text); font-weight: 600; word-break: break-all; }
+  .receipt-foot {
+    font-size: 12px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  /* ===== Responsive Breakpoints ===== */
+  @media (max-width: 920px) {
+    .shell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .rail {
+      position: sticky;
+      top: 0;
+      height: auto;
+      min-width: 0;
+      max-width: 100%;
+      border-right: 0;
+      border-bottom: 1px solid var(--rail-border);
+      overflow: hidden;
+    }
+    .rail-top { padding: 12px 16px; }
+    .rail-meta { padding: 10px 16px; }
+    .meta-ledger {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+    }
+    .meta-ledger dt::after { content: "："; }
+    .rail-nav-wrap {
+      padding: 8px 12px 10px;
+      min-width: 0;
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+    .rail-nav-wrap::-webkit-scrollbar { display: none; }
+    .rail-nav-title, .rail-foot { display: none; }
+    .nav-list {
+      flex-direction: row;
+      gap: 6px;
+      width: max-content;
+    }
+    .nav-link {
+      width: auto;
+      padding: 6px 10px;
+      white-space: nowrap;
+    }
+    .workspace-inner { padding: 20px 16px 0; }
+    .panel-head, .panel-body { padding-left: 16px; padding-right: 16px; }
+    .panel-head { flex-wrap: wrap; }
+    .sub-divider { margin-left: -16px; margin-right: -16px; padding-left: 16px; padding-right: 16px; }
+    .dock { left: 0; }
+    .dock-inner { padding: 12px 16px; }
+    .dock-error { padding: 9px 16px; }
+  }
+
   @media (max-width: 680px) {
-    .item-row, .mobile-row, .role-row { grid-template-columns: 1fr; }
+    .grid, .grid-3, .skel-grid { grid-template-columns: minmax(0, 1fr); }
+    .seg-group { min-width: 0; max-width: 100% !important; }
+    .seg-btn { white-space: normal; text-align: center; line-height: 1.3; padding: 6px 8px; }
+    .list-head { display: none; }
+    .item-row, .mobile-row, .role-row {
+      grid-template-columns: 1fr;
+      gap: 10px;
+      padding: 14px 12px;
+      background: var(--surface);
+    }
+    .item-row:nth-child(even), .mobile-row:nth-child(even) {
+      background: var(--surface-subtle);
+    }
+    .cell-label { display: block; }
+    .btn, .btn-sm, input, select { min-height: 42px; }
+    .btn-danger-icon { width: 100%; justify-content: center; gap: 6px; }
+    .btn-danger-icon::after { content: "删除此条"; font-size: 12px; font-weight: 600; }
+    .dock-inner { flex-direction: column; align-items: stretch; }
+    .dock-actions { justify-content: flex-end; }
+    .dock-actions .btn { flex: 0 1 auto; }
+    .dock-actions .btn-primary { flex: 1; }
+    .input-action-row { flex-direction: column; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      transition-duration: 0.01ms !important;
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+    }
   }
 </style>
 </head>
 <body>
-<div class="wrap" id="app">
-  <header>
-    <div>
-      <h1>Argus 本机配置</h1>
-      <div class="meta" id="metaLine">正在加载配置…</div>
+<div class="shell" id="shell">
+  <!-- ===== Left Rail: Identity, Context Ledger, Readiness Checklist, Security Seal ===== -->
+  <aside class="rail" aria-label="配置导航与状态">
+    <div class="rail-top">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">ARGUS</div>
+          <div class="brand-sub">本机验收配置台</div>
+        </div>
+      </div>
+      <div class="theme-switch" id="themeSwitch" role="radiogroup" aria-label="界面主题模式">
+        <button type="button" class="theme-opt" data-theme-mode="system" role="radio" aria-checked="true" aria-label="跟随系统主题" title="跟随系统">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8M12 17v4"/>
+          </svg>
+        </button>
+        <button type="button" class="theme-opt" data-theme-mode="light" role="radio" aria-checked="false" aria-label="浅色模式" title="浅色模式">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+        </button>
+        <button type="button" class="theme-opt" data-theme-mode="dark" role="radio" aria-checked="false" aria-label="深色模式" title="深色模式">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+          </svg>
+        </button>
+      </div>
     </div>
-    <div class="row">
-      <button type="button" class="btn" id="btnDefaults" disabled>填入推荐默认</button>
+
+    <div class="rail-meta">
+      <div id="metaLine" class="meta-loading" aria-live="polite">
+        <span class="spin" aria-hidden="true"></span>
+        <span>正在加载本机配置…</span>
+      </div>
     </div>
-  </header>
 
-  <div id="msgBanner" class="banner"></div>
-
-  <form id="configForm" novalidate>
-    <section class="card" id="secPrefs">
-      <div class="card-head">
-        <h2>1. 流程与交付偏好</h2>
-        <span class="badge badge-info">写入本机 argus-model.json</span>
+    <nav class="rail-nav-wrap" aria-label="配置区块导览">
+      <div class="rail-nav-title">
+        <span>配置清单</span>
+        <span id="railProgress" class="tabular">--</span>
       </div>
-      <div class="grid">
-        <div class="field" id="wrapViewInProject">
-          <label for="viewInProject">产物同步到项目 .argus/</label>
-          <select id="viewInProject">
-            <option value="true">是（推荐，自带 .gitignore 不入仓）</option>
-            <option value="false">否（仅保留在本机 Argus 目录）</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="caseFormat">用例评审表格式</label>
-          <select id="caseFormat">
-            <option value="xlsx">Excel（推荐）</option>
-            <option value="xmind">XMind</option>
-            <option value="csv">CSV</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="requireHumanCaseReview">人工用例评审门禁</label>
-          <select id="requireHumanCaseReview">
-            <option value="true">开启（推荐，评审通过后才验证）</option>
-            <option value="false">关闭（跳过人工评审，记录本次关闭授权）</option>
-          </select>
-        </div>
-        <div class="field">
-          <label for="parallelEnabled">测试并行执行</label>
-          <select id="parallelEnabled">
-            <option value="false">否（推荐，固定串行）</option>
-            <option value="true">是（需准备专用并发账号池）</option>
-          </select>
+      <ul class="nav-list" id="navList"></ul>
+    </nav>
+
+    <div class="rail-foot">
+      <div class="sec-seal">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+        <div>
+          <div class="sec-seal-title">本机环回隔离</div>
+          <div class="sec-seal-desc"><span class="mono">127.0.0.1</span> 直写 <span class="mono">0600</span> 文件，凭据不进入对话；保存后服务自动退出。</div>
         </div>
       </div>
+      <div class="shortcut-hint">
+        <span>快捷保存</span>
+        <span class="kbd" id="kbdSave">⌘S</span>
+      </div>
+    </div>
+  </aside>
 
-      <div class="field">
-        <label for="modelMode">子 Agent 模型映射</label>
-        <select id="modelMode">
-          <option value="inherit">全部继承当前会话（推荐）</option>
-          <option value="custom">逐角色自定义</option>
-        </select>
-        <div id="customRolesPanel" class="subpanel hidden">
-          <div class="field">
-            <label for="defaultEffort">默认推理强度</label>
-            <input type="text" id="defaultEffort" placeholder="session / model-default / high / medium / low">
-          </div>
-          <div id="rolesList"></div>
-          <p class="hint">模型留空或填 inherit-parent 表示继承当前会话。</p>
+  <!-- ===== Main Workspace ===== -->
+  <main class="main" id="app">
+    <div class="workspace-inner">
+      <header class="page-head">
+        <div>
+          <h1>Argus 本机配置</h1>
+          <p class="page-subtitle">核对当前阶段所需偏好、私有凭据与授权边界，保存后立即返回会话继续执行。</p>
         </div>
+        <div class="head-actions">
+          <button type="button" class="btn btn-ghost" id="btnDefaults" disabled>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/>
+            </svg>
+            填入推荐默认
+          </button>
+        </div>
+      </header>
+
+      <div id="msgBanner" class="banner" role="alert" aria-live="polite">
+        <svg id="msgBannerIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>
+        </svg>
+        <div class="banner-body" id="msgBannerText"></div>
       </div>
 
-      <div id="bugSection" class="subpanel">
-        <div class="card-head" style="margin-bottom:8px;">
-          <strong style="font-size:14px;">Bug 与测试汇总交付</strong>
-          <span class="badge badge-info" id="detectedChannelsBadge">检测中…</span>
-        </div>
-        <div class="grid">
-          <div class="field">
-            <label for="deliveryMode">记录位置</label>
-            <select id="deliveryMode">
-              <option value="local">本地表格</option>
-              <option value="online">在线表格</option>
-              <option value="both">在线和本地</option>
-            </select>
-          </div>
-          <div class="field" id="wrapLocalFormat">
-            <label for="localFormat">本地表格格式</label>
-            <select id="localFormat">
-              <option value="xlsx">Excel（推荐）</option>
-              <option value="csv">CSV</option>
-            </select>
+      <!-- Loading Skeleton -->
+      <div id="skeletonView" class="skeleton-stack" aria-hidden="true">
+        <div class="skeleton-card">
+          <div class="skel-line" style="width: 34%;"></div>
+          <div class="skel-grid">
+            <div class="skel-box"></div>
+            <div class="skel-box"></div>
+            <div class="skel-box"></div>
+            <div class="skel-box"></div>
           </div>
         </div>
-        <div id="onlineBugFields" class="hidden">
-          <div class="grid">
-            <div class="field">
-              <label for="onlineProvider">在线平台</label>
-              <select id="onlineProvider">
-                <option value="feishu">飞书表格</option>
-                <option value="wecom">企业微信表格</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="tableAction">表格操作</label>
-              <select id="tableAction">
-                <option value="create">新建表格</option>
-                <option value="existing">复用现有表格</option>
-                <option value="import">导入文件</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="onFailure">无权限或失败时</label>
-              <select id="onFailure">
-                <option value="ask">询问后处理</option>
-                <option value="local">自动本地记录</option>
-                <option value="stop">停止发布</option>
-              </select>
-            </div>
-          </div>
-          <div class="grid">
-            <div class="field" id="wrapTargetUrl">
-              <label for="targetUrl">现有表格链接</label>
-              <input type="url" id="targetUrl" placeholder="https://...">
-            </div>
-            <div class="field" id="wrapTableName">
-              <label for="tableName">新建表格名称</label>
-              <input type="text" id="tableName" placeholder="留空使用项目建议名称">
-            </div>
-            <div class="field">
-              <label for="summaryLocation">测试汇总位置</label>
-              <select id="summaryLocation">
-                <option value="same_document">同一文档内</option>
-                <option value="separate">独立汇总表</option>
-              </select>
-            </div>
-            <div class="field hidden" id="wrapSummaryUrl">
-              <label for="summaryUrl">独立汇总表链接</label>
-              <input type="url" id="summaryUrl" placeholder="https://...">
-            </div>
-            <div class="field">
-              <label for="evidencePolicy">证据保存方式</label>
-              <select id="evidencePolicy">
-                <option value="attachments">上传附件</option>
-                <option value="links">可访问的证据链接</option>
-              </select>
-            </div>
+        <div class="skeleton-card">
+          <div class="skel-line" style="width: 28%;"></div>
+          <div class="skel-grid">
+            <div class="skel-box"></div>
+            <div class="skel-box"></div>
           </div>
         </div>
       </div>
-    </section>
 
-    <section class="card hidden" id="secWeb">
-      <div class="card-head">
-        <h2>2. Web 测试目标与账号</h2>
-        <span class="badge badge-warn" id="webStatusBadge">web-private.json (0600)</span>
-      </div>
-      <div class="field">
-        <label for="webBaseUrl">测试站点地址（baseUrl）</label>
-        <div class="row">
-          <input type="url" id="webBaseUrl" placeholder="https://test.example.com" style="flex:1;">
-          <button type="button" class="btn btn-sm" id="btnProbeWeb">测试连通性</button>
-        </div>
-        <p class="hint" id="webProbeResult">仅允许授权测试环境，地址不可含用户名或密码。</p>
-      </div>
-      <div class="field">
-        <label for="webAllowedHosts">允许跨域跳转主机（allowedHosts，选填）</label>
-        <input type="text" id="webAllowedHosts" placeholder="多个主机用逗号分隔，例如 sso.example.com, api.example.com">
-      </div>
-      <div class="field">
-        <label class="check"><input type="checkbox" id="webPublicOnly"> 公开页面，无需登录账号（保存为空 accounts: {}）</label>
-      </div>
-      <div id="webAccountsWrap">
-        <div class="row" style="justify-content:space-between; margin-bottom:8px;">
-          <strong style="font-size:13px;">角色账号（凭据仅存本机 0600 文件，不进聊天）</strong>
-          <button type="button" class="btn btn-sm" id="btnAddWebAccount">+ 添加角色</button>
-        </div>
-        <div id="webAccountsList"></div>
-      </div>
-    </section>
+      <form id="configForm" class="hidden" novalidate>
+        <!-- ===== Section: Preferences & Delivery ===== -->
+        <section class="panel" id="secPrefs" data-nav-label="流程与交付">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <div class="panel-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+                  <circle cx="12" cy="12" r="3"/>
+                </svg>
+              </div>
+              <div>
+                <h2>流程与交付偏好</h2>
+                <p class="panel-desc">用例评审格式、门禁策略、子 Agent 模型与缺陷汇总去向</p>
+              </div>
+            </div>
+            <span class="badge badge-neutral mono">argus-model.json</span>
+          </div>
 
-    <section class="card hidden" id="secMobile">
-      <div class="card-head">
-        <h2>3. 移动端真机配置</h2>
-        <div class="row">
-          <button type="button" class="btn btn-sm" id="btnDetectDevices">探测已连接真机</button>
-          <span class="badge badge-warn" id="mobileStatusBadge">mobile-private.json (0600)</span>
-        </div>
-      </div>
-      <p class="hint" id="deviceDetectResult" style="margin-bottom:10px;"></p>
-      <div class="grid">
-        <div class="field">
-          <label for="appiumUrl">Appium Server 地址</label>
-          <input type="url" id="appiumUrl" placeholder="http://127.0.0.1:4723">
-        </div>
-        <div class="field">
-          <label for="mobileServiceUrl">业务服务地址（service.baseUrl）</label>
-          <input type="url" id="mobileServiceUrl" placeholder="https://api-test.example.com">
-        </div>
-      </div>
-      <div class="row" style="justify-content:space-between; margin:8px 0;">
-        <strong style="font-size:13px;">真机目标（targets）</strong>
-        <button type="button" class="btn btn-sm" id="btnAddMobileTarget">+ 添加设备</button>
-      </div>
-      <div id="mobileTargetsList"></div>
-      <div class="row" style="justify-content:space-between; margin:12px 0 8px;">
-        <strong style="font-size:13px;">移动端登录账号（无需登录可留空删除）</strong>
-        <button type="button" class="btn btn-sm" id="btnAddMobileAccount">+ 添加角色</button>
-      </div>
-      <div id="mobileAccountsList"></div>
-    </section>
+          <div class="panel-body">
+            <div class="grid">
+              <div class="field" id="wrapViewInProject">
+                <label class="field-label" for="viewInProject">产物同步到项目 <span class="field-key">.argus/</span></label>
+                <select id="viewInProject" class="seg-native">
+                  <option value="true">同步（推荐）</option>
+                  <option value="false">仅本机保留</option>
+                </select>
+                <div class="seg-group" data-for="viewInProject" role="radiogroup" aria-label="产物同步到项目 .argus/">
+                  <button type="button" class="seg-btn" data-val="true" role="radio" aria-checked="true">同步（自带 .gitignore）</button>
+                  <button type="button" class="seg-btn" data-val="false" role="radio" aria-checked="false">仅本机保留</button>
+                </div>
+                <p class="hint" id="syncPathHint">产物视图同步至项目 <span class="mono">.argus/</span>（自动忽略，不会污染 Git 提交）。</p>
+                <div class="path-box hidden" id="localPathBox">
+                  <div class="path-box-info">
+                    <span class="path-box-label">本机绝对路径</span>
+                    <span class="path-box-val" id="localPathValue">--</span>
+                  </div>
+                  <button type="button" class="btn btn-sm" id="btnCopyLocalPath">复制</button>
+                </div>
+              </div>
 
-    <section class="card hidden" id="secMysql">
-      <div class="card-head">
-        <h2>4. MySQL 只读核验（可选）</h2>
-        <label class="check"><input type="checkbox" id="enableMysql"> 启用并保存 mysql-private.json</label>
-      </div>
-      <div id="mysqlFields" class="hidden">
-        <div class="grid">
-          <div class="field"><label for="mysqlHost">主机（host）</label><input type="text" id="mysqlHost" placeholder="127.0.0.1"></div>
-          <div class="field"><label for="mysqlPort">端口（port）</label><input type="number" id="mysqlPort" value="3306" min="1" max="65535"></div>
-          <div class="field"><label for="mysqlDatabase">数据库名（database）</label><input type="text" id="mysqlDatabase"></div>
-          <div class="field"><label for="mysqlUser">只读用户名（username）</label><input type="text" id="mysqlUser"></div>
-          <div class="field"><label for="mysqlPassword">密码（password）</label><input type="password" id="mysqlPassword" placeholder="输入密码"></div>
-          <div class="field"><label for="mysqlCaFile">TLS CA 证书路径（选填）</label><input type="text" id="mysqlCaFile" placeholder="/path/to/ca.pem"></div>
-        </div>
-        <label class="check"><input type="checkbox" id="mysqlTls" checked> 启用 TLS 加密连接</label>
-      </div>
-    </section>
+              <div class="field">
+                <label class="field-label" for="caseFormat">用例评审表格式</label>
+                <select id="caseFormat" class="seg-native">
+                  <option value="xmind">XMind（推荐）</option>
+                  <option value="xlsx">Excel</option>
+                  <option value="csv">CSV</option>
+                </select>
+                <div class="seg-group" data-for="caseFormat" role="radiogroup" aria-label="用例评审表格式">
+                  <button type="button" class="seg-btn" data-val="xmind" role="radio" aria-checked="true">XMind（推荐）</button>
+                  <button type="button" class="seg-btn" data-val="xlsx" role="radio" aria-checked="false">Excel</button>
+                  <button type="button" class="seg-btn" data-val="csv" role="radio" aria-checked="false">CSV</button>
+                </div>
+                <p class="hint">决定用例设计与人工评审交付的文件格式，默认推荐 XMind 思维导图。</p>
+              </div>
 
-    <section class="card hidden" id="secPerf">
-      <div class="card-head">
-        <h2>性能测试授权边界</h2>
-        <span class="badge badge-warn">performance-private.json (0600)</span>
-      </div>
-      <div class="grid">
-        <div class="field"><label for="perfHost">授权压测目标（targetHost）</label><input type="url" id="perfHost" placeholder="https://perf-test.example.com"></div>
-        <div class="field"><label for="perfWindow">授权测试窗口（window）</label><input type="text" id="perfWindow" placeholder="如 2026-12-02 14:00-18:00 +08:00"></div>
-        <div class="field"><label for="perfMaxVUs">最大并发 VU（maxVUs）</label><input type="number" id="perfMaxVUs" value="10" min="1"></div>
-        <div class="field"><label for="perfMaxDuration">最大持续时长（maxDuration）</label><input type="text" id="perfMaxDuration" value="60s"></div>
-        <div class="field"><label for="perfSloP95">P95 延迟阈值 ms（选填）</label><input type="number" id="perfSloP95" min="1" placeholder="如 500"></div>
-        <div class="field"><label for="perfSloErr">最大错误率（选填，0-1）</label><input type="text" id="perfSloErr" placeholder="如 0.01"></div>
-      </div>
-      <label class="check"><input type="checkbox" id="perfNonProd"> 确认上述目标为非生产隔离测试环境（必选）</label>
-    </section>
+              <div class="field">
+                <label class="field-label" for="requireHumanCaseReview">人工用例评审门禁</label>
+                <select id="requireHumanCaseReview" class="seg-native">
+                  <option value="true">开启（推荐）</option>
+                  <option value="false">关闭</option>
+                </select>
+                <div class="seg-group" data-for="requireHumanCaseReview" role="radiogroup" aria-label="人工用例评审门禁">
+                  <button type="button" class="seg-btn" data-val="true" role="radio" aria-checked="true">开启（推荐）</button>
+                  <button type="button" class="seg-btn seg-danger" data-val="false" role="radio" aria-checked="false">关闭门禁</button>
+                </div>
+                <p class="hint" id="reviewGateHint">生成用例后暂停等待你人工评审通过，确认无误再执行自动化验证。</p>
+                <div id="reviewGateNote" class="inline-warn-note hidden">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>
+                  </svg>
+                  <span>关闭后将跳过人工评审直接验证，本次关闭授权会记录在运行快照中。</span>
+                </div>
+              </div>
 
-    <section class="card hidden" id="secSec">
-      <div class="card-head">
-        <h2>安全测试授权边界</h2>
-        <span class="badge badge-warn">security-private.json (0600)</span>
-      </div>
-      <div class="grid">
-        <div class="field"><label for="secHosts">授权扫描主机（allowedHosts，逗号分隔）</label><input type="text" id="secHosts" placeholder="test.example.com"></div>
-        <div class="field"><label for="secExcludes">排除路径（excludePaths，逗号分隔，选填）</label><input type="text" id="secExcludes" placeholder="/logout, /admin/delete"></div>
-        <div class="field"><label for="secMode">扫描模式</label>
-          <select id="secMode"><option value="passive">被动扫描（默认）</option><option value="active">主动扫描（需单独授权）</option></select>
-        </div>
-        <div class="field"><label for="secWindow">有效授权窗口（validWindow）</label><input type="text" id="secWindow" placeholder="如 2026-12-02 14:00-18:00 +08:00"></div>
-        <div class="field"><label for="secRps">请求速率上限 req/s</label><input type="number" id="secRps" value="5" min="1"></div>
-      </div>
-      <label class="check hidden" id="wrapSecActiveAuth"><input type="checkbox" id="secActiveAuth"> 已取得针对绑定目标的主动安全扫描明确授权</label>
-    </section>
-  </form>
+              <div class="field">
+                <label class="field-label" for="parallelEnabled">测试并行执行</label>
+                <select id="parallelEnabled" class="seg-native">
+                  <option value="false">串行（推荐）</option>
+                  <option value="true">并行执行</option>
+                </select>
+                <div class="seg-group" data-for="parallelEnabled" role="radiogroup" aria-label="测试并行执行">
+                  <button type="button" class="seg-btn" data-val="false" role="radio" aria-checked="true">固定串行（推荐）</button>
+                  <button type="button" class="seg-btn" data-val="true" role="radio" aria-checked="false">并行（需账号池）</button>
+                </div>
+                <p class="hint" id="parallelSerialHint">串行：按顺序逐条执行，共用 1 个账号即可，不抢登录态或业务数据，最稳定。</p>
+                <div id="parallelWarnNote" class="inline-warn-note hidden">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>
+                  </svg>
+                  <span>并行：同时跑多条用例以缩短耗时。同一账号并发登录会互踢下线或串数据，需提前在私有文件 <span class="mono">accountPools</span> 中为并发线程准备多个独立账号。</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="path-box hidden" id="nonGitPathBox" style="margin-top:16px;">
+              <div class="path-box-info">
+                <span class="path-box-label">产物本机保存绝对路径（非 Git 目录，仅存本机）</span>
+                <span class="path-box-val" id="nonGitPathValue">--</span>
+              </div>
+              <button type="button" class="btn btn-sm" id="btnCopyNonGitPath">复制</button>
+            </div>
+
+            <!-- Sub-group: Model Mapping -->
+            <div class="sub-divider">
+              <div class="sub-head">
+                <h3>子 Agent 模型映射</h3>
+                <span class="hint" style="margin:0;">控制评审、视觉、探索等子角色使用的模型与推理强度</span>
+              </div>
+              <div class="field">
+                <label class="sr-only" for="modelMode">子 Agent 模型映射方式</label>
+                <select id="modelMode" class="seg-native">
+                  <option value="inherit">全部继承当前会话（推荐）</option>
+                  <option value="custom">逐角色自定义</option>
+                </select>
+                <div class="seg-group" data-for="modelMode" role="radiogroup" aria-label="子 Agent 模型映射方式" style="max-width: 380px;">
+                  <button type="button" class="seg-btn" data-val="inherit" role="radio" aria-checked="true">全部继承当前会话（推荐）</button>
+                  <button type="button" class="seg-btn" data-val="custom" role="radio" aria-checked="false">逐角色自定义</button>
+                </div>
+              </div>
+
+              <div id="customRolesPanel" class="hidden" style="margin-top:14px;">
+                <div class="field" style="max-width: 360px; margin-bottom:14px;">
+                  <label class="field-label" for="defaultEffort">默认推理强度 <span class="field-key">defaultEffort</span></label>
+                  <input type="text" id="defaultEffort" class="input-mono" placeholder="session / model-default / high / medium / low">
+                </div>
+                <div class="list-table">
+                  <div class="list-head role-cols">
+                    <span>子角色</span>
+                    <span>模型标识（留空或 inherit-parent 继承会话）</span>
+                    <span>推理强度（选填）</span>
+                  </div>
+                  <div id="rolesList"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Sub-group: Bug & Summary Delivery -->
+            <div id="bugSection" class="sub-divider">
+              <div class="sub-head">
+                <h3>Bug 与测试汇总交付</h3>
+                <span class="badge badge-info" id="detectedChannelsBadge">检测中…</span>
+              </div>
+
+              <div class="grid">
+                <div class="field">
+                  <label class="field-label" for="deliveryMode">记录位置</label>
+                  <select id="deliveryMode" class="seg-native">
+                    <option value="local">本地表格</option>
+                    <option value="online">在线表格</option>
+                  </select>
+                  <div class="seg-group" data-for="deliveryMode" role="radiogroup" aria-label="记录位置">
+                    <button type="button" class="seg-btn" data-val="local" role="radio" aria-checked="true">本地表格</button>
+                    <button type="button" class="seg-btn" data-val="online" role="radio" aria-checked="false">在线表格</button>
+                  </div>
+                </div>
+
+                <div class="field" id="wrapLocalFormat">
+                  <label class="field-label" for="localFormat">本地表格格式</label>
+                  <select id="localFormat" class="seg-native">
+                    <option value="xlsx">Excel（推荐）</option>
+                    <option value="csv">CSV</option>
+                  </select>
+                  <div class="seg-group" data-for="localFormat" role="radiogroup" aria-label="本地表格格式">
+                    <button type="button" class="seg-btn" data-val="xlsx" role="radio" aria-checked="true">Excel（推荐）</button>
+                    <button type="button" class="seg-btn" data-val="csv" role="radio" aria-checked="false">CSV</button>
+                  </div>
+                </div>
+              </div>
+
+              <div id="onlineBugFields" class="hidden" style="margin-top:16px;">
+                <div class="grid">
+                  <div class="field">
+                    <label class="field-label" for="onlineProvider">在线平台</label>
+                    <select id="onlineProvider" class="seg-native">
+                      <option value="feishu">飞书表格</option>
+                      <option value="wecom">企业微信表格</option>
+                    </select>
+                    <div class="seg-group" data-for="onlineProvider" role="radiogroup" aria-label="在线平台">
+                      <button type="button" class="seg-btn" data-val="feishu" role="radio" aria-checked="true">飞书表格</button>
+                      <button type="button" class="seg-btn" data-val="wecom" role="radio" aria-checked="false">企业微信表格</button>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="tableAction">表格操作</label>
+                    <select id="tableAction" class="seg-native">
+                      <option value="create">新建表格</option>
+                      <option value="existing">复用现有表格</option>
+                      <option value="import">导入文件</option>
+                    </select>
+                    <div class="seg-group" data-for="tableAction" role="radiogroup" aria-label="表格操作">
+                      <button type="button" class="seg-btn" data-val="create" role="radio" aria-checked="true">新建表格</button>
+                      <button type="button" class="seg-btn" data-val="existing" role="radio" aria-checked="false">复用现有</button>
+                      <button type="button" class="seg-btn" data-val="import" role="radio" aria-checked="false">导入文件</button>
+                    </div>
+                  </div>
+
+                  <div class="field span-2" id="wrapTargetUrl">
+                    <label class="field-label" for="targetUrl">现有表格链接 <span class="field-key">targetUrl</span></label>
+                    <input type="url" id="targetUrl" placeholder="https://...">
+                    <p class="field-error" id="errTargetUrl">请填写合法的 http(s) 表格链接，且不可包含用户名或密码。</p>
+                  </div>
+
+                  <div class="field span-2" id="wrapTableName">
+                    <label class="field-label" for="tableName">新建表格名称</label>
+                    <input type="text" id="tableName" placeholder="留空使用项目建议名称">
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="onFailure">无权限或失败时</label>
+                    <select id="onFailure" class="seg-native">
+                      <option value="ask">询问后处理</option>
+                      <option value="local">自动本地记录</option>
+                      <option value="stop">停止发布</option>
+                    </select>
+                    <div class="seg-group" data-for="onFailure" role="radiogroup" aria-label="无权限或失败时">
+                      <button type="button" class="seg-btn" data-val="ask" role="radio" aria-checked="true">询问处理</button>
+                      <button type="button" class="seg-btn" data-val="local" role="radio" aria-checked="false">自动本地</button>
+                      <button type="button" class="seg-btn" data-val="stop" role="radio" aria-checked="false">停止发布</button>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="evidencePolicy">证据保存方式</label>
+                    <select id="evidencePolicy" class="seg-native">
+                      <option value="attachments">上传附件</option>
+                      <option value="links">证据链接</option>
+                    </select>
+                    <div class="seg-group" data-for="evidencePolicy" role="radiogroup" aria-label="证据保存方式">
+                      <button type="button" class="seg-btn" data-val="attachments" role="radio" aria-checked="true">上传附件</button>
+                      <button type="button" class="seg-btn" data-val="links" role="radio" aria-checked="false">可访问链接</button>
+                    </div>
+                  </div>
+
+                  <div class="field">
+                    <label class="field-label" for="summaryLocation">测试汇总位置</label>
+                    <select id="summaryLocation" class="seg-native">
+                      <option value="same_document">同一文档内</option>
+                      <option value="separate">独立汇总表</option>
+                    </select>
+                    <div class="seg-group" data-for="summaryLocation" role="radiogroup" aria-label="测试汇总位置">
+                      <button type="button" class="seg-btn" data-val="same_document" role="radio" aria-checked="true">同一文档内</button>
+                      <button type="button" class="seg-btn" data-val="separate" role="radio" aria-checked="false">独立汇总表</button>
+                    </div>
+                  </div>
+
+                  <div class="field hidden" id="wrapSummaryUrl">
+                    <label class="field-label" for="summaryUrl">独立汇总表链接 <span class="field-key">summaryUrl</span></label>
+                    <input type="url" id="summaryUrl" placeholder="https://...">
+                    <p class="field-error" id="errSummaryUrl">请填写合法的 http(s) 独立汇总表链接，且不可包含凭据。</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== Section: Web Private Target ===== -->
+        <section class="panel panel--private hidden" id="secWeb" data-nav-label="Web 目标与账号">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <div class="panel-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
+                </svg>
+              </div>
+              <div>
+                <h2>Web 测试目标与账号</h2>
+                <p class="panel-desc">仅允许授权测试环境，账号凭据直写本机 0600 私有文件</p>
+              </div>
+            </div>
+            <span class="badge badge-warn mono" id="webStatusBadge">web-private.json · 0600</span>
+          </div>
+
+          <div class="panel-body">
+            <div class="field">
+              <label class="field-label" for="webBaseUrl">测试站点地址 <span class="field-key">baseUrl</span></label>
+              <div class="input-action-row">
+                <input type="url" id="webBaseUrl" placeholder="https://test.example.com" autocomplete="off">
+                <button type="button" class="btn" id="btnProbeWeb">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>
+                  </svg>
+                  测试连通性
+                </button>
+              </div>
+              <p class="field-error" id="errWebBaseUrl">请填写合法的 http(s) 地址，且不可在链接中嵌入用户名或密码。</p>
+              <p class="probe-status" id="webProbeResult" aria-live="polite">仅允许授权测试环境，地址不可含用户名或密码。</p>
+            </div>
+
+            <div class="field">
+              <label class="field-label" for="webAllowedHosts">允许跳转的其他测试域名（选填）<span class="field-key">allowedHosts</span></label>
+              <input type="text" id="webAllowedHosts" class="input-mono" placeholder="多个域名用逗号分隔，例如 sso.example.com, api.example.com">
+              <p class="hint">为防止脚本误跳到未授权站点，默认仅放行上方 <span class="mono">baseUrl</span> 同一域名。若测试过程会跳转单点登录（SSO）、独立接口域名或子系统，请在此填入已授权的域名；全程同域名访问留空即可。</p>
+            </div>
+
+            <div class="field">
+              <label class="toggle-row" for="webPublicOnly">
+                <span class="toggle-copy">
+                  <span class="toggle-title">公开页面，无需登录账号</span>
+                  <span class="toggle-sub">开启后将保存为空账号映射 <span class="mono">accounts: {}</span></span>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="webPublicOnly">
+                  <span class="switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+            </div>
+
+            <div id="webAccountsWrap" class="sub-divider">
+              <div class="sub-head">
+                <h3>角色账号</h3>
+                <button type="button" class="btn btn-sm" id="btnAddWebAccount">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                  添加角色
+                </button>
+              </div>
+              <div class="list-table">
+                <div class="list-head acc-cols">
+                  <span>角色标识</span>
+                  <span>用户名</span>
+                  <span>密码（已保存留空则保留）</span>
+                  <span>租户（选填）</span>
+                  <span class="sr-only">操作</span>
+                </div>
+                <div id="webAccountsList"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== Section: Mobile Private Target ===== -->
+        <section class="panel panel--private hidden" id="secMobile" data-nav-label="移动端真机">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <div class="panel-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>
+                </svg>
+              </div>
+              <div>
+                <h2>移动端真机配置</h2>
+                <p class="panel-desc">Appium 地址、Android / iOS 真机目标与账号</p>
+              </div>
+            </div>
+            <div class="head-actions">
+              <button type="button" class="btn btn-sm" id="btnDetectDevices">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>
+                </svg>
+                探测已连接真机
+              </button>
+              <span class="badge badge-warn mono" id="mobileStatusBadge">mobile-private.json · 0600</span>
+            </div>
+          </div>
+
+          <div class="panel-body">
+            <p class="probe-status hidden" id="deviceDetectResult" aria-live="polite" style="margin-top:0; margin-bottom:14px;"></p>
+
+            <div class="grid">
+              <div class="field">
+                <label class="field-label" for="appiumUrl">Appium Server 地址</label>
+                <input type="url" id="appiumUrl" placeholder="http://127.0.0.1:4723">
+                <p class="field-error" id="errAppiumUrl">请填写合法的 Appium http(s) 地址。</p>
+              </div>
+              <div class="field">
+                <label class="field-label" for="mobileServiceUrl">业务服务地址 <span class="field-key">service.baseUrl</span></label>
+                <input type="url" id="mobileServiceUrl" placeholder="https://api-test.example.com">
+                <p class="field-error" id="errMobileServiceUrl">请填写合法的 http(s) 地址且不可包含凭据。</p>
+              </div>
+            </div>
+
+            <div class="sub-divider">
+              <div class="sub-head">
+                <h3>真机目标 <span class="field-key">targets</span></h3>
+                <button type="button" class="btn btn-sm" id="btnAddMobileTarget">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                  添加设备
+                </button>
+              </div>
+              <div class="list-table">
+                <div class="list-head mob-cols">
+                  <span>平台</span>
+                  <span>设备 ID / UDID</span>
+                  <span>应用包名 / Bundle ID</span>
+                  <span>本机安装包路径（选填）</span>
+                  <span class="sr-only">操作</span>
+                </div>
+                <div id="mobileTargetsList"></div>
+              </div>
+            </div>
+
+            <div class="sub-divider">
+              <div class="sub-head">
+                <h3>移动端登录账号 <span class="hint" style="margin:0; font-weight:400;">（无需登录可删除空白行）</span></h3>
+                <button type="button" class="btn btn-sm" id="btnAddMobileAccount">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                  添加角色
+                </button>
+              </div>
+              <div class="list-table">
+                <div class="list-head acc-cols">
+                  <span>角色标识</span>
+                  <span>用户名</span>
+                  <span>密码（已保存留空则保留）</span>
+                  <span>租户（选填）</span>
+                  <span class="sr-only">操作</span>
+                </div>
+                <div id="mobileAccountsList"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== Section: MySQL Read-only Verification (Optional) ===== -->
+        <section class="panel panel--private hidden" id="secMysql" data-nav-label="MySQL 只读核验">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <div class="panel-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>
+                </svg>
+              </div>
+              <div>
+                <h2>MySQL 只读核验（可选）</h2>
+                <p class="panel-desc">仅影响需要查库断言的用例；启用后保存为 0600 私有文件</p>
+              </div>
+            </div>
+            <label class="check-box" for="enableMysql">
+              <span class="badge badge-neutral mono">mysql-private.json</span>
+              <span class="switch">
+                <input type="checkbox" id="enableMysql" aria-label="启用并保存 mysql-private.json">
+                <span class="switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+          </div>
+
+          <div id="mysqlFields" class="panel-body hidden">
+            <div class="grid">
+              <div class="field">
+                <label class="field-label" for="mysqlHost">主机 <span class="field-key">host</span></label>
+                <input type="text" id="mysqlHost" class="input-mono" placeholder="127.0.0.1">
+              </div>
+              <div class="field">
+                <label class="field-label" for="mysqlPort">端口 <span class="field-key">port</span></label>
+                <input type="number" id="mysqlPort" value="3306" min="1" max="65535">
+                <p class="field-error" id="errMysqlPort">端口必须在 1–65535 之间。</p>
+              </div>
+              <div class="field">
+                <label class="field-label" for="mysqlDatabase">数据库名 <span class="field-key">database</span></label>
+                <input type="text" id="mysqlDatabase" class="input-mono" placeholder="app_test">
+              </div>
+              <div class="field">
+                <label class="field-label" for="mysqlUser">只读用户名 <span class="field-key">username</span></label>
+                <input type="text" id="mysqlUser" class="input-mono" placeholder="readonly_qa">
+              </div>
+              <div class="field">
+                <label class="field-label" for="mysqlPassword">密码 <span class="field-key">password</span></label>
+                <div class="pw-wrap" id="mysqlPwWrap">
+                  <input type="password" id="mysqlPassword" placeholder="输入密码" autocomplete="new-password">
+                  <span class="pw-saved-tag hidden" id="mysqlPwSavedTag">已保存</span>
+                  <button type="button" class="pw-toggle" data-pw-for="mysqlPassword" aria-label="显示密码" title="显示或隐藏密码">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+                    </svg>
+                  </button>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="mysqlCaFile">TLS CA 证书路径（选填）</label>
+                <div class="path-pick-wrap">
+                  <input type="text" id="mysqlCaFile" class="input-mono" placeholder="/path/to/ca.pem">
+                  <button type="button" class="btn-pick" id="btnPickMysqlCa" title="从本机选择 CA 证书文件">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                    选择
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field" style="margin-top:16px;">
+              <label class="toggle-row" for="mysqlTls">
+                <span class="toggle-copy">
+                  <span class="toggle-title">启用 TLS 加密连接</span>
+                  <span class="toggle-sub">默认开启；如使用自签证书请填写上方 CA 路径</span>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="mysqlTls" checked>
+                  <span class="switch-track" aria-hidden="true"></span>
+                </span>
+              </label>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===== Section: Performance Guardrails ===== -->
+        <section class="panel panel--guardrail hidden" id="secPerf" data-nav-label="性能压测边界">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <div class="panel-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>
+                </svg>
+              </div>
+              <div>
+                <h2>性能测试授权边界</h2>
+                <p class="panel-desc">严格限定非生产隔离目标、并发上限与压测时间窗</p>
+              </div>
+            </div>
+            <span class="badge badge-warn mono">performance-private.json · 0600</span>
+          </div>
+
+          <div class="panel-body">
+            <div class="grid">
+              <div class="field">
+                <label class="field-label" for="perfHost">授权压测目标 <span class="field-key">targetHost</span></label>
+                <input type="url" id="perfHost" placeholder="https://perf-test.example.com">
+                <p class="field-error" id="errPerfHost">请填写合法的 http(s) 地址且不可包含凭据。</p>
+              </div>
+              <div class="field">
+                <label class="field-label" for="perfWindow">授权测试窗口 <span class="field-key">window</span></label>
+                <input type="text" id="perfWindow" class="input-mono" placeholder="2026-12-02 14:00-18:00 +08:00">
+              </div>
+              <div class="field">
+                <label class="field-label" for="perfMaxVUs">最大并发 VU <span class="field-key">maxVUs</span></label>
+                <input type="number" id="perfMaxVUs" value="10" min="1">
+              </div>
+              <div class="field">
+                <label class="field-label" for="perfMaxDuration">最大持续时长 <span class="field-key">maxDuration</span></label>
+                <input type="text" id="perfMaxDuration" class="input-mono" value="60s">
+              </div>
+              <div class="field">
+                <label class="field-label" for="perfSloP95">P95 延迟阈值 ms（选填）</label>
+                <input type="number" id="perfSloP95" min="1" placeholder="如 500">
+              </div>
+              <div class="field">
+                <label class="field-label" for="perfSloErr">最大错误率（选填，0–1）</label>
+                <input type="text" id="perfSloErr" class="input-mono" placeholder="如 0.01">
+              </div>
+            </div>
+
+            <label class="toggle-row toggle-row--guardrail" for="perfNonProd">
+              <span class="toggle-copy">
+                <span class="toggle-title">确认上述目标为非生产隔离测试环境（必选）</span>
+                <span class="toggle-sub">Argus 禁止对未授权或生产环境发起压测，须由你显式勾选确认</span>
+              </span>
+              <input type="checkbox" id="perfNonProd" style="width:18px; height:18px; flex-shrink:0; cursor:pointer;">
+            </label>
+          </div>
+        </section>
+
+        <!-- ===== Section: Security Guardrails ===== -->
+        <section class="panel panel--guardrail hidden" id="secSec" data-nav-label="安全扫描边界">
+          <div class="panel-head">
+            <div class="panel-title-wrap">
+              <div class="panel-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  <path d="M12 8v4M12 16h.01"/>
+                </svg>
+              </div>
+              <div>
+                <h2>安全测试授权边界</h2>
+                <p class="panel-desc">绑定扫描主机白名单、排除高危路径与请求速率上限</p>
+              </div>
+            </div>
+            <span class="badge badge-warn mono">security-private.json · 0600</span>
+          </div>
+
+          <div class="panel-body">
+            <div class="grid">
+              <div class="field">
+                <label class="field-label" for="secHosts">授权扫描主机（逗号分隔）<span class="field-key">allowedHosts</span></label>
+                <input type="text" id="secHosts" class="input-mono" placeholder="test.example.com">
+              </div>
+              <div class="field">
+                <label class="field-label" for="secExcludes">排除路径（选填）<span class="field-key">excludePaths</span></label>
+                <input type="text" id="secExcludes" class="input-mono" placeholder="/logout, /admin/delete">
+              </div>
+              <div class="field">
+                <label class="field-label" for="secMode">扫描模式</label>
+                <select id="secMode" class="seg-native">
+                  <option value="passive">被动扫描（默认）</option>
+                  <option value="active">主动扫描（需单独授权）</option>
+                </select>
+                <div class="seg-group" data-for="secMode" role="radiogroup" aria-label="扫描模式">
+                  <button type="button" class="seg-btn" data-val="passive" role="radio" aria-checked="true">被动扫描（默认）</button>
+                  <button type="button" class="seg-btn seg-danger" data-val="active" role="radio" aria-checked="false">主动扫描（需授权）</button>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="secRps">请求速率上限 <span class="field-key">req/s</span></label>
+                <input type="number" id="secRps" value="5" min="1">
+              </div>
+              <div class="field span-2">
+                <label class="field-label" for="secWindow">有效授权窗口 <span class="field-key">validWindow</span></label>
+                <input type="text" id="secWindow" class="input-mono" placeholder="2026-12-02 14:00-18:00 +08:00">
+              </div>
+            </div>
+
+            <label class="toggle-row toggle-row--guardrail hidden" id="wrapSecActiveAuth" for="secActiveAuth">
+              <span class="toggle-copy">
+                <span class="toggle-title">已取得针对绑定目标的主动安全扫描明确授权</span>
+                <span class="toggle-sub">主动扫描会发送探测载荷，请确认已获目标方书面授权并在有效窗口内</span>
+              </span>
+              <input type="checkbox" id="secActiveAuth" style="width:18px; height:18px; flex-shrink:0; cursor:pointer;">
+            </label>
+          </div>
+        </section>
+      </form>
+    </div>
+  </main>
 </div>
 
-<footer id="footerBar">
-  <div class="footer-inner">
-    <span class="sec-note">仅监听本机 127.0.0.1 · 凭据直写 0600 文件 · 保存后服务自动退出</span>
-    <div class="row">
+<!-- ===== Sticky Action Dock ===== -->
+<footer class="dock" id="footerBar">
+  <div class="dock-error" id="dockError" role="alert" aria-live="assertive">
+    <div class="dock-error-inner">
+      <div class="dock-error-msg">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>
+        </svg>
+        <span id="dockErrorText"></span>
+      </div>
+      <button type="button" class="dock-error-close" id="btnCloseDockError" aria-label="关闭错误提示">✕</button>
+    </div>
+  </div>
+  <div class="dock-inner">
+    <button type="button" class="readiness-pill" id="readinessPill" title="点击跳转至首个待补充区块">
+      <span class="status-dot" id="readinessDot"></span>
+      <span id="readinessText" class="tabular">等待加载配置…</span>
+    </button>
+    <div class="dock-actions">
       <button type="button" class="btn" id="btnCancel">取消</button>
       <button type="button" class="btn btn-primary" id="btnSave" disabled>保存配置并返回 Argus</button>
     </div>
@@ -343,16 +2232,107 @@
 <script>
 const TOKEN = new URLSearchParams(location.search).get("token") || "";
 let STATE = null;
+let ACTIVE_NAV = "secPrefs";
+let FIRST_PENDING_SEC = null;
+
+const STAGE_LABELS = {
+  cases: "用例设计 (cases)",
+  explore: "页面探索 (explore)",
+  scripts: "脚本生成 (scripts)",
+  execute: "测试执行 (execute)",
+  publish: "缺陷发布 (publish)",
+};
+
+const ICON_EYE_OPEN = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+const ICON_EYE_OFF = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>';
+const ICON_TRASH = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>';
+const ICON_CHEVRON = '<svg class="select-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const ICON_FOLDER = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>';
 
 function $(id) { return document.getElementById(id); }
 
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/* ===== Theme Management (System / Light / Dark) ===== */
+const THEME_STORAGE_KEY = "argus-config-theme-mode";
+const THEME_MQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+let THEME_MODE = "system";
+
+function resolveEffectiveTheme(mode) {
+  if (mode === "light" || mode === "dark") return mode;
+  return (THEME_MQ && THEME_MQ.matches) ? "dark" : "light";
+}
+
+function applyThemeMode(mode, persist) {
+  THEME_MODE = (mode === "light" || mode === "dark" || mode === "system") ? mode : "system";
+  const effective = resolveEffectiveTheme(THEME_MODE);
+  document.documentElement.setAttribute("data-theme", effective);
+  document.documentElement.setAttribute("data-theme-mode", THEME_MODE);
+  document.querySelectorAll("#themeSwitch .theme-opt").forEach(btn => {
+    btn.setAttribute("aria-checked", btn.dataset.themeMode === THEME_MODE ? "true" : "false");
+  });
+  if (persist) {
+    try { localStorage.setItem(THEME_STORAGE_KEY, THEME_MODE); } catch (_) {}
+  }
+}
+
+(function initTheme() {
+  let saved = "system";
+  try {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored === "system" || stored === "light" || stored === "dark") saved = stored;
+  } catch (_) {}
+  applyThemeMode(saved, false);
+  if (THEME_MQ) {
+    const onSystemChange = () => { if (THEME_MODE === "system") applyThemeMode("system", false); };
+    if (THEME_MQ.addEventListener) THEME_MQ.addEventListener("change", onSystemChange);
+    else if (THEME_MQ.addListener) THEME_MQ.addListener(onSystemChange);
+  }
+  if (navigator.platform && !/Mac|iPhone|iPad/i.test(navigator.platform)) {
+    $("kbdSave").textContent = "Ctrl+S";
+  }
+})();
+
+$("themeSwitch").addEventListener("click", e => {
+  const btn = e.target.closest(".theme-opt");
+  if (!btn) return;
+  applyThemeMode(btn.dataset.themeMode, true);
+});
+
+$("themeSwitch").addEventListener("keydown", e => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const btns = Array.from(document.querySelectorAll("#themeSwitch .theme-opt"));
+  const idx = btns.indexOf(document.activeElement);
+  if (idx < 0) return;
+  e.preventDefault();
+  const next = btns[(idx + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length];
+  next.focus();
+  applyThemeMode(next.dataset.themeMode, true);
+});
+
+/* ===== Notifications ===== */
 function showBanner(type, text) {
   const el = $("msgBanner");
   el.className = "banner show banner-" + type;
-  el.textContent = text;
+  $("msgBannerText").textContent = text;
+  if (type === "err") {
+    $("dockErrorText").textContent = text;
+    $("dockError").classList.add("show");
+  } else {
+    $("dockError").classList.remove("show");
+  }
 }
-function hideBanner() { $("msgBanner").className = "banner"; }
 
+function hideBanner() {
+  $("msgBanner").className = "banner";
+  $("dockError").classList.remove("show");
+}
+
+$("btnCloseDockError").onclick = () => $("dockError").classList.remove("show");
+
+/* ===== API ===== */
 async function api(path, body) {
   const opts = { headers: { "X-Argus-Token": TOKEN } };
   if (body !== undefined) {
@@ -366,71 +2346,483 @@ async function api(path, body) {
   return data;
 }
 
+/* ===== Segmented Controls ===== */
+function syncSegments() {
+  document.querySelectorAll(".seg-group[data-for]").forEach(group => {
+    const sel = $(group.dataset.for);
+    if (!sel) return;
+    const val = sel.value;
+    group.querySelectorAll(".seg-btn").forEach(btn => {
+      btn.setAttribute("aria-checked", btn.dataset.val === val ? "true" : "false");
+    });
+  });
+}
+
+document.querySelectorAll(".seg-group[data-for]").forEach(group => {
+  const btns = Array.from(group.querySelectorAll(".seg-btn"));
+  group.addEventListener("click", e => {
+    const btn = e.target.closest(".seg-btn");
+    if (!btn) return;
+    const sel = $(group.dataset.for);
+    if (!sel) return;
+    sel.value = btn.dataset.val;
+    syncSegments();
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  group.addEventListener("keydown", e => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    const idx = btns.indexOf(document.activeElement);
+    if (idx < 0) return;
+    e.preventDefault();
+    const next = btns[(idx + (e.key === "ArrowRight" ? 1 : -1) + btns.length) % btns.length];
+    next.focus();
+    next.click();
+  });
+});
+
+/* ===== Password Toggle Binding ===== */
+function bindPasswordToggle(btn, input) {
+  btn.onclick = () => {
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.innerHTML = show ? ICON_EYE_OFF : ICON_EYE_OPEN;
+    btn.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
+  };
+}
+
+document.querySelectorAll(".pw-toggle[data-pw-for]").forEach(btn => {
+  const input = $(btn.dataset.pwFor);
+  if (input) bindPasswordToggle(btn, input);
+});
+
+$("mysqlPassword").addEventListener("input", () => {
+  const hasSaved = STATE && STATE.privateData.mysql && STATE.privateData.mysql.hasPassword;
+  const showTag = Boolean(hasSaved && !$("mysqlPassword").value);
+  $("mysqlPwSavedTag").classList.toggle("hidden", !showTag);
+  $("mysqlPwWrap").classList.toggle("has-saved", showTag);
+});
+
+/* ===== Native Local File Picker ===== */
+async function triggerFilePicker(kind, targetInput, triggerBtn) {
+  if (!triggerBtn || !targetInput) return;
+  const origHtml = triggerBtn.innerHTML;
+  triggerBtn.disabled = true;
+  triggerBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>';
+  try {
+    const res = await api("/api/pick-file", { kind });
+    if (res.ok && res.path) {
+      targetInput.value = res.path;
+      targetInput.dispatchEvent(new Event("input", { bubbles: true }));
+    } else if (!res.cancelled && res.error) {
+      showBanner("err", res.error);
+    }
+  } catch (e) {
+    showBanner("err", "打开本地文件选择器失败：" + e.message);
+  } finally {
+    triggerBtn.disabled = false;
+    triggerBtn.innerHTML = origHtml;
+  }
+}
+
+$("btnPickMysqlCa").onclick = () => triggerFilePicker("ca", $("mysqlCaFile"), $("btnPickMysqlCa"));
+
+async function copyPathText(text, btn) {
+  if (!text) return;
+  const orig = btn.textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "已复制";
+    setTimeout(() => { btn.textContent = orig; }, 1400);
+  } catch (_) {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+    btn.textContent = "已复制";
+    setTimeout(() => { btn.textContent = orig; }, 1400);
+  }
+}
+
+$("btnCopyLocalPath").onclick = () => copyPathText(STATE && STATE.projectDir, $("btnCopyLocalPath"));
+$("btnCopyNonGitPath").onclick = () => copyPathText(STATE && STATE.projectDir, $("btnCopyNonGitPath"));
+
+/* ===== Dynamic Rows ===== */
+function renderEmptyIfNeeded(containerId, text) {
+  const box = $(containerId);
+  const rows = box.querySelectorAll(".item-row, .mobile-row");
+  const existingEmpty = box.querySelector(".empty-row");
+  if (!rows.length && !existingEmpty) {
+    const div = document.createElement("div");
+    div.className = "empty-row";
+    div.textContent = text;
+    box.appendChild(div);
+  } else if (rows.length && existingEmpty) {
+    existingEmpty.remove();
+  }
+}
+
 function addAccountRow(containerId, role, acc) {
+  const box = $(containerId);
+  const empty = box.querySelector(".empty-row");
+  if (empty) empty.remove();
+
   const row = document.createElement("div");
-  row.className = "item-row";
+  row.className = "item-row acc-cols";
   const hasPw = Boolean(acc && acc.hasPassword);
   row.innerHTML = `
-    <input type="text" class="acc-role" placeholder="角色如 default" value="${esc(role || "")}">
-    <input type="text" class="acc-user" placeholder="用户名" value="${esc(acc && acc.username || "")}">
-    <input type="password" class="acc-pass" placeholder="${hasPw ? "已保存（留空保留）" : "密码"}">
-    <input type="text" class="acc-tenant" placeholder="租户（选填）" value="${esc(acc && acc.tenant || "")}">
-    <button type="button" class="btn btn-sm btn-danger">删除</button>
+    <div>
+      <span class="cell-label">角色标识</span>
+      <input type="text" class="acc-role input-mono" aria-label="角色标识" placeholder="如 default" value="${esc(role || "")}">
+    </div>
+    <div>
+      <span class="cell-label">用户名</span>
+      <input type="text" class="acc-user" aria-label="用户名" placeholder="用户名" value="${esc(acc && acc.username || "")}" autocomplete="off">
+    </div>
+    <div>
+      <span class="cell-label">密码</span>
+      <div class="pw-wrap ${hasPw ? "has-saved" : ""}">
+        <input type="password" class="acc-pass" aria-label="密码" placeholder="${hasPw ? "留空保留" : "输入密码"}" autocomplete="new-password">
+        <span class="pw-saved-tag ${hasPw ? "" : "hidden"}">已保存</span>
+        <button type="button" class="pw-toggle" aria-label="显示密码" title="显示或隐藏密码">${ICON_EYE_OPEN}</button>
+      </div>
+    </div>
+    <div>
+      <span class="cell-label">租户（选填）</span>
+      <input type="text" class="acc-tenant" aria-label="租户（选填）" placeholder="选填" value="${esc(acc && acc.tenant || "")}">
+    </div>
+    <button type="button" class="btn-danger-icon" aria-label="删除此角色账号" title="删除">${ICON_TRASH}</button>
   `;
   row.dataset.hasPassword = hasPw ? "1" : "0";
-  row.querySelector("button").onclick = () => row.remove();
-  $(containerId).appendChild(row);
+  const pwInput = row.querySelector(".acc-pass");
+  const pwWrap = row.querySelector(".pw-wrap");
+  const pwTag = row.querySelector(".pw-saved-tag");
+  bindPasswordToggle(row.querySelector(".pw-toggle"), pwInput);
+  pwInput.addEventListener("input", () => {
+    const showSaved = row.dataset.hasPassword === "1" && !pwInput.value;
+    pwTag.classList.toggle("hidden", !showSaved);
+    pwWrap.classList.toggle("has-saved", showSaved);
+    updateReadiness();
+  });
+  row.querySelectorAll("input").forEach(inp => inp.addEventListener("input", updateReadiness));
+  row.querySelector(".btn-danger-icon").onclick = () => {
+    row.remove();
+    renderEmptyIfNeeded(containerId, "暂无角色账号，点击右上角「添加角色」补充。");
+    updateReadiness();
+  };
+  box.appendChild(row);
 }
 
 function addMobileTargetRow(t) {
+  const box = $("mobileTargetsList");
+  const empty = box.querySelector(".empty-row");
+  if (empty) empty.remove();
+
   const row = document.createElement("div");
-  row.className = "mobile-row";
+  row.className = "mobile-row mob-cols";
   row.innerHTML = `
-    <select class="mob-platform">
-      <option value="">选择平台</option>
-      <option value="android"${t && t.platform === "android" ? " selected" : ""}>Android</option>
-      <option value="ios"${t && t.platform === "ios" ? " selected" : ""}>iOS</option>
-    </select>
-    <input type="text" class="mob-device" placeholder="设备 ID / UDID" value="${esc(t && t.deviceId || "")}">
-    <input type="text" class="mob-app" placeholder="应用包名 / Bundle ID" value="${esc(t && t.appId || "")}">
-    <input type="text" class="mob-path" placeholder="本机安装包路径（选填）" value="${esc(t && t.appPath || "")}">
-    <button type="button" class="btn btn-sm btn-danger">删除</button>
+    <div>
+      <span class="cell-label">平台</span>
+      <div class="select-wrap">
+        <select class="mob-platform" aria-label="移动平台">
+          <option value="">选择平台</option>
+          <option value="android"${t && t.platform === "android" ? " selected" : ""}>Android</option>
+          <option value="ios"${t && t.platform === "ios" ? " selected" : ""}>iOS</option>
+        </select>
+        ${ICON_CHEVRON}
+      </div>
+    </div>
+    <div>
+      <span class="cell-label">设备 ID / UDID</span>
+      <input type="text" class="mob-device input-mono" aria-label="设备 ID 或 UDID" placeholder="设备序列号 / UDID" value="${esc(t && t.deviceId || "")}">
+    </div>
+    <div>
+      <span class="cell-label">应用包名 / Bundle ID</span>
+      <input type="text" class="mob-app input-mono" aria-label="应用包名或 Bundle ID" placeholder="com.example.app" value="${esc(t && t.appId || "")}">
+    </div>
+    <div>
+      <span class="cell-label">本机安装包路径（选填）</span>
+      <div class="path-pick-wrap">
+        <input type="text" class="mob-path input-mono" aria-label="本机安装包路径（选填）" placeholder="选择或输入 .apk / .ipa" value="${esc(t && t.appPath || "")}">
+        <button type="button" class="btn-pick mob-pick-btn" aria-label="从本机选择安装包文件" title="从本机选择 .apk / .ipa 文件">${ICON_FOLDER} 选择</button>
+      </div>
+    </div>
+    <button type="button" class="btn-danger-icon" aria-label="删除此真机目标" title="删除">${ICON_TRASH}</button>
   `;
-  row.querySelector("button").onclick = () => row.remove();
-  $("mobileTargetsList").appendChild(row);
+  const pathInput = row.querySelector(".mob-path");
+  const pickBtn = row.querySelector(".mob-pick-btn");
+  pickBtn.onclick = () => triggerFilePicker("app", pathInput, pickBtn);
+  row.querySelectorAll("input, select").forEach(el => el.addEventListener("input", updateReadiness));
+  row.querySelectorAll("select").forEach(el => el.addEventListener("change", updateReadiness));
+  row.querySelector(".btn-danger-icon").onclick = () => {
+    row.remove();
+    renderEmptyIfNeeded("mobileTargetsList", "暂无真机目标，可点击「探测已连接真机」或「添加设备」。");
+    updateReadiness();
+  };
+  box.appendChild(row);
 }
 
-function esc(s) {
-  return String(s).replace(/&/g,"&amp;").replace(/"/g,"&quot;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+/* ===== Validation Helpers ===== */
+function isValidHttpUrl(raw) {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+    if (u.username || u.password) return false;
+    return Boolean(u.hostname);
+  } catch (_) {
+    return false;
+  }
 }
 
-function syncVisibility() {
-  $("customRolesPanel").classList.toggle("hidden", $("modelMode").value !== "custom");
+function setFieldError(inputId, show, customMsg) {
+  const input = $(inputId);
+  if (!input) return;
+  const field = input.closest(".field");
+  input.classList.toggle("is-invalid", show);
+  if (field) {
+    field.classList.toggle("has-error", show);
+    const errEl = field.querySelector(".field-error");
+    if (errEl && customMsg) errEl.textContent = customMsg;
+  }
+}
+
+function clearAllFieldErrors() {
+  document.querySelectorAll(".is-invalid").forEach(el => el.classList.remove("is-invalid"));
+  document.querySelectorAll(".field.has-error").forEach(el => el.classList.remove("has-error"));
+}
+
+function validateBeforeSave() {
+  clearAllFieldErrors();
+  const issues = [];
+  const checkUrl = (id, required, label) => {
+    const el = $(id);
+    if (!el || el.closest(".hidden")) return;
+    const val = el.value.trim();
+    if (!val && !required) return;
+    if (!isValidHttpUrl(val)) {
+      setFieldError(id, true);
+      issues.push({ el, msg: label + "无效或包含凭据，请填写合法 http(s) 地址。" });
+    }
+  };
+
   const mode = $("deliveryMode").value;
-  const isOnline = mode === "online" || mode === "both";
+  if (mode === "online") {
+    if ($("tableAction").value === "existing") checkUrl("targetUrl", true, "现有表格链接");
+    if ($("summaryLocation").value === "separate") checkUrl("summaryUrl", true, "独立汇总表链接");
+  }
+  if (STATE.sections.web) checkUrl("webBaseUrl", false, "Web 测试站点地址");
+  if (STATE.sections.mobile) {
+    checkUrl("appiumUrl", false, "Appium Server 地址");
+    checkUrl("mobileServiceUrl", false, "移动端业务服务地址");
+  }
+  if (STATE.sections.mysql && $("enableMysql").checked) {
+    const port = Number($("mysqlPort").value);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      setFieldError("mysqlPort", true);
+      issues.push({ el: $("mysqlPort"), msg: "MySQL 端口必须在 1–65535 之间。" });
+    }
+  }
+  if (STATE.sections.performance) checkUrl("perfHost", false, "性能压测目标地址");
+
+  if (issues.length) {
+    showBanner("err", issues[0].msg);
+    issues[0].el.scrollIntoView({ behavior: "smooth", block: "center" });
+    issues[0].el.focus({ preventScroll: true });
+    return false;
+  }
+  return true;
+}
+
+/* ===== Readiness Calculation & Left Rail Navigation ===== */
+function evaluateSectionStatus(secId) {
+  if (secId === "secPrefs") {
+    const mode = $("deliveryMode").value;
+    if (mode === "online" && $("tableAction").value === "existing" && !isValidHttpUrl($("targetUrl").value.trim())) {
+      return { state: "pending", text: "待填链接" };
+    }
+    if (mode === "online" && $("summaryLocation").value === "separate" && !isValidHttpUrl($("summaryUrl").value.trim())) {
+      return { state: "pending", text: "待填汇总链接" };
+    }
+    return { state: "ready", text: "已就绪" };
+  }
+  if (secId === "secWeb") {
+    const url = $("webBaseUrl").value.trim();
+    if (!url) return { state: "pending", text: "待填地址" };
+    if (!isValidHttpUrl(url)) return { state: "error", text: "地址有误" };
+    if (!$("webPublicOnly").checked) {
+      const rows = $("webAccountsList").querySelectorAll(".item-row");
+      const hasAcc = Array.from(rows).some(r => r.querySelector(".acc-role").value.trim() && r.querySelector(".acc-user").value.trim());
+      if (!hasAcc) return { state: "pending", text: "待填账号" };
+    }
+    return { state: "ready", text: "已就绪" };
+  }
+  if (secId === "secMobile") {
+    const rows = $("mobileTargetsList").querySelectorAll(".mobile-row");
+    const hasTarget = Array.from(rows).some(r =>
+      r.querySelector(".mob-platform").value && r.querySelector(".mob-device").value.trim() && r.querySelector(".mob-app").value.trim()
+    );
+    if (!hasTarget) return { state: "pending", text: "待填设备" };
+    return { state: "ready", text: "已就绪" };
+  }
+  if (secId === "secMysql") {
+    if (!$("enableMysql").checked) return { state: "optional", text: "未启用" };
+    const filled = $("mysqlHost").value.trim() && $("mysqlDatabase").value.trim() && $("mysqlUser").value.trim();
+    return filled ? { state: "ready", text: "已就绪" } : { state: "pending", text: "待填连接" };
+  }
+  if (secId === "secPerf") {
+    const ok = isValidHttpUrl($("perfHost").value.trim()) && $("perfWindow").value.trim() && $("perfNonProd").checked;
+    return ok ? { state: "ready", text: "已授权" } : { state: "pending", text: "待确认边界" };
+  }
+  if (secId === "secSec") {
+    const baseOk = $("secHosts").value.trim() && $("secWindow").value.trim();
+    const activeOk = $("secMode").value !== "active" || $("secActiveAuth").checked;
+    return (baseOk && activeOk) ? { state: "ready", text: "已授权" } : { state: "pending", text: "待确认边界" };
+  }
+  return { state: "ready", text: "已就绪" };
+}
+
+function updateReadiness() {
+  if (!STATE) return;
+  const visiblePanels = Array.from(document.querySelectorAll("#configForm > section.panel:not(.hidden)"));
+  const nav = $("navList");
+  nav.innerHTML = "";
+  let totalRequired = 0;
+  let readyCount = 0;
+  let pendingCount = 0;
+  FIRST_PENDING_SEC = null;
+
+  for (const panel of visiblePanels) {
+    const st = evaluateSectionStatus(panel.id);
+    if (st.state !== "optional") {
+      totalRequired++;
+      if (st.state === "ready") readyCount++;
+      else {
+        pendingCount++;
+        if (!FIRST_PENDING_SEC) FIRST_PENDING_SEC = panel.id;
+      }
+    }
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "nav-link" + (ACTIVE_NAV === panel.id ? " active" : "");
+    btn.dataset.target = panel.id;
+    btn.innerHTML = `
+      <span class="nav-link-left">
+        <span class="status-dot ${st.state}" aria-hidden="true"></span>
+        <span class="nav-link-label">${esc(panel.dataset.navLabel || panel.id)}</span>
+      </span>
+      <span class="nav-state">${esc(st.text)}</span>
+    `;
+    btn.onclick = () => {
+      ACTIVE_NAV = panel.id;
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+      highlightNav(panel.id);
+    };
+    li.appendChild(btn);
+    nav.appendChild(li);
+  }
+
+  $("railProgress").textContent = `${readyCount}/${totalRequired} 就绪`;
+  const pill = $("readinessPill");
+  const dot = $("readinessDot");
+  pill.classList.remove("all-ready", "has-pending");
+  if (pendingCount === 0) {
+    pill.classList.add("all-ready");
+    dot.className = "status-dot ready";
+    $("readinessText").textContent = `全部 ${totalRequired} 项配置已就绪`;
+  } else {
+    pill.classList.add("has-pending");
+    dot.className = "status-dot pending";
+    $("readinessText").textContent = `${readyCount}/${totalRequired} 已就绪 · ${pendingCount} 项待补充`;
+  }
+}
+
+function highlightNav(secId) {
+  ACTIVE_NAV = secId;
+  document.querySelectorAll("#navList .nav-link").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.target === secId);
+  });
+}
+
+$("readinessPill").onclick = () => {
+  const targetId = FIRST_PENDING_SEC || "secPrefs";
+  const el = $(targetId);
+  if (el) {
+    highlightNav(targetId);
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+};
+
+function setupScrollSpy() {
+  if (!("IntersectionObserver" in window)) return;
+  const observer = new IntersectionObserver(entries => {
+    const visible = entries.filter(e => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+    if (visible.length) highlightNav(visible[0].target.id);
+  }, { rootMargin: "-15% 0px -65% 0px", threshold: 0.01 });
+  document.querySelectorAll("#configForm > section.panel:not(.hidden)").forEach(p => observer.observe(p));
+}
+
+/* ===== Visibility Sync ===== */
+function syncVisibility() {
+  const isLocalOnly = $("viewInProject").value === "false";
+  $("syncPathHint").classList.toggle("hidden", isLocalOnly);
+  $("localPathBox").classList.toggle("hidden", !isLocalOnly);
+
+  const reviewOff = $("requireHumanCaseReview").value === "false";
+  $("reviewGateHint").classList.toggle("hidden", reviewOff);
+  $("reviewGateNote").classList.toggle("hidden", !reviewOff);
+
+  const isParallel = $("parallelEnabled").value === "true";
+  $("parallelSerialHint").classList.toggle("hidden", isParallel);
+  $("parallelWarnNote").classList.toggle("hidden", !isParallel);
+
+  $("customRolesPanel").classList.toggle("hidden", $("modelMode").value !== "custom");
+
+  const mode = $("deliveryMode").value;
+  const isOnline = mode === "online";
   $("onlineBugFields").classList.toggle("hidden", !isOnline);
+
   const action = $("tableAction").value;
   $("wrapTargetUrl").classList.toggle("hidden", action !== "existing");
   $("wrapTableName").classList.toggle("hidden", action === "existing");
   $("wrapSummaryUrl").classList.toggle("hidden", $("summaryLocation").value !== "separate");
-  const needsLocal = mode === "local" || mode === "both" || action === "import" || $("onFailure").value === "local";
+
+  const needsLocal = mode === "local" || action === "import" || $("onFailure").value === "local";
   $("wrapLocalFormat").classList.toggle("hidden", !needsLocal);
+
   $("webAccountsWrap").classList.toggle("hidden", $("webPublicOnly").checked);
   $("mysqlFields").classList.toggle("hidden", !$("enableMysql").checked);
   $("wrapSecActiveAuth").classList.toggle("hidden", $("secMode").value !== "active");
+
+  syncSegments();
+  updateReadiness();
 }
 
+/* ===== Render State ===== */
 function renderState(s) {
   STATE = s;
+  const stageText = STAGE_LABELS[s.stage] || s.stage;
+  $("metaLine").className = "";
   $("metaLine").innerHTML = `
-    <span>项目：<strong>${esc(s.projectId)}</strong></span>
-    <span>阶段：<strong>${esc(s.stage)}</strong></span>
-    ${s.platform ? `<span>平台：<strong>${esc(s.platform)}</strong></span>` : ""}
-    <span>宿主：<strong>${esc(s.host)}</strong></span>
+    <dl class="meta-ledger">
+      <dt>项目</dt><dd class="mono" title="${esc(s.projectId)}">${esc(s.projectId)}</dd>
+      <dt>阶段</dt><dd>${esc(stageText)}</dd>
+      ${s.platform ? `<dt>平台</dt><dd class="mono">${esc(s.platform)}</dd>` : ""}
+      <dt>宿主</dt><dd class="mono">${esc(s.host)}</dd>
+    </dl>
   `;
+
   $("wrapViewInProject").classList.toggle("hidden", !s.isGit);
+  $("nonGitPathBox").classList.toggle("hidden", Boolean(s.isGit));
+  const localDir = s.projectDir || "";
+  $("localPathValue").textContent = localDir || "（未提供本机路径）";
+  $("nonGitPathValue").textContent = localDir || "（未提供本机路径）";
   $("viewInProject").value = String(s.prefs.viewInProject !== false);
-  $("caseFormat").value = s.prefs.caseFormat || "xlsx";
+  $("caseFormat").value = s.prefs.caseFormat || "xmind";
   $("requireHumanCaseReview").value = String(s.prefs.requireHumanCaseReview !== false);
   $("parallelEnabled").value = String(Boolean(s.prefs.parallelEnabled));
 
@@ -439,22 +2831,43 @@ function renderState(s) {
     || (s.prefs.defaultEffort && s.prefs.defaultEffort !== "session");
   $("modelMode").value = isCustom ? "custom" : "inherit";
   $("defaultEffort").value = s.prefs.defaultEffort || "session";
+
   $("rolesList").innerHTML = "";
   for (const [role, desc] of Object.entries(s.rolePurposes || {})) {
     const cur = roles[role] || {};
     const div = document.createElement("div");
-    div.className = "role-row";
+    div.className = "role-row role-cols";
+    const mId = "role_m_" + role;
+    const eId = "role_e_" + role;
     div.innerHTML = `
-      <label>${esc(role)}<div class="hint">${esc(desc)}</div></label>
-      <input type="text" class="role-model" data-role="${esc(role)}" placeholder="inherit-parent" value="${esc(cur.model || "inherit-parent")}">
-      <input type="text" class="role-effort" data-role="${esc(role)}" placeholder="默认强度" value="${esc(cur.effort || "")}">
+      <div class="role-meta">
+        <label class="role-name" for="${esc(mId)}">${esc(role)}</label>
+        <span class="role-desc">${esc(desc)}</span>
+      </div>
+      <div>
+        <span class="cell-label">模型标识</span>
+        <input type="text" id="${esc(mId)}" class="role-model input-mono" data-role="${esc(role)}" placeholder="inherit-parent" value="${esc(cur.model || "inherit-parent")}">
+      </div>
+      <div>
+        <span class="cell-label">推理强度</span>
+        <input type="text" id="${esc(eId)}" class="role-effort input-mono" data-role="${esc(role)}" aria-label="${esc(role)} 推理强度" placeholder="默认强度" value="${esc(cur.effort || "")}">
+      </div>
     `;
     $("rolesList").appendChild(div);
   }
 
   const ch = s.detectedChannels || [];
-  $("detectedChannelsBadge").textContent = ch.length ? ("已检测到：" + ch.join(", ")) : "未检测到在线表格 CLI（推荐本地 Excel）";
-  $("deliveryMode").value = s.prefs.deliveryMode || (ch.length ? "online" : "local");
+  const chBadge = $("detectedChannelsBadge");
+  if (ch.length) {
+    chBadge.className = "badge badge-ok";
+    chBadge.textContent = "已检测到：" + ch.join(", ");
+  } else {
+    chBadge.className = "badge badge-neutral";
+    chBadge.textContent = "未检测到在线 CLI（推荐本地 Excel）";
+  }
+
+  const rawDelivery = s.prefs.deliveryMode;
+  $("deliveryMode").value = rawDelivery === "both" ? "online" : (rawDelivery || (ch.length ? "online" : "local"));
   $("localFormat").value = s.prefs.localFormat || "xlsx";
   $("onlineProvider").value = s.prefs.onlineProvider || (ch.includes("wecom_cli") && !ch.includes("feishu_cli") ? "wecom" : "feishu");
   $("tableAction").value = s.prefs.tableAction || "create";
@@ -499,7 +2912,9 @@ function renderState(s) {
     $("mysqlPort").value = db.port || 3306;
     $("mysqlDatabase").value = db.database || "";
     $("mysqlUser").value = db.username || "";
-    $("mysqlPassword").placeholder = db.hasPassword ? "已保存（留空保留）" : "输入密码";
+    $("mysqlPassword").placeholder = db.hasPassword ? "留空保留" : "输入密码";
+    $("mysqlPwSavedTag").classList.toggle("hidden", !db.hasPassword);
+    $("mysqlPwWrap").classList.toggle("has-saved", Boolean(db.hasPassword));
     $("mysqlTls").checked = db.tls ? db.tls.enabled !== false : true;
     $("mysqlCaFile").value = (db.tls && db.tls.caFile) || "";
   }
@@ -527,11 +2942,15 @@ function renderState(s) {
     $("secActiveAuth").checked = Boolean(sc.activeScanAuthorized);
   }
 
+  $("skeletonView").classList.add("hidden");
+  $("configForm").classList.remove("hidden");
   syncVisibility();
+  setupScrollSpy();
   $("btnDefaults").disabled = false;
   $("btnSave").disabled = false;
 }
 
+/* ===== Collect & Build Payload ===== */
 function collectAccounts(containerId) {
   const accounts = {};
   for (const row of $(containerId).querySelectorAll(".item-row")) {
@@ -642,87 +3061,197 @@ function buildPayload() {
   return payload;
 }
 
-["modelMode", "deliveryMode", "tableAction", "summaryLocation", "onFailure", "webPublicOnly", "enableMysql", "secMode"]
+/* ===== Event Listeners ===== */
+["viewInProject", "requireHumanCaseReview", "parallelEnabled", "modelMode", "deliveryMode", "tableAction", "summaryLocation", "onFailure", "webPublicOnly", "enableMysql", "secMode"]
   .forEach(id => $(id).addEventListener("change", syncVisibility));
 
-$("btnAddWebAccount").onclick = () => addAccountRow("webAccountsList", "", {});
-$("btnAddMobileAccount").onclick = () => addAccountRow("mobileAccountsList", "", {});
-$("btnAddMobileTarget").onclick = () => addMobileTargetRow({});
+["targetUrl", "summaryUrl", "webBaseUrl", "appiumUrl", "mobileServiceUrl", "mysqlHost", "mysqlPort", "mysqlDatabase", "mysqlUser",
+ "perfHost", "perfWindow", "perfNonProd", "secHosts", "secWindow", "secActiveAuth"].forEach(id => {
+  const el = $(id);
+  if (!el) return;
+  const evt = el.type === "checkbox" ? "change" : "input";
+  el.addEventListener(evt, () => {
+    setFieldError(id, false);
+    updateReadiness();
+  });
+});
+
+$("btnAddWebAccount").onclick = () => { addAccountRow("webAccountsList", "", {}); updateReadiness(); };
+$("btnAddMobileAccount").onclick = () => { addAccountRow("mobileAccountsList", "", {}); updateReadiness(); };
+$("btnAddMobileTarget").onclick = () => { addMobileTargetRow({}); updateReadiness(); };
 
 $("btnDefaults").onclick = () => {
   if (!STATE) return;
   $("viewInProject").value = "true";
-  $("caseFormat").value = "xlsx";
+  $("caseFormat").value = "xmind";
   $("requireHumanCaseReview").value = "true";
   $("parallelEnabled").value = "false";
   $("modelMode").value = "inherit";
   $("deliveryMode").value = "local";
   $("localFormat").value = "xlsx";
+  clearAllFieldErrors();
   syncVisibility();
   showBanner("info", "已填入安全推荐默认偏好；如有测试目标或账号，请补充后点击保存。");
 };
 
 $("btnProbeWeb").onclick = async () => {
+  const btn = $("btnProbeWeb");
+  const out = $("webProbeResult");
   const url = $("webBaseUrl").value.trim();
-  if (!url) { $("webProbeResult").textContent = "请先填写测试站点地址。"; return; }
-  $("webProbeResult").textContent = "正在探测…";
+  if (!url) {
+    out.className = "probe-status err";
+    out.textContent = "请先填写测试站点地址。";
+    $("webBaseUrl").focus();
+    return;
+  }
+  btn.disabled = true;
+  const origHtml = btn.innerHTML;
+  btn.innerHTML = '<span class="spin" aria-hidden="true"></span> 探测中…';
+  out.className = "probe-status info";
+  out.textContent = "正在发送 HEAD 连通性探测…";
   try {
     const res = await api("/api/probe", { kind: "url", url });
-    $("webProbeResult").textContent = res.ok ? `连通正常（HTTP ${res.status}）` : `连通异常：${res.error}`;
+    if (res.ok) {
+      out.className = "probe-status ok";
+      out.textContent = `连通正常（HTTP ${res.status}）`;
+      setFieldError("webBaseUrl", false);
+    } else {
+      out.className = "probe-status err";
+      out.textContent = `连通异常：${res.error}`;
+    }
   } catch (e) {
-    $("webProbeResult").textContent = "探测失败：" + e.message;
+    out.className = "probe-status err";
+    out.textContent = "探测失败：" + e.message;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
   }
 };
 
 $("btnDetectDevices").onclick = async () => {
-  $("deviceDetectResult").textContent = "正在探测已连接真机…";
+  const btn = $("btnDetectDevices");
+  const out = $("deviceDetectResult");
+  btn.disabled = true;
+  const origHtml = btn.innerHTML;
+  btn.innerHTML = '<span class="spin" aria-hidden="true"></span> 探测中…';
+  out.classList.remove("hidden");
+  out.className = "probe-status info";
+  out.textContent = "正在通过 adb / go-ios 探测已连接真机…";
   try {
     const res = await api("/api/probe", { kind: "devices" });
     const devices = res.devices || [];
     if (!devices.length) {
-      $("deviceDetectResult").textContent = "未检测到已授权的 Android/iOS 真机，请确认数据线连接与信任状态。";
+      out.className = "probe-status err";
+      out.textContent = "未检测到已授权的 Android / iOS 真机，请确认数据线连接与信任状态。";
       return;
     }
-    $("deviceDetectResult").textContent = `检测到 ${devices.length} 台设备，已自动填入空白目标。`;
+    out.className = "probe-status ok";
+    out.textContent = `检测到 ${devices.length} 台设备，已自动填入空白目标。`;
     const rows = $("mobileTargetsList").querySelectorAll(".mobile-row");
     const firstEmpty = rows.length === 1 && !rows[0].querySelector(".mob-device").value.trim();
     if (firstEmpty) $("mobileTargetsList").innerHTML = "";
     for (const d of devices) addMobileTargetRow({ platform: d.platform, deviceId: d.deviceId, appId: "" });
+    updateReadiness();
   } catch (e) {
-    $("deviceDetectResult").textContent = "探测失败：" + e.message;
+    out.className = "probe-status err";
+    out.textContent = "探测失败：" + e.message;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = origHtml;
   }
 };
 
-$("btnSave").onclick = async () => {
+function renderReceipt(kind, title, subtitle, rows) {
+  $("footerBar").classList.add("hidden");
+  $("navList").innerHTML = "";
+  $("railProgress").textContent = kind === "ok" ? "已完成" : "已取消";
+  const iconSvg = kind === "ok"
+    ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+    : '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+  const details = rows.length
+    ? `<dl class="receipt-list">${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd class="mono">${esc(v)}</dd>`).join("")}</dl>`
+    : "";
+  $("app").innerHTML = `
+    <div class="workspace-inner">
+      <section class="receipt-card" aria-live="polite">
+        <div class="receipt-icon ${kind}">${iconSvg}</div>
+        <h2 id="receiptTitle" tabindex="-1">${esc(title)}</h2>
+        <p class="receipt-sub">${esc(subtitle)}</p>
+        ${details}
+        <div class="receipt-foot">
+          <span class="status-dot ${kind === "ok" ? "ready" : "optional"}" aria-hidden="true"></span>
+          <span>现在可以关闭此标签页，回到对话继续执行。</span>
+        </div>
+      </section>
+    </div>
+  `;
+  const heading = $("receiptTitle");
+  if (heading) heading.focus();
+}
+
+async function handleSave() {
   if (!STATE) {
     showBanner("err", "配置尚未加载成功，请检查错误提示或重新启动配置页。");
     return;
   }
   hideBanner();
-  $("btnSave").disabled = true;
+  if (!validateBeforeSave()) return;
+
+  const btn = $("btnSave");
+  btn.disabled = true;
+  const origText = btn.textContent;
+  btn.innerHTML = '<span class="spin" aria-hidden="true"></span> 正在保存…';
   try {
     const res = await api("/api/save", buildPayload());
-    $("footerBar").classList.add("hidden");
-    $("app").innerHTML = `
-      <div class="card done-screen">
-        <h2>配置已保存</h2>
-        <p class="hint" style="font-size:14px;">项目 <strong>${esc(res.projectId)}</strong> 配置已安全写入本机（私有文件权限 0600），本机配置服务已关闭。</p>
-        <p class="hint" style="font-size:14px;">现在可以关闭此标签页，回到对话继续执行。</p>
-      </div>`;
+    const files = [];
+    if (res.updatedConfig) files.push("argus-model.json");
+    if (Array.isArray(res.updatedPrivateFiles)) files.push(...res.updatedPrivateFiles);
+    renderReceipt(
+      "ok",
+      "配置已安全保存",
+      "所有变更已原子写入本机私有目录，敏感文件权限已锁定为 0600，本机配置服务已自动关闭。",
+      [
+        ["项目标识", res.projectId || STATE.projectId],
+        ["写入文件", files.length ? files.join(" · ") : "无变更"],
+        ["服务状态", "127.0.0.1 本机服务已退出"],
+      ]
+    );
   } catch (e) {
     showBanner("err", e.message);
-    $("btnSave").disabled = false;
+    btn.disabled = false;
+    btn.textContent = origText;
   }
-};
+}
+
+$("btnSave").onclick = handleSave;
 
 $("btnCancel").onclick = async () => {
+  $("btnCancel").disabled = true;
   try { await api("/api/cancel", {}); } catch (_) {}
-  $("footerBar").classList.add("hidden");
-  $("app").innerHTML = `<div class="card done-screen"><h2>已取消</h2><p class="hint" style="font-size:14px;">未修改任何配置，可关闭此标签页。</p></div>`;
+  renderReceipt(
+    "muted",
+    "已取消配置",
+    "未修改任何本机配置文件，本机配置服务已关闭。",
+    []
+  );
 };
 
+document.addEventListener("keydown", e => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    if (!$("btnSave").disabled && !$("footerBar").classList.contains("hidden")) {
+      handleSave();
+    }
+  }
+});
+
+/* ===== Initial Load ===== */
 api("/api/state").then(renderState).catch(e => {
+  $("skeletonView").classList.add("hidden");
+  $("metaLine").className = "meta-loading";
   $("metaLine").textContent = "配置加载失败";
+  $("readinessDot").className = "status-dot error";
+  $("readinessText").textContent = "无法连接到本机配置服务";
   showBanner("err", "加载配置失败：" + e.message);
 });
 </script>

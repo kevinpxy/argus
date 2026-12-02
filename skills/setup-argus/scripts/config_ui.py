@@ -163,13 +163,15 @@ def load_form_state(project: Path, host: str, stage: str, platform: str | None,
         "stage": stage,
         "platform": platform,
         "projectId": pid,
+        "projectDir": str(pdir),
+        "projectViewDir": str(project / ".argus"),
         "isGit": git_work_tree(project) is not None,
         "rolePurposes": ROLE_PURPOSES,
         "detectedChannels": detect_bug_channels(available_channels),
         "sections": secs,
         "prefs": {
             "viewInProject": proj.get("viewInProject", True),
-            "caseFormat": proj.get("caseFormat", "xlsx"),
+            "caseFormat": proj.get("caseFormat", "xmind"),
             "requireHumanCaseReview": execution.get("requireHumanCaseReview", True),
             "parallelEnabled": execution.get("parallelEnabled", False),
             "defaultEffort": runtime.get("defaultEffort", "session"),
@@ -441,6 +443,80 @@ def probe_devices() -> list[dict]:
     return devices
 
 
+def pick_local_file(kind: str = "file") -> dict:
+    """Open native OS file dialog locally and return exact absolute path (never relies on browser fakepath)."""
+    prompts = {
+        "app": ("选择本机安装包（.apk / .ipa）", [("安装包", "*.apk *.ipa"), ("所有文件", "*.*")]),
+        "ca": ("选择 TLS CA 证书文件（.pem / .crt）", [("证书文件", "*.pem *.crt *.cer"), ("所有文件", "*.*")]),
+    }
+    title, filters = prompts.get(kind, ("选择本地文件", [("所有文件", "*.*")]))
+
+    if sys.platform == "darwin" and shutil.which("osascript"):
+        safe_title = title.replace('"', '\\"')
+        script = (
+            'try\n'
+            f'  POSIX path of (choose file with prompt "{safe_title}")\n'
+            'on error number -128\n'
+            '  return "__ARGUS_CANCELLED__"\n'
+            'end try'
+        )
+        try:
+            proc = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=180)
+            out = proc.stdout.strip()
+            if proc.returncode == 0 and out == "__ARGUS_CANCELLED__":
+                return {"ok": False, "cancelled": True}
+            if proc.returncode == 0 and out:
+                return {"ok": True, "path": out}
+            return {"ok": False, "error": proc.stderr.strip() or "无法打开系统文件选择窗口"}
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {"ok": False, "error": f"文件选择器调用失败：{type(exc).__name__}"}
+
+    if sys.platform.startswith("linux"):
+        if shutil.which("zenity"):
+            cmd = ["zenity", "--file-selection", f"--title={title}"]
+            if kind == "app":
+                cmd.append("--file-filter=安装包 | *.apk *.ipa")
+            elif kind == "ca":
+                cmd.append("--file-filter=证书文件 | *.pem *.crt *.cer")
+            cmd.append("--file-filter=所有文件 | *")
+            try:
+                proc = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    return {"ok": True, "path": proc.stdout.strip()}
+                if proc.returncode == 1:
+                    return {"ok": False, "cancelled": True}
+            except (OSError, subprocess.SubprocessError):
+                pass
+        if shutil.which("kdialog"):
+            pattern = "*.apk *.ipa|安装包" if kind == "app" else ("*.pem *.crt *.cer|证书文件" if kind == "ca" else "*")
+            try:
+                proc = subprocess.run(["kdialog", "--getopenfilename", str(Path.home()), pattern, "--title", title],
+                                      capture_output=True, text=True, timeout=180)
+                if proc.returncode == 0 and proc.stdout.strip():
+                    return {"ok": True, "path": proc.stdout.strip()}
+                if proc.returncode == 1:
+                    return {"ok": False, "cancelled": True}
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            root.attributes("-topmost", True)
+        except Exception:
+            pass
+        picked = filedialog.askopenfilename(title=title, filetypes=filters)
+        root.destroy()
+        if picked:
+            return {"ok": True, "path": picked}
+        return {"ok": False, "cancelled": True}
+    except Exception:
+        return {"ok": False, "error": "当前环境不支持系统文件选择窗口，请直接粘贴本地绝对路径"}
+
+
 class _SilentHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -531,6 +607,11 @@ class WebFormApp:
                 if kind == "devices":
                     return (*self._json_response(200, {"devices": probe_devices()}), False)
                 return (*self._json_response(400, {"error": "unknown probe kind"}), False)
+            if parsed.path == "/api/pick-file":
+                kind = str(body.get("kind") or "file")
+                if kind not in {"app", "ca", "file"}:
+                    return (*self._json_response(400, {"error": "unknown pick-file kind"}), False)
+                return (*self._json_response(200, pick_local_file(kind)), False)
             if parsed.path == "/api/save":
                 try:
                     receipt = apply_submission(self.project, self.host, self.stage, self.platform, body,
@@ -625,7 +706,7 @@ def run_wizard(project: Path, host: str, stage: str, platform: str | None,
     use_defaults = ask_bool("是否直接采用安全推荐默认偏好？（选 N 则逐项设置）", True)
     new_prefs = {
         "viewInProject": True,
-        "caseFormat": prefs.get("caseFormat") or "xlsx",
+        "caseFormat": prefs.get("caseFormat") or "xmind",
         "requireHumanCaseReview": True,
         "parallelEnabled": False,
         "modelMode": "inherit",
@@ -636,10 +717,10 @@ def run_wizard(project: Path, host: str, stage: str, platform: str | None,
     if not use_defaults:
         if state["isGit"]:
             new_prefs["viewInProject"] = ask_bool("产物视图同步到项目 .argus/ 目录", bool(prefs.get("viewInProject", True)))
-        new_prefs["caseFormat"] = ask("用例评审格式 (xlsx/xmind/csv)", prefs.get("caseFormat") or "xlsx")
+        new_prefs["caseFormat"] = ask("用例评审格式 (xmind/xlsx/csv)", prefs.get("caseFormat") or "xmind")
         new_prefs["requireHumanCaseReview"] = ask_bool("开启人工用例评审门禁", bool(prefs.get("requireHumanCaseReview", True)))
         new_prefs["parallelEnabled"] = ask_bool("启用测试并行执行", bool(prefs.get("parallelEnabled", False)))
-        d_mode = ask("Bug 记录位置 (local/online/both)", prefs.get("deliveryMode") or "local")
+        d_mode = ask("Bug 记录位置 (local/online)", prefs.get("deliveryMode") or "local")
         new_prefs["deliveryMode"] = d_mode
         if d_mode in {"local", "both"}:
             new_prefs["localFormat"] = ask("本地表格格式 (xlsx/csv)", prefs.get("localFormat") or "xlsx")
