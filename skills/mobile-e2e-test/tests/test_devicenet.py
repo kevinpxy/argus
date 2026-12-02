@@ -128,7 +128,7 @@ class DeviceNetTest(unittest.TestCase):
         self.assertIn("does not trust the mitmproxy CA", report["reason"])
         self.assertEqual(report["userActionRequired"], devicenet.IOS_CA_STEPS)
         self.assertEqual(device.opened[-1], devicenet.CA_DOWNLOAD_URL)
-        self.assertEqual(device.proxy["mode"], "manual", "proxy stays set so mitm.it can serve the profile")
+        self.assertEqual(device.proxy["mode"], "manual", "proxy stays set so the probe host can serve the profile")
         self.assertEqual(self.capabilities(), [])
         self.assertTrue((self.run_dir / devicenet.RECORD).is_file(), "record kept so clear-proxy can restore")
 

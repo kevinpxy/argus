@@ -32,6 +32,7 @@ DEFAULT_PATTERNS = (r"(?<!\d)1\d{10}(?!\d)", r"[\w.+-]+@[\w-]+\.[\w.]+")
 MASK = "[REDACTED]"
 STATE = "evidence/network/proxy.json"
 PROBE_HOST = "argus-probe.test"
+CA_PATH = "/mitmproxy-ca-cert.pem"
 PROBES = "evidence/network/probes.jsonl"
 LOG = "evidence/network/proxy.log"
 
@@ -308,6 +309,7 @@ class ArgusNetwork:
         from mitmproxy import ctx
         self.run_dir = Path(ctx.options.argus_run)
         self.rules = load_rules(self.run_dir / "network-rules.json")
+        self.ca_cert = Path(ctx.options.confdir).expanduser() / "mitmproxy-ca-cert.pem"
         self._last_marker = ("", None)
         self._case_counts = {}
 
@@ -328,6 +330,11 @@ class ArgusNetwork:
         from mitmproxy import http
         if flow.request.pretty_host == PROBE_HOST:
             flow.metadata["argus_probe"] = True
+            if flow.request.path == CA_PATH:
+                # iOS Safari upgrades http://mitm.it to HTTPS, which leaves the proxy; the probe host stays plain HTTP.
+                flow.response = http.Response.make(200, self.ca_cert.read_bytes(),
+                                                   {"Content-Type": "application/x-x509-ca-cert"})
+                return
             with (self.run_dir / PROBES).open("a") as out:
                 out.write(json.dumps({"token": flow.request.path.strip("/"), "at": time.time()}) + "\n")
             flow.response = http.Response.make(200, "argus proxy probe ok")

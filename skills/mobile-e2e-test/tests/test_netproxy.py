@@ -1,8 +1,10 @@
+import asyncio
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import types
 import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
@@ -109,6 +111,29 @@ class NetproxyTest(unittest.TestCase):
         marker.write_text("")
         self.assertEqual(addon._active_case(), "")
         self.assertEqual(addon._case_counts, {})
+
+    def test_addon_serves_ca_on_plain_http_probe_host(self):
+        # iOS Safari upgrades http://mitm.it to HTTPS, which bypasses the proxy; the probe host stays plain HTTP.
+        class Response:
+            @staticmethod
+            def make(status, content=b"", headers=None):
+                return types.SimpleNamespace(status_code=status, content=content, headers=headers or {})
+
+        mitmproxy = types.ModuleType("mitmproxy")
+        mitmproxy.http = types.SimpleNamespace(Response=Response)
+        self.addCleanup(sys.modules.pop, "mitmproxy", None)
+        sys.modules["mitmproxy"] = mitmproxy
+        addon = netproxy.ArgusNetwork()
+        addon.run_dir = self.run_dir
+        addon.ca_cert = self.run_dir / "mitmproxy-ca-cert.pem"
+        addon.ca_cert.write_bytes(b"-----BEGIN CERTIFICATE-----")
+        flow = types.SimpleNamespace(metadata={}, response=None,
+                                     request=types.SimpleNamespace(pretty_host=netproxy.PROBE_HOST, path=netproxy.CA_PATH))
+        asyncio.run(addon.request(flow))
+        self.assertEqual((flow.response.status_code, flow.response.content), (200, b"-----BEGIN CERTIFICATE-----"))
+        self.assertEqual(flow.response.headers["Content-Type"], "application/x-x509-ca-cert")
+        self.assertTrue(flow.metadata["argus_probe"], "certificate download stays out of case evidence")
+        self.assertFalse((self.run_dir / netproxy.PROBES).exists(), "certificate download is not a probe token")
 
     def test_redaction_covers_default_and_configured_keys_and_patterns(self):
         clean = netproxy.redact(exchange(), self.rules["redact"])

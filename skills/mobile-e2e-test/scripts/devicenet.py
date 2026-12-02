@@ -10,7 +10,7 @@ network-observe / network-fault to <runDir>/capabilities.json only when the read
 proxy.caInstalled is true; clear-proxy restores the recorded previous value and removes them.
 iOS goes through WDA (wda.py start first): set-proxy fills Settings > Wi-Fi > Configure Proxy and proves it by
 opening HTTP then HTTPS probe URLs in Safari that must reach the run's mitmdump; the HTTPS probe proves CA trust
-(proxy.caInstalled is ignored on iOS), and when it fails Safari is sent to mitm.it for the profile while the user
+(proxy.caInstalled is ignored on iOS), and when it fails Safari downloads the CA profile from the probe host while the user
 finishes install + trust on the device. airplane flips the Settings switch; offline holds a go-ios 100%-loss
 device condition until online.
 """
@@ -27,7 +27,7 @@ sys.path.insert(0, str(SCRIPTS.parents[1] / "argus/scripts"))
 from common import write_json_atomic  # noqa: E402
 from appium_server import pid_alive, terminate_pids  # noqa: E402
 import iossettings  # noqa: E402
-from netproxy import PROBE_HOST, probe_seen, tcp_reachable  # noqa: E402
+from netproxy import CA_PATH, PROBE_HOST, probe_seen, tcp_reachable  # noqa: E402
 from probe import FIND, find_aapt, inspect_android_apk_tls  # noqa: E402
 
 NETWORK_CAPS = ("network-fault", "network-observe")
@@ -37,11 +37,11 @@ MODES = {"offline": ["svc wifi disable", "svc data disable", "cmd connectivity a
          "online": ["cmd connectivity airplane-mode disable", "svc wifi enable", "svc data enable"]}
 IOS_NETWORK = "evidence/network/ios-network-{device}.json"
 LOSS_CONDITION = ("SlowNetworkCondition", "SlowNetwork100PctLoss")
-CA_DOWNLOAD_URL = "http://mitm.it/cert/pem"
+CA_DOWNLOAD_URL = f"http://{PROBE_HOST}{CA_PATH}"
 # Non-supervised iPhones only accept a CA after on-device confirmation (passcode + trust switch); no host tool can do it.
 IOS_CA_STEPS = [
     f"Safari on the device was sent to {CA_DOWNLOAD_URL} through the proxy: tap Allow to download the profile "
-    "(if no prompt appears, open http://mitm.it in Safari while the Wi-Fi proxy is set and choose iOS)",
+    "(if no prompt appears, open that URL in Safari again while the Wi-Fi proxy is set)",
     "Settings > General > VPN & Device Management (通用 > VPN与设备管理) > mitmproxy > Install, enter the passcode",
     "Settings > General > About > Certificate Trust Settings (通用 > 关于本机 > 证书信任设置) > turn on mitmproxy",
     "rerun devicenet.py set-proxy; it re-probes HTTPS and enables network capabilities once the handshake succeeds",
