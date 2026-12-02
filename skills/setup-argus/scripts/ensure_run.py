@@ -9,6 +9,7 @@ from bug_questions import DEFINITIONS as BUG_QUESTIONS, format_choice, format_se
 from config_schema import CASE_FORMATS, ConfigError, ROLE_PURPOSES, agent_settings, load_json, merge, write_json
 from publication_config import publication_configured, resolve_publication
 from discovery import host_agent_slots
+from layout import git_work_tree, stray_entries
 from workspace import auto_prune, configure, configure_session, workspace_paths
 
 
@@ -31,8 +32,18 @@ INHERIT_ROLES = {r: {"mode": "delegate", "model": "inherit-parent"} for r in ROL
 INHERIT_ROLES["vision"] = {**INHERIT_ROLES["vision"], "requires": ["image-input"]}
 
 
-# 每项设置：适用阶段、是否已显式保存、问题文本与选项补丁。新增按需设置只改这张表。
+# 每项设置：适用阶段、是否已显式保存、问题文本与选项补丁；applies 可按项目路径决定是否需要问。新增按需设置只改这张表。
 SETTINGS = (
+    {"id": "project_view", "stages": set(STAGES), "scope": "project",
+     "applies": lambda project: git_work_tree(project) is not None,
+     "answered": lambda runtime, project: "viewInProject" in project,
+     "header": "产物位置", "question": "用例表、测试报告和失败截图是否同步到项目目录 .argus/ 下查看？",
+     "options": [
+         {"value": "yes", "label": "是（推荐）",
+          "description": ".argus/ 自带 .gitignore，不进入远程仓库；日志、录屏等排查文件仍留在本机 Argus 目录。",
+          "patch": {"viewInProject": True}},
+         {"value": "no", "label": "否", "description": "全部产物只保存在本机 Argus 目录。",
+          "patch": {"viewInProject": False}}]},
     {"id": "model_mapping", "stages": {"cases", "explore", "scripts", "execute"}, "scope": "runtime",
      "answered": lambda runtime, project: "roles" in runtime,
      "header": "模型映射", "question": "Argus 各测试角色使用哪套模型？",
@@ -183,8 +194,27 @@ def write_manifest(run_dir, run_id, project_id, run_config_hash, platform):
     return path
 
 
+def suite_history(run_dir):
+    """同方案下其他已有用例的 run，新到旧；用于换端或回归时设置 manifest.source.reusedFrom。"""
+    runs = []
+    if run_dir.parent.parent.parent.name != "suites":
+        return runs
+    for other in run_dir.parent.iterdir():
+        if other == run_dir or other.is_symlink() or not (other / "cases" / "cases.json").is_file():
+            continue
+        try:
+            manifest = json.loads((other / "manifest.json").read_text())
+        except (OSError, ValueError):
+            manifest = {}
+        workflow = (manifest.get("scope") or {}).get("workflow") or {}
+        runs.append({"runId": other.name, "createdAt": manifest.get("createdAt"), "state": manifest.get("state"),
+                     "platforms": manifest.get("platforms"), "device": workflow.get("device")})
+    return sorted(runs, key=lambda r: r["createdAt"] or "", reverse=True)
+
+
 def ensure_run(project, host, stage, platform, answers, session, records, runtime_dir=None, state_dir=None,
-               project_id=None, session_id=None, new_task=False, run_id=None, config_only=False, case_format=None):
+               project_id=None, session_id=None, new_task=False, run_id=None, config_only=False, case_format=None,
+               suite=None):
     """新 run 的唯一入口：只问本阶段缺的设置，答案立即保存；全部就绪才创建或复用 run。
     config_only 用于单独 setup：只保存设置并报告私有文件，不创建 run。"""
     if stage in TARGET_STAGES and platform is None:
@@ -210,6 +240,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
     for definition in SETTINGS:
         key = definition["id"]
         if (stage not in definition["stages"]
+                or not definition.get("applies", lambda _: True)(project)
                 or definition["answered"](runtime, project_entry)
                 or (key == "case_format" and case_format is not None)):
             consumed.add(key)
@@ -261,7 +292,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         return {**base, "status": "CONFIGURED", "effective": effective(config),
                 "privateFiles": private_files(paths["projectDir"], stage, platform)}
     config, sources, _, snapshot, run_id, reused = configure_session(
-        project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id, case_format)
+        project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id, case_format, suite)
     run_config_hash = hashlib.sha256(snapshot.read_bytes()).hexdigest()
     manifest = write_manifest(snapshot.parent, run_id, project_id, run_config_hash, platform)
     frozen = load_json(snapshot)
@@ -284,9 +315,13 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
     report = {**base, "status": "READY", "runId": run_id, "runConfigPath": str(snapshot),
               "runConfigHash": run_config_hash, "manifestPath": str(manifest),
               "workspacePath": str(snapshot.parent), "sessionRunReused": reused,
+              "suite": frozen["sources"].get("suite"), "viewRoot": frozen["sources"].get("viewRoot"),
+              "suiteRuns": suite_history(snapshot.parent),
               "agentSlots": host_agent_slots(host, records),
               "effective": effective(config),
               "privateFiles": private_files(paths["projectDir"], stage, platform)}
     if not reused and (pruned := auto_prune(sources["stateRoot"])):
         report["autoPruned"] = pruned
+    if stray := stray_entries(paths["projectDir"]):
+        report["strayEntries"] = stray
     return report

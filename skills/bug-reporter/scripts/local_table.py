@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus" / "scripts"))
+from layout import is_run_location
 from publication_config import resolve_publication
 
 BUG_COLUMNS = {"priority": "优先级", "module": "模块", "title": "标题描述",
@@ -469,8 +470,9 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
             (not marker.is_file() or marker.read_text().strip() != project_id)):
         raise ValueError("invalid project scope")
     table_dir = (project / "tables").resolve()
-    expected = (project / "runs" / run_id / "argus-model.json").resolve()
-    if (run_config.resolve() != expected
+    expected = run_config.resolve()
+    if (expected.name != "argus-model.json" or expected.parent.name != run_id
+            or not is_run_location(project, expected.parent)
             or not table_dir.is_relative_to(state) or not expected.is_relative_to(state)
             or any((parent / ".git").exists() for parent in [table_dir, *table_dir.parents, expected.parent])):
         raise ValueError("tables must stay in the private scope outside Git repositories")

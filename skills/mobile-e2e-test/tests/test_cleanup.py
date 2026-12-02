@@ -222,6 +222,30 @@ class CleanupAndProcessStopTest(unittest.TestCase):
         self.assertEqual(report2["wda"]["status"], "NOT_RUNNING")
         self.assertEqual(report2["removedFiles"], [])
 
+    def test_cleanup_drops_passed_videos_unless_review_cites_them(self):
+        def video(case):
+            path = self.run_dir / f"evidence/cases/{case}/run1/video.mp4"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"mp4")
+            return path.relative_to(self.run_dir).as_posix()
+
+        passed, cited, failed = video("C-1"), video("C-2"), video("C-3")
+        self._write_json("evidence/appium-results.json", {"schemaVersion": 1, "runs": [{"tests": [
+            {"caseId": "C-1", "outcome": "passed", "evidence": {"video": passed}},
+            {"caseId": "C-2", "outcome": "passed", "evidence": {"video": cited}},
+            {"caseId": "C-3", "outcome": "failed", "evidence": {"video": failed}},
+        ]}]})
+        self._write_json("evidence/interaction-review.json", {"reviews": [{"evidenceRefs": [cited]}]})
+
+        code, report = cleanup.cleanup_run(self.run_dir, timeout=0.3, check_ready=lambda _: False,
+                                           check_tcp=lambda *_: False)
+
+        self.assertEqual(code, 0, report)
+        self.assertFalse((self.run_dir / passed).exists())
+        self.assertTrue((self.run_dir / cited).is_file())
+        self.assertTrue((self.run_dir / failed).is_file())
+        self.assertIn(passed, report["removedFiles"])
+
     def test_cleanup_blocks_unconsented_android_proxy_then_restores_with_consent(self):
         self._write_json(devicenet.RECORD, {
             "deviceId": "AND-1", "previous": ":0", "wanted": "10.0.0.2:8080", "readback": "10.0.0.2:8080",

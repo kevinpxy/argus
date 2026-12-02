@@ -20,10 +20,10 @@ class EnsureRunTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def run_ensure(self, *extra, session="s1"):
+    def run_ensure(self, *extra, session="s1", suite="demo"):
         command = [sys.executable, SCRIPT, "ensure-run", "--host", "claude", "--project", str(self.project),
                    "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
-                   *(["--session-id", session] if session else []), *extra]
+                   *(["--session-id", session] if session else []), *(["--suite", suite] if suite else []), *extra]
         result = subprocess.run(command, capture_output=True, text=True)
         return result.returncode, json.loads(result.stdout)
 
@@ -244,7 +244,7 @@ class EnsureRunTests(unittest.TestCase):
 
         code, report = self.run_ensure("--stage", "cases", "--answers", '{"case_format": "xlsx"}', session="s2")
         self.assertEqual(report["status"], "READY", report)
-        self.assertEqual([p.name for p in (self.project_dir / "runs").iterdir()], [report["runId"]])
+        self.assertEqual([p.name for p in (self.project_dir / "suites" / "demo" / "runs").iterdir()], [report["runId"]])
 
     def test_existing_private_file_is_not_overwritten(self):
         self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
@@ -318,7 +318,47 @@ class EnsureRunTests(unittest.TestCase):
         self.assertEqual(again["runId"], first["runId"])
         self.assertEqual(again["runConfigHash"], first["runConfigHash"])
         self.assertTrue(again["sessionRunReused"])
-        self.assertEqual([p.name for p in (self.project_dir / "runs").iterdir()], [first["runId"]])
+        self.assertEqual([p.name for p in (self.project_dir / "suites" / "demo" / "runs").iterdir()], [first["runId"]])
+
+    def test_runs_group_by_suite_and_list_earlier_runs_with_cases(self):
+        inherit = '{"model_mapping": "inherit", "case_format": "xlsx"}'
+        code, report = self.run_ensure("--stage", "cases", "--answers", inherit, session="a", suite=None)
+        self.assertEqual((code, report["reason"]), (2, "suite name is required for a new run"))
+        _, first = self.run_ensure("--stage", "cases", "--answers", inherit, session="a", suite="登录 / 注册")
+        self.assertEqual(first["suite"], "登录-注册")
+        self.assertEqual(Path(first["workspacePath"]).parent, (self.project_dir / "suites" / "登录-注册" / "runs").resolve())
+        (Path(first["workspacePath"]) / "cases" / "cases.json").write_text("{}")
+        _, second = self.run_ensure("--stage", "cases", session="b", suite="登录 / 注册")
+        _, other = self.run_ensure("--stage", "cases", session="c", suite="支付")
+        self.assertEqual([r["runId"] for r in second["suiteRuns"]], [first["runId"]])
+        self.assertEqual(other["suiteRuns"], [])
+        self.assertEqual(second["viewRoot"], str(self.project_dir.resolve() / "view"))
+
+    def test_reports_entries_outside_the_project_layout_without_touching_them(self):
+        _, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        self.assertNotIn("strayEntries", report)
+        (self.project_dir / "deliverables").mkdir()
+        (self.project_dir / "packages").mkdir()
+        _, report = self.run_ensure("--stage", "cases", session="s2")
+        self.assertEqual(report["strayEntries"], ["deliverables"])
+        self.assertTrue((self.project_dir / "deliverables").is_dir())
+
+    def test_legacy_flat_run_is_still_resumed_by_run_id(self):
+        _, first = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        legacy = self.project_dir / "runs" / first["runId"]
+        legacy.parent.mkdir()
+        Path(first["workspacePath"]).rename(legacy)
+        code, again = self.run_ensure("--stage", "cases", "--run-id", first["runId"], session=None, suite=None)
+        self.assertEqual((code, again["status"], again["workspacePath"]), (0, "READY", str(legacy.resolve())), again)
+
+    def test_git_project_asks_whether_to_mirror_deliverables_into_dot_argus(self):
+        (self.project / ".git").mkdir()
+        code, report = self.run_ensure("--stage", "cases")
+        self.assertEqual(self.ids(report), ["project_view", "model_mapping", "case_format"])
+        _, report = self.run_ensure("--stage", "cases", "--answers",
+                                    '{"project_view": "yes", "model_mapping": "inherit", "case_format": "xlsx"}')
+        self.assertEqual(report["viewRoot"], str(self.project.resolve() / ".argus"))
+        self.assertTrue(json.loads(self.config.read_text())["projects"]["app"]["viewInProject"])
 
     def test_run_id_must_name_an_existing_run(self):
         self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')

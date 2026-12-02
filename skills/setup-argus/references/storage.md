@@ -1,6 +1,6 @@
 # 本机配置与工作区
 
-Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外。被测仓库只读：项目里的 Playwright 配置、fixture、依赖和锁文件保持原样，Argus 的执行配置始终在自己的 harness 中独立创建；项目配置只用于了解页面和业务断言。
+Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外，用户同意的 [产物视图](#产物视图) 副本除外。被测仓库只读：项目里的 Playwright 配置、fixture、依赖和锁文件保持原样，Argus 的执行配置始终在自己的 harness 中独立创建；项目配置只用于了解页面和业务断言。
 
 ## 每个 Agent 一份配置
 
@@ -8,7 +8,7 @@ Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外。
 
 ## 运行产物
 
-同项目的新任务按 [setup-argus 第 2 步](../SKILL.md#2-调用-ensure-run) 由 ensure-run 沿用项目身份和私有文件，只新增独立的 run 目录。产物根取 `--state-dir` > `ARGUS_HOME` > `${XDG_STATE_HOME:-~/.local/state}/argus`，必须位于任何 Git 仓库之外。
+同项目的新任务按 [setup-argus 第 2 步](../SKILL.md#2-调用-ensure-run) 由 ensure-run 沿用项目身份和私有文件，只新增独立的 run 目录。run 按用例方案（`--suite`，即需求或功能名）归组：同一需求的用例设计、各端执行和回归是同一方案下的兄弟 run，复用来源只在兄弟之间查找。产物根取 `--state-dir` > `ARGUS_HOME` > `${XDG_STATE_HOME:-~/.local/state}/argus`，必须位于任何 Git 仓库之外。
 
 ```text
 <Agent根>/argus-model.json
@@ -16,7 +16,7 @@ Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外。
   web-private.json
   mobile-private.json
   mysql-private.json
-  runs/<runId>/
+  suites/<用例方案>/runs/<runId>/
     argus-model.json
     manifest.json
     capabilities.json
@@ -30,13 +30,44 @@ Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外。
     report.md
   tables/bugs.csv
   tables/runs.csv
+  packages/            # 用户提供的 APK/IPA
+  view/                # 未开启项目内视图时的产物视图
 ```
+
+projectDir 根目录只放上面这些条目，ensure-run 把其他条目列在 `strayEntries`。旧版平铺的 `runs/<runId>` 仍可按 runId 续接。
 
 只创建实际需要的文件。脚本返回 configPath、projectId、workspacePath 和 runConfigPath，后续一律使用返回值。configPath 是唯一的持久配置，runConfigPath 是只读运行快照；同 ID 异内容的快照保持原样。配置文件权限 0600，工作区按敏感资料管理。
 
 **项目身份。** 已有项目上下文（用户指定、已有 run 或测试上下文）优先，用 `--project-id` 复用。没有上下文时按当前工作目录分配：projectId 默认取目录名，冲突时加递增序号（如 `project-01`），不安全字符替换为连字符；以真实绝对路径的 SHA-256 指纹关联，分配在项目锁内完成。目录不要求是源码或 Git 仓库，换目录视为独立项目。已有项目沿用原目录和配置，历史按原样保留。
 
 **run 身份。** runId 由 ensure-run 生成随机 UUID，每个独立任务唯一。同项目的宿主会话通过私有会话映射绑定到当前任务，重复调用返回原 run，传参见 [setup-argus 第 2 步](../SKILL.md#2-调用-ensure-run)。跨 Agent 恢复同一任务按 [恢复契约](../../argus/references/resume.md) 沿用原 runId 和目录。同项目的累计表跨 Agent 共享时使用发布锁，各 run 的快照和证据相互独立。
+
+## 产物视图
+
+run 目录面向机器和门禁，给人看的副本由 `publish_view.py <runDir>` 同步到产物视图；design、review、execution、delivery、report 门禁通过时自动同步，视图可删除后重新生成。
+
+```text
+<视图根>/
+  README.md                      # 全部方案与各端入口
+  <用例方案>/
+    用例-评审版(V版本).xlsx|.xmind|.csv   # 各端共用的唯一用例原稿
+    ios|android|web|api/                # 该端最近一次执行
+      执行结果.xlsx、测试报告.xlsx、report.md
+      失败证据/<caseId>/                 # 只含未通过用例的截图、录屏、日志与诊断
+      历史/<北京时间 YYYYMMDD-HHmm>-<runId前8位>/   # 被更新执行替换下的旧结果
+```
+
+每端只放最近一次执行，重复执行覆盖同名文件，不再逐次堆积；命名、去重与历史归档以 `publish_view.py` 为准。
+
+项目在 Git 工作区中时，setup 询问是否把视图放在 `<项目>/.argus/`（默认是）。该目录自带内容为 `*` 的 `.gitignore`，不进入远程仓库；选否或项目不在 Git 中时，视图在 `projectDir/view`。日志、page source、原始结果等排查文件只留在 run 目录。
+
+## 布局迁移
+
+旧版平铺的 run 用 `migrate_layout.py` 归入用例方案。归组结果以预览输出为准，确认后加 `--apply`；`--view-root <项目>/.argus` 让迁移后的视图直接出现在项目里。`deliverables/`、`artifacts/` 等旧目录只在 `strayEntries` 中列出，由用户确认后自行删除。
+
+```bash
+python3 <setup-argus>/scripts/migrate_layout.py <产物根>/projects/<projectId> [--apply] [--view-root <项目>/.argus]
+```
 
 ## Web 私有配置
 

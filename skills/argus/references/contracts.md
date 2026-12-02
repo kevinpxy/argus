@@ -4,7 +4,7 @@
 
 ## 文件与状态
 
-- **只读与权限隔离。** 配置与测试资产都在仓库外，存储与迁移见 [本机工作区](../../setup-argus/references/storage.md)，路径以 ensure-run 返回的 configPath/workspacePath/runConfigPath 为准。Argus 对被测应用和源码仓库仅只读，写入严格隔离在仓库外私有目录（`workspacePath` / `projectDir`）；禁止修改、新增或临时生成仓库内任何文件（含 `.gitignore` 忽略目录如 `android/`、`ios/`、`build/`），以及执行预编译、构建、打包或重签命令（如 `expo prebuild`、`gradlew`、`xcodebuild`、`eas build`、`apktool`）。移动端 APK/IPA 安装包永远由用户提供；需要改代码或新测试包时只记录缺陷/缺口并等待用户提供。
+- **只读与权限隔离。** 配置与测试资产都在仓库外，存储与迁移见 [本机工作区](../../setup-argus/references/storage.md)，路径以 ensure-run 返回的 configPath/workspacePath/runConfigPath 为准。Argus 对被测应用和源码仓库仅只读，写入严格隔离在仓库外私有目录（`workspacePath` / `projectDir`）；禁止修改、新增或临时生成仓库内任何文件（含 `.gitignore` 忽略目录如 `android/`、`ios/`、`build/`），以及执行预编译、构建、打包或重签命令（如 `expo prebuild`、`gradlew`、`xcodebuild`、`eas build`、`apktool`）。唯一例外是用户在 setup 同意的 [产物视图](../../setup-argus/references/storage.md#产物视图) `<项目>/.argus/`，由 `publish_view.py` 写入并自带忽略规则。移动端 APK/IPA 安装包永远由用户提供；需要改代码或新测试包时只记录缺陷/缺口并等待用户提供。
 - **快照。** 子 Skill 只读本 run 快照；后续模型调用同时应用 [配置变更路由](../../decision-router/references/config-changes.md) 验证过的追加调整，业务门禁仍以原快照为准。配置按 Agent 分离，环境/表格设置按项目分离，证据、认证与 fixtures 按 run/目标隔离。
 - **目标、凭据与缺失信息。** 目标、账号和安装包均由用户提供（敏感值由用户在本机私有文件填写），来源见 [目标冻结](gates.md#目标冻结第-4-阶段首次访问目标前)。测试必需信息或前置产物缺失、无效或不匹配时，暂停受阻项并按 [阻塞问答](../../setup-argus/references/interaction.md) 说明缺口与原因，等待用户提供。聊天只告知路径与缺失字段名，账号、密码等敏感值留在文件里。
 - **身份。** 同 ID 异内容不可覆盖，同一 run 由唯一协调者合并分片。模型、会话或 Agent 切换不改变任务身份，接任按 [引导式恢复](resume.md)。

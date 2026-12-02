@@ -26,7 +26,8 @@ def cli(root, command, *extra, host="codex", project=None, session=None, runtime
         env["CODEX_THREAD_ID"] = session
     result = subprocess.run([sys.executable, "-B", SCRIPT, command, "--host", host,
                              "--project", str(project or root / "project"), "--runtime-dir", str(runtime_dir or root / "runtime"),
-                             "--state-dir", str(root / "state"), *extra], env=env, capture_output=True, text=True)
+                             "--state-dir", str(root / "state"), *(["--suite", "demo"] if command == "ensure-run" else []), *extra],
+                            env=env, capture_output=True, text=True)
     return result.returncode, json.loads(result.stdout)
 
 
@@ -37,7 +38,7 @@ class RunIdTests(unittest.TestCase):
             project = root / "项目 name"
             project.mkdir()
             session = lambda run_id=None: configure_session(project, "codex", root / "runtime", None, root / "state",
-                                                            None, None, False, run_id)
+                                                            None, None, False, run_id, suite="demo")
             with ThreadPoolExecutor(max_workers=4) as executor:
                 runs = list(executor.map(lambda _: session(), range(4)))
             self.assertEqual(len({run[4] for run in runs}), 4)
@@ -138,7 +139,7 @@ class InlineOverridesTests(unittest.TestCase):
                 overrides={"schemaVersion": 1, "roles": {}, "execution": {"requireHumanCaseReview": False}},
                 project_overrides={"schemaVersion": 1, "delivery": {"mode": "local"}, "caseFormat": "xlsx",
                                    "bugPublisher": {"method": "local", "localFormat": "csv"}})
-            old_snapshot = freeze_run(root / "project", "codex", str(uuid.uuid4()), **options)[3]
+            old_snapshot = freeze_run(root / "project", "codex", str(uuid.uuid4()), **options, suite="demo")[3]
             project_dir = Path(sources["projectDir"])
             private_files = [project_dir / name for name in ("web-private.json", "mysql-private.json")]
             for path in private_files:
@@ -156,7 +157,7 @@ class InlineOverridesTests(unittest.TestCase):
                 data = json.loads(snapshot.read_text())
                 self.assertEqual(data["config"], expected)
                 self.assertEqual(data["runId"], report["runId"])
-                self.assertEqual(snapshot.parent.parent, project_dir / "runs")
+                self.assertEqual(snapshot.parent.parent, project_dir / "suites" / "demo" / "runs")
                 self.assertEqual(sorted(snapshot.parent.iterdir()),
                                  [snapshot, snapshot.parent / "cases", snapshot.parent / "manifest.json"])
                 self.assertNotIn("private-test-secret", snapshot.read_text() + json.dumps(report))
@@ -172,12 +173,12 @@ class InlineOverridesTests(unittest.TestCase):
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
             project = root / "project"
             configure(project, "codex", **options, save=True)
-            snapshot = freeze_run(project, "codex", "new-run", **options)[3]
+            snapshot = freeze_run(project, "codex", "new-run", **options, suite="demo")[3]
             before = snapshot.read_bytes()
             configure(project, "codex", **options, save=True, overrides={
                 "schemaVersion": 1, "execution": {"requireHumanCaseReview": False}})
             with self.assertRaises(FileExistsError):
-                freeze_run(project, "codex", "new-run", **options)
+                freeze_run(project, "codex", "new-run", **options, suite="demo")
             self.assertEqual(snapshot.read_bytes(), before)
 
     def test_cli_accepts_confirmed_inline_overrides_and_freezes_them(self):
@@ -247,7 +248,7 @@ class HumanCaseReviewConfigTests(unittest.TestCase):
             }))
 
             options = dict(runtime_dir=runtime, state_dir=root / "state")
-            run = lambda run_id: freeze_run(project, "codex", run_id, **options)
+            run = lambda run_id: freeze_run(project, "codex", run_id, **options, suite="demo")
 
             config, _, _, snapshot = run("default")
             self.assertIs(config["execution"]["requireHumanCaseReview"], True)
@@ -311,7 +312,7 @@ class RetiredFieldTests(unittest.TestCase):
                 "projects": {"project": {"schemaVersion": 1, "coverage": {"score": 0.9}, "prdPath": "/prd.md",
                                          "baseUrlEnv": "APP_URL", "allowedHosts": ["a.example"]}}}))
             configure(project, "codex", runtime_dir=runtime, state_dir=root / "state", save=True)
-            config, _, _, snapshot = freeze_run(project, "codex", "retired", runtime_dir=runtime, state_dir=root / "state")
+            config, _, _, snapshot = freeze_run(project, "codex", "retired", runtime_dir=runtime, state_dir=root / "state", suite="demo")
             frozen = json.loads(snapshot.read_text())
             saved = json.loads(config_path.read_text())
             for data in (config, frozen, saved, saved["projects"]["project"]):
@@ -335,7 +336,7 @@ class RetiredWebAssistantTests(unittest.TestCase):
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
             configure(project, "codex", **options, save=True, project_overrides={
                 "schemaVersion": 1, "execution": {"webAssistant": "ego", "parallelEnabled": True}})
-            config = freeze_run(project, "codex", "retired", **options)[0]
+            config = freeze_run(project, "codex", "retired", **options, suite="demo")[0]
             self.assertNotIn("webAssistant", config["execution"])
             self.assertIs(config["execution"]["parallelEnabled"], True)
 
@@ -383,7 +384,7 @@ class ProjectNamingTests(unittest.TestCase):
             configure(root / "todo-app", "codex", **options, save=True, project_overrides={"schemaVersion": 1,
                 "delivery": {"mode": "local"}, "bugPublisher": {"method": "local", "localFormat": "csv"}})
             run_id = str(uuid.uuid4())
-            _, sources, _, snapshot = freeze_run(root / "todo-app", "codex", run_id, **options)
+            _, sources, _, snapshot = freeze_run(root / "todo-app", "codex", run_id, **options, suite="demo")
             summary = dict.fromkeys(("status", "scope", "coverage", "p0", "counts", "cleanup", "limitations"), "test")
             summary.update(featureOverview="test", caseCount=0, executedCount=0, passedCount=0,
                            incompleteCases=[], executor="", executedAt="2026-11-05T00:00:00+00:00")
@@ -456,7 +457,7 @@ class ParallelConfigTests(unittest.TestCase):
             code, first = cli(root, "ensure-run", "--stage", "cases", "--answers", INHERIT, session="old-session")
             self.assertEqual(code, 0, first)
             old_run_dir = Path(first["workspacePath"])
-            proj_dir = old_run_dir.parent.parent
+            proj_dir = old_run_dir.parents[3]
             old_ts = time.time() - 200 * 3600.0
             for target in [old_run_dir, *old_run_dir.iterdir(), *(proj_dir / ".sessions").iterdir()]:
                 os.utime(target, (old_ts, old_ts))

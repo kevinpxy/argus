@@ -10,9 +10,11 @@ import shutil
 import time
 from pathlib import Path
 
+from layout import run_dirs
+
 VALUABLE_ARTIFACTS = ("cases", "scripts", "evidence", "report.md", "bugs.csv", "runs.csv")
 PRUNABLE_MANIFEST_STATES = {"initialized", "setup", "aborted", "cancelled"}
-PROJECT_SHELL_ITEMS = {".project-id", ".prune.lock", ".DS_Store", "runs", ".sessions"}
+PROJECT_SHELL_ITEMS = {".project-id", ".prune.lock", ".DS_Store", "runs", "suites", ".sessions"}
 
 
 def resolve_state_root(state_dir=None):
@@ -114,11 +116,8 @@ def is_empty_project_shell(project_dir, cutoff_ts, pruned_run_ids, pruned_sessio
     for item in project_dir.iterdir():
         if item.name not in PROJECT_SHELL_ITEMS:
             return False, 0
-    runs_dir = project_dir / "runs"
-    if runs_dir.is_dir() and not runs_dir.is_symlink():
-        for r in runs_dir.iterdir():
-            if r.name != ".DS_Store" and r.name not in pruned_run_ids:
-                return False, 0
+    if any(r.name not in pruned_run_ids for r in run_dirs(project_dir)):
+        return False, 0
     sessions_dir = project_dir / ".sessions"
     if sessions_dir.is_dir() and not sessions_dir.is_symlink():
         for s in sessions_dir.iterdir():
@@ -149,28 +148,26 @@ def prune_project(project_dir, cutoff_ts, apply=False, prune_empty_project=False
 
     _, pre_mtime = dir_stats(project_dir)
     with optional_lock(project_dir / ".prune.lock", apply):
-        runs_dir = project_dir / "runs"
         existing_runs = set()
         pruned_run_ids = set()
 
-        if runs_dir.is_dir() and not runs_dir.is_symlink():
-            for run_dir in sorted(runs_dir.iterdir()):
-                if run_dir.name == ".DS_Store" or not (run_dir.is_dir() or run_dir.is_symlink()):
-                    continue
-                existing_runs.add(run_dir.name)
-                prunable, reason, size_bytes = classify_run(run_dir, cutoff_ts)
-                if prunable:
-                    entry = {"runId": run_dir.name, "reason": reason, "bytes": size_bytes}
-                    result["bytesReclaimable"] += size_bytes
-                    if apply:
-                        shutil.rmtree(run_dir)
-                        result["bytesFreed"] += size_bytes
-                    result["prunedRuns"].append(entry)
-                    pruned_run_ids.add(run_dir.name)
-                elif reason.endswith("skipped") or reason in {"corrupt-manifest", "invalid-manifest"}:
-                    result["skipped"].append({"runId": run_dir.name, "reason": reason})
-                else:
-                    result["keptRuns"].append({"runId": run_dir.name, "reason": reason})
+        for run_dir in list(run_dirs(project_dir)):
+            if not (run_dir.is_dir() or run_dir.is_symlink()):
+                continue
+            existing_runs.add(run_dir.name)
+            prunable, reason, size_bytes = classify_run(run_dir, cutoff_ts)
+            if prunable:
+                entry = {"runId": run_dir.name, "reason": reason, "bytes": size_bytes}
+                result["bytesReclaimable"] += size_bytes
+                if apply:
+                    shutil.rmtree(run_dir)
+                    result["bytesFreed"] += size_bytes
+                result["prunedRuns"].append(entry)
+                pruned_run_ids.add(run_dir.name)
+            elif reason.endswith("skipped") or reason in {"corrupt-manifest", "invalid-manifest"}:
+                result["skipped"].append({"runId": run_dir.name, "reason": reason})
+            else:
+                result["keptRuns"].append({"runId": run_dir.name, "reason": reason})
 
         sessions_dir = project_dir / ".sessions"
         pruned_session_names = set()

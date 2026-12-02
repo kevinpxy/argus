@@ -41,6 +41,7 @@
 | execution.exploration | 可选；预算与缓存字段及默认值由 [探索工具](../../argus/scripts/exploration.py) 的 limits 校验，流程见 [探索契约](../../argus/references/page-diagnostics.md)；随 run 冻结，与 runner retries 相互独立 |
 | bugPublisher | provider 与 method 分开；provider 为企微、飞书、其他实际平台或 local；默认未启用，所选方式需能力验证 |
 | caseFormat | 用例评审文件格式，随 run 冻结；第 2 阶段 render 的 `--format`、design 门禁检查的评审文件和执行结果表都按它 |
+| viewInProject | 项目在 Git 中时产物视图是否放在 `<项目>/.argus/`，默认 true，见 [产物视图](storage.md#产物视图) |
 | delivery | 本地也是正式交付，both 两边都要完成；onFailure 默认 ask；online/both 需要在线通道 |
 
 环境变量名匹配 `[A-Za-z_][A-Za-z0-9_]*`。URL 只接受预期协议，并拒绝用户信息和 token 查询；执行目标限制在授权主机与路径。密钥以环境变量名引用，config 和输出中都只出现变量名；headers 只记录头名与 secretEnv 引用。

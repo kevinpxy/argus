@@ -42,6 +42,7 @@ def main():
     p.add_argument("--new-task", action="store_true", help="ensure-run: start an independent task in this session")
     p.add_argument("--run-id", help="ensure-run: reuse this existing run when the host exposes no session identity")
     p.add_argument("--config-only", action="store_true", help="ensure-run: save this stage's settings without creating a run")
+    p.add_argument("--suite", help="ensure-run: case suite (feature) name that groups a new run with its earlier runs")
     p.add_argument("--case-format", choices=list(CASE_FORMATS),
                    help="ensure-run: one-shot case format override for this new run")
     args = p.parse_args()
@@ -74,7 +75,7 @@ def main():
             print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform, parse_answers(args.answers),
                                         session, records, args.runtime_dir, args.state_dir, args.project_id,
                                         session_id, args.new_task, args.run_id, args.config_only,
-                                        args.case_format), ensure_ascii=False, indent=2))
+                                        args.case_format, args.suite), ensure_ascii=False, indent=2))
             return 0
         if args.case_format is not None:
             raise ConfigError("--case-format is only valid for ensure-run")

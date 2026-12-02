@@ -16,7 +16,7 @@ class ConfigError(ValueError):
 
 
 RUNTIME_KEYS = {"roles", "execution", "defaultEffort"}
-PROJECT_KEYS = {"execution", "bugPublisher", "delivery", "caseFormat"}
+PROJECT_KEYS = {"execution", "bugPublisher", "delivery", "caseFormat", "viewInProject"}
 CASE_FORMATS = ("xlsx", "xmind", "csv")
 # 已停用：旧配置读取时丢弃，下次保存即清除。测试目标与白名单只来自 web-private.json。
 RETIRED_KEYS = {"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts"}
@@ -50,6 +50,8 @@ def project_settings(data):
     if "execution" in data and not isinstance(data["execution"], dict):
         raise ConfigError("execution must be an object")
     execution_settings(data.get("execution", {}))
+    if type(data.get("viewInProject", True)) is not bool:
+        raise ConfigError("viewInProject must be a boolean")
     if data.get("caseFormat", "xlsx") not in CASE_FORMATS:
         raise ConfigError("caseFormat must be one of xlsx, xmind, csv")
     delivery = data.get("delivery", {})

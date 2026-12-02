@@ -30,7 +30,7 @@ ensure-run 初始化时把 `runConfigHash` 写入 manifest。旧 run 缺此值�
 
 ## 沿用历史审批
 
-换平台或追加执行时，保留各平台独立 run，在 `manifest.source.reusedFrom` 注明来源 run，先运行 `lifecycle.py <runDir> check-reuse`，按脚本状态处理（含无损格式转换，基线与快照核验以脚本为准）：
+换平台或追加执行时，用同一 `--suite` 新建 run，从 ensure-run 返回的 `suiteRuns` 选来源 run 写入 `manifest.source.reusedFrom`，先运行 `lifecycle.py <runDir> check-reuse`，按脚本状态处理（含无损格式转换，基线与快照核验以脚本为准）：
 
 | 状态 | 处置 |
 | --- | --- |

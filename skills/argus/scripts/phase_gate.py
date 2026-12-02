@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mobile-e2e-test/sc
 from mobile_kit import mobile_check_gaps
 from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF, CASE_REVIEW_RECEIPT, case_format, load_cases,
                            norm_text, review_artifact_matches, review_artifacts, summary, verify_survey)
+from publish_view import publish
 from case_reuse import evaluate_reuse, verify_reused_case_review_receipt
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
@@ -1183,6 +1184,10 @@ def complete_design(run_dir):
         return gate
 
 
+# 这些门禁通过后，用例表、报告或失败证据有更新，同步到产物视图。
+VIEW_PHASES = {"design", "review", "execution", "delivery", "report"}
+
+
 def post_pass_next_step(phase: str, run_dir: Path) -> str | None:
     if phase == "execution":
         return (
@@ -1223,10 +1228,18 @@ def main() -> int:
 
     status = "PASSED" if not gate.gaps else "BLOCKED"
     next_step = post_pass_next_step(args.phase, run_dir) if status == "PASSED" else None
+    view = None
+    if status == "PASSED" and args.phase in VIEW_PHASES:
+        try:
+            view = publish(run_dir)
+        except OSError as exc:
+            print(f"产物视图未更新：{exc}", file=sys.stderr)
     if args.json:
         payload = {"phase": args.phase, "status": status, "gaps": gate.gaps}
         if next_step:
             payload["nextStep"] = next_step
+        if view:
+            payload["view"] = str(view)
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         print(f"[{args.phase}] {status}")
@@ -1237,6 +1250,8 @@ def main() -> int:
             print(summary(doc, [run_dir / ref for ref in reversed(review_artifacts(run_dir, doc))]))
         elif next_step:
             print(next_step)
+        if view:
+            print(f"产物视图：{view}")
     return 0 if status == "PASSED" else 2
 
 

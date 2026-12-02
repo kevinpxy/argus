@@ -4,8 +4,9 @@
 Usage:
   python3 cleanup.py <runDir> [--config <mobile-private.json>] [--device <deviceId>] [--user-consented] [--timeout <s>]
 Stops services in reverse dependency order (iOS network -> device proxy -> mitmdump -> iOS WDA -> Appium Server),
-then removes run-scoped temporary markers/caches (current-case, harness pytest/python caches, stopped tmp/ scratch).
-Preserves all execution evidence, logs (server.log, wda/*.log, proxy.log, *.jsonl), results, reports, and external caches.
+then removes run-scoped temporary markers/caches (current-case, harness pytest/python caches, stopped tmp/ scratch)
+and the videos of passed attempts that evidence/interaction-review.json does not cite.
+Preserves all other execution evidence, logs (server.log, wda/*.log, proxy.log, *.jsonl), results, reports, and external caches.
 Idempotent: running again after cleanup returns CLEANED (exit 0); returns BLOCKED (exit 2) if a service or proxy could not be released.
 """
 import argparse
@@ -95,7 +96,40 @@ def _clean_runtime_files(run_dir: Path) -> tuple[list[str], list[str]]:
         if tmp_root.is_dir() and not any(tmp_root.iterdir()):
             tmp_root.rmdir()
 
+    removed.extend(_drop_passed_videos(run_dir))
     return removed, remaining_tmp
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _drop_passed_videos(run_dir: Path) -> list[str]:
+    raw_path = run_dir / "evidence/appium-results.json"
+    review_path = run_dir / "evidence/interaction-review.json"
+    try:
+        raw = json.loads(raw_path.read_text(encoding="utf-8")) if raw_path.is_file() else {}
+        cited = set(_strings(json.loads(review_path.read_text(encoding="utf-8")))) if review_path.is_file() else set()
+    except (OSError, ValueError):
+        return []
+    removed = []
+    for run in raw.get("runs") or []:
+        for test in run.get("tests") or []:
+            ref = (test.get("evidence") or {}).get("video")
+            if test.get("outcome") != "passed" or not isinstance(ref, str) or ref in cited:
+                continue
+            path = run_dir / ref
+            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(run_dir / "evidence/cases"):
+                path.unlink()
+                removed.append(ref)
+    return removed
 
 
 def _clear_network_caps(run_dir: Path) -> None:
@@ -192,7 +226,7 @@ def cleanup_run(
     if appium_code != 0:
         blocked = True
 
-    # 5. Release run-scoped temporary files and caches (never deletes evidence, logs, results, or reports).
+    # 5. Release run-scoped temporary files, caches and uncited passed-attempt videos.
     removed_files, remaining_tmp = _clean_runtime_files(run_dir)
 
     report = {
