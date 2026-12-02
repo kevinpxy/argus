@@ -51,13 +51,14 @@ run 目录面向机器和门禁，给人看的副本由 `publish_view.py <runDir
   README.md                      # 全部方案与各端入口
   <用例方案>/
     用例-评审版(V版本).xlsx|.xmind|.csv   # 各端共用的唯一用例原稿
-    ios|android|web|api/                # 该端最近一次执行
+    ios|android|web|api/                # 该端最近一次全量执行
       执行结果.xlsx、测试报告.xlsx、report.md
       失败证据/<caseId>/                 # 只含未通过用例的截图、录屏、日志与诊断
-      历史/<北京时间 YYYYMMDD-HHmm>-<runId前8位>/   # 被更新执行替换下的旧结果
+      回归/<北京时间 YYYYMMDD-HHmm>-<runId前8位>/   # 只执行部分用例的回归或定向执行，每次一份
+      历史/<北京时间 YYYYMMDD-HHmm>-<runId前8位>/   # 被更新的全量执行替换下的旧结果
 ```
 
-每端只放最近一次执行，重复执行覆盖同名文件，不再逐次堆积；命名、去重与历史归档以 `publish_view.py` 为准。
+全量与部分执行的判定、命名和归档以 `publish_view.py` 为准。
 
 项目在 Git 工作区中时，setup 询问是否把视图放在 `<项目>/.argus/`（默认是）。该目录自带内容为 `*` 的 `.gitignore`，不进入远程仓库；选否或项目不在 Git 中时，视图在 `projectDir/view`。日志、page source、原始结果等排查文件只留在 run 目录。
 

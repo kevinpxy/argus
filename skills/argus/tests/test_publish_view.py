@@ -22,7 +22,7 @@ class PublishViewTests(unittest.TestCase):
         write(self.run / "argus-model.json", {"sources": {"viewRoot": str(self.view), "suite": "登录"}})
         write(self.run / "manifest.json", {"createdAt": "2026-12-01T08:54:01+00:00",
                                            "scope": {"workflow": {"device": "ios"}}, "platforms": ["mobile"]})
-        write(self.run / "cases" / "cases.json", {"feature": "登录"})
+        write(self.run / "cases" / "cases.json", {"feature": "登录", "cases": [{"id": f"TC-{n}"} for n in (1, 2, 3)]})
         write(self.run / "cases" / "登录 用例(V1).xlsx", "cases")
 
     def tearDown(self):
@@ -39,6 +39,7 @@ class PublishViewTests(unittest.TestCase):
         write(run / "argus-model.json", {"sources": {"viewRoot": str(self.view), "suite": "登录"}})
         write(run / "manifest.json", {"createdAt": created, "scope": {"workflow": {"device": "ios"}}})
         write(run / "cases" / "登录 用例(V1).xlsx", "cases")
+        write(run / "cases" / "cases.json", {"cases": [{"id": f"TC-{n}"} for n in (1, 2, 3)]})
         write(run / "cases" / "results.xlsx", f"internal {verdict}")
         write(run / "20261201-登录-执行结果.xlsx", f"named {verdict}")
         write(run / "report.md", f"report {verdict}")
@@ -65,7 +66,7 @@ class PublishViewTests(unittest.TestCase):
         self.assertEqual([p.name for p in (ios / "失败证据").iterdir()], ["TC-2"])
         self.assertEqual((ios / "失败证据" / "TC-2" / "TC-2-1.md").read_text(), "why")
         readme = (self.view / "README.md").read_text()
-        self.assertIn("最近执行 2026-12-01 16:54（1234abcd），已执行 2/3，通过 1，未通过 1", readme)
+        self.assertIn("最近全量执行 2026-12-01 16:54（1234abcd），已执行 2/3，通过 1，未通过 1", readme)
         self.assertIn("失败证据 1 条", readme)
         self.assertNotIn("历史", readme)
 
@@ -88,13 +89,30 @@ class PublishViewTests(unittest.TestCase):
         old = ios / "历史" / "20261201-1654-1234abcd"
         self.assertEqual((old / "report.md").read_text(), "report failed")
         self.assertTrue((old / "失败证据" / "TC-2").is_dir())
-        self.assertIn("最近执行 2026-12-02 09:27（9999ffff）", (self.view / "README.md").read_text())
+        self.assertIn("最近全量执行 2026-12-02 09:27（9999ffff）", (self.view / "README.md").read_text())
         self.assertIn("历史 1 次", (self.view / "README.md").read_text())
 
     def test_run_without_view_settings_is_left_alone(self):
         write(self.run / "argus-model.json", {"sources": {}})
         self.assertIsNone(publish(self.run))
         self.assertFalse(self.view.exists())
+
+    def test_partial_run_goes_to_regression_and_keeps_full_results_in_place(self):
+        regression = self.run.parent / "5555eeee-run"
+        self.executed(self.run, "2026-12-01T08:54:01+00:00", "failed")
+        self.executed(regression, "2026-12-03T02:05:00+00:00", "passed")
+        write(regression / "results.json", {"results": [{"caseId": "TC-2", "status": "passed"}]})
+        publish(self.run)
+        publish(regression)
+        publish(regression)
+        ios = self.view / "登录" / "ios"
+        self.assertEqual((ios / "report.md").read_text(), "report failed")
+        self.assertFalse((ios / "历史").exists())
+        self.assertEqual([p.name for p in (ios / "回归").iterdir()], ["20261203-1005-5555eeee"])
+        self.assertEqual((ios / "回归" / "20261203-1005-5555eeee" / "report.md").read_text(), "report passed")
+        readme = (self.view / "README.md").read_text()
+        self.assertIn("最近全量执行 2026-12-01 16:54（1234abcd）", readme)
+        self.assertIn("回归 1 次，最近 [20261203-1005-5555eeee](<登录/ios/回归/20261203-1005-5555eeee>)", readme)
 
 
 if __name__ == "__main__":

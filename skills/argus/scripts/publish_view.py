@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""把 run 中给人看的产物同步到产物视图：<视图根>/<方案>/ 放评审版用例，<方案>/<端>/ 放该端最近一次执行的结果。
+"""把 run 中给人看的产物同步到产物视图：<视图根>/<方案>/ 放评审版用例，<方案>/<端>/ 放该端最近一次全量执行的结果。
 
-视图只是副本，可随时删除重建；run 目录保持原样。同一 run 重复同步结果相同；同一端有更新的 run 时，
-旧结果移入 历史/<北京时间>-<runId前8位>/，比当前更旧的 run 直接写入历史。
+视图只是副本，可随时删除重建；run 目录保持原样。同一 run 重复同步结果相同。只执行部分用例的 run（缺陷回归、定向执行）
+写入 回归/<北京时间>-<runId前8位>/，外层全量结果保持不动；同一端有更新的全量 run 时，旧全量结果移入 历史/，
+比当前更旧的全量 run 直接写入历史。
 """
 import json
 import re
@@ -18,7 +19,9 @@ NOT_RUN = {"skipped", "cancelled", "not_run", "notrun"}
 BEIJING = timezone(timedelta(hours=8))
 MARKER = ".run.json"
 HISTORY = "历史"
+REGRESSION = "回归"
 FAILURES = "失败证据"
+KEEP = {HISTORY, REGRESSION, MARKER}
 
 
 def load(path):
@@ -95,13 +98,21 @@ def summary(results):
             "passed": statuses.count("passed"), "unpassed": sum(s in UNPASSED for s in statuses)}
 
 
+def is_partial(run_dir, results):
+    """执行结果没覆盖 cases.json 全部用例时视为部分执行；缺少任一方时按全量处理。"""
+    cases = load(run_dir / "cases" / "cases.json").get("cases") or []
+    case_ids = {str(c["id"]) for c in cases if isinstance(c, dict) and c.get("id")}
+    executed = {str(item.get("caseId")) for item in results}
+    return bool(results and case_ids) and not case_ids <= executed
+
+
 def archive(platform_dir, label):
     """把端目录当前内容（文件与失败证据）移到 历史/<label>/。"""
     target = platform_dir / HISTORY / label
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
     for item in platform_dir.iterdir():
-        if item.name not in {HISTORY, MARKER}:
+        if item.name not in KEEP:
             shutil.move(str(item), target / item.name)
 
 
@@ -154,7 +165,11 @@ def publish(run_dir, view_root=None):
                    "label": f"{moment.strftime('%Y%m%d-%H%M') if moment else 'unknown'}-{run_dir.name[:8]}",
                    **summary(results)}
         previous = load(platform_dir / MARKER)
-        if previous and previous.get("runId") != current["runId"] and \
+        if is_partial(run_dir, results):
+            target = platform_dir / REGRESSION / current["label"]
+            shutil.rmtree(target, ignore_errors=True)
+            written += write_platform(target, run_dir, items, results)
+        elif previous and previous.get("runId") != current["runId"] and \
                 previous.get("createdAt", "") > current["createdAt"]:
             target = platform_dir / HISTORY / current["label"]
             shutil.rmtree(target, ignore_errors=True)
@@ -164,7 +179,7 @@ def publish(run_dir, view_root=None):
                 archive(platform_dir, previous.get("label") or "unknown")
             else:
                 for item in platform_dir.iterdir() if platform_dir.is_dir() else []:
-                    if item.name not in {HISTORY, MARKER}:
+                    if item.name not in KEEP:
                         shutil.rmtree(item) if item.is_dir() else item.unlink()
             written += write_platform(platform_dir, run_dir, items, results)
             (platform_dir / MARKER).write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
@@ -180,7 +195,7 @@ def platform_line(suite, platform):
     marker = load(platform / MARKER)
     reports = [f"[{f.name}](<{suite.name}/{platform.name}/{f.name}>)" for f in files(platform, DELIVERABLES)]
     moment = marker.get("createdAt", "")[:16].replace("T", " ")
-    head = f"最近执行 {moment}（{marker.get('runId', '')[:8]}）" if moment else "最近执行时间未知"
+    head = f"最近全量执行 {moment}（{marker.get('runId', '')[:8]}）" if moment else "暂无全量执行"
     if marker.get("total"):
         head += (f"，已执行 {marker['executed']}/{marker['total']}，通过 {marker['passed']}，"
                  f"未通过 {marker['unpassed']}")
@@ -188,7 +203,11 @@ def platform_line(suite, platform):
     count = len([p for p in failures.iterdir() if p.is_dir()]) if failures.is_dir() else 0
     history = platform / HISTORY
     older = len([p for p in history.iterdir() if p.is_dir()]) if history.is_dir() else 0
+    regression = platform / REGRESSION
+    rounds = sorted(p.name for p in regression.iterdir() if p.is_dir()) if regression.is_dir() else []
     return (f"- {platform.name}：{head}。{'、'.join(reports) or '暂无报告'}；失败证据 {count} 条"
+            + (f"；回归 {len(rounds)} 次，最近 [{rounds[-1]}](<{suite.name}/{platform.name}/{REGRESSION}/{rounds[-1]}>)"
+               if rounds else "")
             + (f"；历史 {older} 次" if older else ""))
 
 
