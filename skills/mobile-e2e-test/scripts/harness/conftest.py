@@ -184,6 +184,28 @@ def mobile_assertions(request, driver):
 
 
 @pytest.fixture
+def measure_typography(request, driver, target):
+    """Measure field font size, line height and screenshot ink height into this case's attempt evidence."""
+    def _measure(fields, **kwargs):
+        records = getattr(request.node, "argus_typography", None)
+        if records is None:
+            records = []
+            request.node.argus_typography = records
+        index = len(records) + 1
+        suffix = "" if index == 1 else f"-{index}"
+        kwargs.setdefault("filename", f"typography{suffix}.json")
+        kwargs.setdefault("screenshot_name", f"typography{suffix}.png")
+        kwargs.setdefault("platform", target.get("platform"))
+        result = mobile_kit.measure_typography(
+            driver, fields, evidence_dir=request.node.argus_dir, **kwargs,
+        )
+        records.append(result)
+        return result
+
+    return _measure
+
+
+@pytest.fixture
 def precondition_ids(request):
     """Record IDs per fixture index from evidence/preconditions/<caseId>.json; a missing receipt blocks the case."""
     case = request.node.get_closest_marker("case").args[0]
@@ -376,6 +398,26 @@ def pytest_runtest_makereport(item, call):
         record.setdefault("evidence", {})["video"] = item.argus_video
     if report.when == "teardown" and getattr(item, "argus_recording_error", None):
         record.setdefault("evidence", {})["videoError"] = item.argus_recording_error
+    typography = getattr(item, "argus_typography", None)
+    if report.when == "call" and typography:
+        files = [os.path.relpath(entry["evidenceFile"], RUN) for entry in typography if entry.get("evidenceFile")]
+        shots = [os.path.relpath(entry["screenshot"], RUN) for entry in typography if entry.get("screenshot")]
+        if files:
+            record.setdefault("evidence", {})["typography"] = files[0] if len(files) == 1 else files
+        if shots:
+            record.setdefault("evidence", {})["typographyScreenshot"] = shots[0] if len(shots) == 1 else shots
+        record["typography"] = [
+            {
+                "field": m["field"],
+                "expectedDp": m["expectedDp"],
+                "lineHeightDp": m["lineHeightDp"],
+                "inkHeightDp": m["inkHeightDp"],
+                "estimatedFontDp": m["estimatedFontDp"],
+                "passed": m["passed"],
+            }
+            for entry in typography
+            for m in entry.get("measurements") or []
+        ]
 
 
 def pytest_sessionfinish(session):

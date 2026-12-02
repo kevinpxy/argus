@@ -90,11 +90,28 @@ def terminate_pids(pids, *, timeout=10.0, check_ready=None):
     return alive, still_ready
 
 
+def android_sdk_error(config, env=None):
+    targets = config.get("targets") if isinstance(config, dict) else None
+    has_android = isinstance(targets, list) and any(
+        isinstance(t, dict) and t.get("platform") == "android" for t in targets
+    )
+    if not has_android:
+        return None
+    environ = os.environ if env is None else env
+    if (environ.get("ANDROID_HOME") or "").strip() or (environ.get("ANDROID_SDK_ROOT") or "").strip():
+        return None
+    return "ANDROID_HOME and ANDROID_SDK_ROOT are both unset for Android target; export Android SDK path before starting Appium"
+
+
 def start(args):
-    url = json.loads(args.config.read_text())["appium"]["serverUrl"]
+    config = json.loads(args.config.read_text())
+    url = config["appium"]["serverUrl"]
     state_path = args.run_dir / STATE
     if ready(url):
         return 0, {"status": "REUSED", "serverUrl": url}
+    sdk_error = android_sdk_error(config)
+    if sdk_error:
+        return 2, {"status": "BLOCKED", "reason": sdk_error}
     if state_path.is_file():
         old = json.loads(state_path.read_text())
         if not pid_alive(old.get("pid")):

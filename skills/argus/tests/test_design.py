@@ -145,6 +145,12 @@ class DesignGateTest(unittest.TestCase):
         doc["codeSurvey"] = {"skipped": "经检索确认为独立新模块，未改动或复用既有行为"}
         write_cases(self.run, doc)
         self.assertEqual(self.design_gaps(), [])
+        doc["codeSurvey"] = {"skipped": phase_gate.DISPLAY_REGRESSION_SKIP}
+        write_cases(self.run, doc)
+        self.assertEqual(self.design_gaps(), [])
+        doc["codeSurvey"] = {"skipped": f"{phase_gate.DISPLAY_REGRESSION_SKIP}（无源码核对）"}
+        write_cases(self.run, doc)
+        self.assertEqual(self.design_gaps(), [])
 
     def test_bypass_script_blocks(self):
         write_cases(self.run)

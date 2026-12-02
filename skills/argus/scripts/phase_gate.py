@@ -27,7 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mobile-e2e-test/sc
 from mobile_kit import mobile_check_gaps
 from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF, CASE_REVIEW_RECEIPT, case_format, load_cases,
                            norm_text, review_artifact_matches, review_artifacts, summary, verify_survey)
-from publish_view import publish
+from publish_view import DISPLAY_REGRESSION_SKIP, publish
 from case_reuse import evaluate_reuse, verify_reused_case_review_receipt
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
@@ -764,8 +764,8 @@ class Gate:
         )
         self.gaps.extend(verify_survey(doc, check_remote_main=not keep_survey_baseline))
         revision = str(((self.manifest or {}).get("source") or {}).get("revision") or "")
-        skipped = str((doc.get("codeSurvey") or {}).get("skipped") or "")
-        if GIT_REVISION.search(revision) and NO_SOURCE_SKIP.search(skipped):
+        skipped = str((doc.get("codeSurvey") or {}).get("skipped") or "").strip()
+        if DISPLAY_REGRESSION_SKIP not in skipped and GIT_REVISION.search(revision) and NO_SOURCE_SKIP.search(skipped):
             self.gaps.append(
                 f"manifest.source.revision 已记录源码基线 {revision}，codeSurvey 不能以「{skipped}」跳过"
             )

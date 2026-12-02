@@ -71,5 +71,6 @@ def test_form(driver, mobile_assertions):
 - **颜色**：设计色值（如 `#1A73E8`）和容差，默认每个 RGB 通道 ±8；截图取样避开抗锯齿边缘。
 - **尺寸换算**：设计稿逻辑像素按设计宽度换算。Android dp = 设计 px × 360 ÷ 设计宽度，iOS pt = 设计 px × 375 ÷ 设计宽度；再按设备密度（`adb shell wm density` / 设备 scale）换算成截图像素，容差 ±1 dp/pt。
 - **基线设备**：选与设计宽度最接近的已授权真机，记录型号、分辨率和密度；其他设备只断言布局关系。
+- **字号测量**：字号、行高与截图墨迹高度使用 `measure_typography` fixture（封装 `mobile_kit.measure_typography`），传入字段名与预期 dp，结果自动写入该用例的 attempt 证据。
 
 截图判断交给 `vision` 子代理，按 [视觉检查](../../argus/references/agents.md#视觉检查) 提供原图或裁剪图与上述数值；业务状态断言仍然必需。

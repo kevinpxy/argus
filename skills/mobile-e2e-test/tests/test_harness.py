@@ -542,6 +542,71 @@ class HarnessTest(unittest.TestCase):
         converted = results.convert(raw)
         self.assertEqual(converted[0]["status"], "failed")
 
+    def test_measure_typography_fixture_writes_attempt_evidence_and_raw_results(self):
+        (self.harness / "tests/conftest.py").write_text(textwrap.dedent('''
+            import struct
+            import zlib
+            import pytest
+
+            def _png():
+                w, h = 200, 100
+                def chunk(kind, data):
+                    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+                raw = bytearray()
+                for y in range(h):
+                    raw.append(0)
+                    for x in range(w):
+                        c = (20, 20, 20) if (20 <= x < 120 and 22 <= y < 58) else (255, 255, 255)
+                        raw.extend(c)
+                ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+                return b"\\x89PNG\\r\\n\\x1a\\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+
+            class Driver:
+                capabilities = {"platformName": "Android", "pixelRatio": 3.0}
+                page_source = "<hierarchy/>"
+                def start_recording_screen(self):
+                    return None
+                def stop_recording_screen(self):
+                    return ""
+                def get_screenshot_as_png(self):
+                    return _png()
+                def get_window_rect(self):
+                    return {"x": 0, "y": 0, "width": 200, "height": 100}
+                def get_log(self, kind):
+                    return []
+
+            @pytest.fixture
+            def driver():
+                return Driver()
+
+            @pytest.fixture
+            def target():
+                return {"platform": "android", "appId": "com.example.app"}
+        '''))
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import pytest
+
+            @pytest.mark.case("C-TYPO")
+            def test_font_size(measure_typography):
+                el = type("El", (), {"rect": {"x": 10, "y": 10, "width": 140, "height": 60}, "text": "相似度"})()
+                res = measure_typography([("相似度", el, 14)])
+                assert res["passed"]
+        '''))
+        result = run("-m", "pytest", "-q", "-p", "no:cacheprovider", cwd=self.harness)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
+        record, = raw["runs"][0]["tests"]
+        self.assertTrue(record["uiDriverUsed"])
+        self.assertEqual(record["outcome"], "passed")
+        self.assertEqual(len(record["typography"]), 1)
+        self.assertEqual(record["typography"][0]["field"], "相似度")
+        self.assertTrue(record["typography"][0]["passed"])
+        ev_file = self.run_dir / record["evidence"]["typography"]
+        ev_shot = self.run_dir / record["evidence"]["typographyScreenshot"]
+        self.assertTrue(ev_file.is_file())
+        self.assertTrue(ev_shot.is_file())
+        self.assertEqual(results.convert(raw)[0]["status"], "passed")
+
     def recording_cases(self, *, start_error=None, stop_error=None, scope="session", fail=False, caps=None,
                         mjpeg=None):
         (self.harness / "tests/conftest.py").write_text(textwrap.dedent(f'''

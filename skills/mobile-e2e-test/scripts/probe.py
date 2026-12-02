@@ -415,7 +415,7 @@ def android(target, shell, aapt, reasons):
         installed = (field(dump, r"versionName=(\S+)"), field(dump, r"versionCode=(\d+)"))
     expected = None
     app_path = local_app_path(target)
-    if app_path:
+    if app_path and Path(app_path).exists():
         if not aapt:
             reasons.append("appPath version unreadable: aapt2 not found")
         else:
@@ -494,7 +494,7 @@ def ios(target, shell, reasons, which=shutil.which):
             installed = (app.get("version"), app.get("bundleVersion"))
     expected = None
     app_path = local_app_path(target)
-    if app_path:
+    if app_path and Path(app_path).exists():
         try:
             expected = bundle_version(artifact_plist(app_path))
         except (OSError, StopIteration, zipfile.BadZipFile, plistlib.InvalidFileException):
@@ -512,20 +512,26 @@ def route_resources(target, proxy):
 
 
 def probe(private, shell, authorized, aapt, *, run_dir=None, require_proxy=False,
-          allow_missing_proxy=False, system_ca=False, which=shutil.which,
-          lan_ip=suggest_lan_ip, free_port=suggest_free_port):
+          allow_missing_proxy=False, system_ca=False, require_app_path=False,
+          which=shutil.which, lan_ip=suggest_lan_ip, free_port=suggest_free_port, env=None):
     targets, routes = [], []
+    environ = os.environ if env is None else env
     for target in private["targets"]:
-        reasons = []
+        reasons, notes = [], []
         app_path = local_app_path(target)
-        if app_path and not Path(app_path).exists():
-            reasons.append("appPath not found; ask the user to provide a local APK/IPA (app repos are read-only, never build or package)")
-            installed = expected = None
-        elif target["platform"] == "android":
+        missing_app_path = bool(app_path and not Path(app_path).exists())
+        if target["platform"] == "android":
             installed, expected = android(target, shell, aapt, reasons)
+            if not (environ.get("ANDROID_HOME") or "").strip() and not (environ.get("ANDROID_SDK_ROOT") or "").strip():
+                notes.append("ANDROID_HOME 和 ANDROID_SDK_ROOT 均未设置，启动 Appium 前需先导出")
         else:
             installed, expected = ios(target, shell, reasons, which)
         online = not any(r.startswith(("device not", "simulator not")) for r in reasons)
+        if missing_app_path:
+            if installed is not None and not require_app_path:
+                notes.append("未使用失效安装包")
+            else:
+                reasons.append("appPath not found; ask the user to provide a local APK/IPA (app repos are read-only, never build or package)")
         if online and installed is None and not any(r.startswith("appPath not found") for r in reasons):
             if app_path:
                 reasons.append("app not installed; installing needs user consent")
@@ -538,10 +544,13 @@ def probe(private, shell, authorized, aapt, *, run_dir=None, require_proxy=False
         if not allowed:
             reasons.append("device use not authorized by user")
         status = "BLOCKED" if reasons else "READY"
-        targets.append({"deviceId": target["deviceId"], "platform": target["platform"],
-                        "virtualDevice": bool(target.get("virtualDevice")), "status": status, "reasons": reasons,
-                        "installedVersion": list(installed) if installed else None,
-                        "appPathVersion": list(expected) if expected else None})
+        entry = {"deviceId": target["deviceId"], "platform": target["platform"],
+                 "virtualDevice": bool(target.get("virtualDevice")), "status": status, "reasons": reasons,
+                 "installedVersion": list(installed) if installed else None,
+                 "appPathVersion": list(expected) if expected else None}
+        if notes:
+            entry["notes"] = notes
+        targets.append(entry)
         routes.append({"id": target["deviceId"], "ready": status == "READY", "authorized": allowed,
                        "resources": route_resources(target, private.get("proxy"))})
     network = probe_network(private, run_dir, shell, aapt, require_proxy=require_proxy,
@@ -580,7 +589,8 @@ def collect_user_actions(targets, network):
     return actions
 
 
-def main(argv=None, shell=shell_run, aapt=FIND, which=shutil.which, lan_ip=suggest_lan_ip, free_port=suggest_free_port):
+def main(argv=None, shell=shell_run, aapt=FIND, which=shutil.which, lan_ip=suggest_lan_ip, free_port=suggest_free_port,
+         env=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("config", type=Path)
     parser.add_argument("run_dir", type=Path)
@@ -590,13 +600,15 @@ def main(argv=None, shell=shell_run, aapt=FIND, which=shutil.which, lan_ip=sugge
                         help="record explicit user decision to skip proxy and keep network cases blocked")
     parser.add_argument("--system-ca", action="store_true",
                         help="confirm mitmproxy CA is installed in Android system store (rooted device)")
+    parser.add_argument("--require-app-path", action="store_true",
+                        help="require appPath to exist even when target appId is already installed on the device")
     args = parser.parse_args(argv)
     private = json.loads(args.config.read_text())
     evidence, inventory = probe(
         private, shell, set(args.authorize), find_aapt() if aapt is FIND else aapt,
         run_dir=args.run_dir, require_proxy=args.require_proxy,
         allow_missing_proxy=args.allow_missing_proxy, system_ca=args.system_ca,
-        which=which, lan_ip=lan_ip, free_port=free_port,
+        require_app_path=args.require_app_path, which=which, lan_ip=lan_ip, free_port=free_port, env=env,
     )
     write_json_atomic(args.run_dir / "evidence/probe.json", evidence)
     write_json_atomic(args.run_dir / "evidence/mobile-inventory.json", inventory)
@@ -607,7 +619,8 @@ def main(argv=None, shell=shell_run, aapt=FIND, which=shutil.which, lan_ip=sugge
         "status": "READY" if ready else "BLOCKED",
         "probeEvidence": "evidence/probe.json",
         "inventory": "evidence/mobile-inventory.json",
-        "targets": [{k: t[k] for k in ("deviceId", "status", "reasons")} for t in evidence["targets"]],
+        "targets": [{k: t[k] for k in ("deviceId", "status", "reasons", "notes") if k != "notes" or t.get("notes")}
+                    for t in evidence["targets"]],
         "network": {k: network[k] for k in ("status", "cases", "reasons", "mitmdump", "suggestedProxy") if k in network},
         "readOnlyBoundary": READ_ONLY_BOUNDARY,
     }

@@ -5,14 +5,20 @@ capabilities, list collection) are unit-tested without a device.
 """
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
+import io
+import json
 import math
+import os
 import re
 from contextlib import contextmanager, ExitStack
 import shutil
+import struct
 import subprocess
+import tempfile
 from threading import Event
 import time
 from pathlib import Path
+import zlib
 
 # Strategy order: stable accessibility/resource IDs first, platform-native queries next, XPath last.
 STRATEGIES = (
@@ -320,6 +326,374 @@ class MobileAssertions:
 
     def aligned(self, index, elements, *, edge="center_y", tolerance=2):
         return self._record(index, "aligned", rects=[_rect(e) for e in elements], edge=edge, tolerance=tolerance)
+
+
+CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+DEFAULT_CJK_INK_SCALE = 0.86
+DEFAULT_ASCII_INK_SCALE = 0.72
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+
+
+def _paeth(a, b, c):
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    return b if pb <= pc else c
+
+
+def _unfilter_scanline(ftype, raw, prev, bpp):
+    out = bytearray(len(raw))
+    if ftype == 0:
+        out[:] = raw
+    elif ftype == 1:
+        for i, byte in enumerate(raw):
+            out[i] = (byte + (out[i - bpp] if i >= bpp else 0)) & 0xFF
+    elif ftype == 2:
+        for i, byte in enumerate(raw):
+            out[i] = (byte + prev[i]) & 0xFF
+    elif ftype == 3:
+        for i, byte in enumerate(raw):
+            left = out[i - bpp] if i >= bpp else 0
+            out[i] = (byte + ((left + prev[i]) >> 1)) & 0xFF
+    elif ftype == 4:
+        for i, byte in enumerate(raw):
+            left = out[i - bpp] if i >= bpp else 0
+            up = prev[i]
+            up_left = prev[i - bpp] if i >= bpp else 0
+            out[i] = (byte + _paeth(left, up, up_left)) & 0xFF
+    else:
+        raise ValueError(f"unsupported PNG filter type: {ftype}")
+    return out
+
+
+def _row_slice_rgb(row, color_type, palette, x0, x1):
+    out = bytearray((x1 - x0) * 3)
+    if color_type == 2:
+        out[:] = row[x0 * 3:x1 * 3]
+    elif color_type == 6:
+        for i, x in enumerate(range(x0, x1)):
+            base = x * 4
+            out[i * 3:i * 3 + 3] = row[base:base + 3]
+    elif color_type == 0:
+        for i, x in enumerate(range(x0, x1)):
+            v = row[x]
+            out[i * 3:i * 3 + 3] = (v, v, v)
+    elif color_type == 4:
+        for i, x in enumerate(range(x0, x1)):
+            v = row[x * 2]
+            out[i * 3:i * 3 + 3] = (v, v, v)
+    elif color_type == 3:
+        for i, x in enumerate(range(x0, x1)):
+            base = row[x] * 3
+            out[i * 3:i * 3 + 3] = palette[base:base + 3]
+    else:
+        raise ValueError(f"unsupported PNG color type: {color_type}")
+    return bytes(out)
+
+
+def _decode_png_boxes(png_bytes, boxes):
+    """Return ((img_w, img_h), [(box_w, box_h, rgb_bytes), ...]) for clamped pixel boxes."""
+    if not isinstance(png_bytes, (bytes, bytearray)) or not png_bytes.startswith(PNG_SIGNATURE):
+        raise ValueError("invalid PNG screenshot data")
+    try:
+        from PIL import Image  # optional fast path
+    except ImportError:
+        Image = None
+    if Image is not None:
+        with Image.open(io.BytesIO(png_bytes)) as img:
+            width, height = img.size
+            rgb = img.convert("RGB")
+            crops = []
+            for x0, y0, x1, y1 in boxes:
+                cx0, cy0 = max(0, min(width, x0)), max(0, min(height, y0))
+                cx1, cy1 = max(cx0, min(width, x1)), max(cy0, min(height, y1))
+                crops.append((cx1 - cx0, cy1 - cy0, rgb.crop((cx0, cy0, cx1, cy1)).tobytes() if cx1 > cx0 and cy1 > cy0 else b""))
+            return (width, height), crops
+
+    pos = len(PNG_SIGNATURE)
+    width = height = bit_depth = color_type = interlace = None
+    palette = b""
+    idat = bytearray()
+    while pos + 8 <= len(png_bytes):
+        length, kind = struct.unpack(">I4s", png_bytes[pos:pos + 8])
+        data = png_bytes[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if kind == b"IHDR":
+            width, height, bit_depth, color_type, comp, flt, interlace = struct.unpack(">IIBBBBB", data)
+            if bit_depth != 8 or comp != 0 or flt != 0 or interlace != 0:
+                raise ValueError(f"unsupported PNG format: depth={bit_depth} interlace={interlace}")
+        elif kind == b"PLTE":
+            palette = data
+        elif kind == b"IDAT":
+            idat.extend(data)
+        elif kind == b"IEND":
+            break
+    if width is None or height is None:
+        raise ValueError("PNG missing IHDR")
+    bpp = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(color_type)
+    if bpp is None:
+        raise ValueError(f"unsupported PNG color type: {color_type}")
+    clamped = []
+    for x0, y0, x1, y1 in boxes:
+        cx0, cy0 = max(0, min(width, x0)), max(0, min(height, y0))
+        cx1, cy1 = max(cx0, min(width, x1)), max(cy0, min(height, y1))
+        clamped.append((cx0, cy0, cx1, cy1))
+    max_y = max((cy1 for _, _, _, cy1 in clamped), default=0)
+    buffers = [bytearray() for _ in clamped]
+    if max_y > 0:
+        stride = width * bpp
+        raw_stream = zlib.decompress(bytes(idat))
+        prev = bytearray(stride)
+        offset = 0
+        for y in range(max_y):
+            ftype = raw_stream[offset]
+            scanline = raw_stream[offset + 1:offset + 1 + stride]
+            offset += 1 + stride
+            row = _unfilter_scanline(ftype, scanline, prev, bpp)
+            prev = row
+            for idx, (cx0, cy0, cx1, cy1) in enumerate(clamped):
+                if cy0 <= y < cy1 and cx1 > cx0:
+                    buffers[idx].extend(_row_slice_rgb(row, color_type, palette, cx0, cx1))
+    crops = [(cx1 - cx0, cy1 - cy0, bytes(buf)) for (cx0, cy0, cx1, cy1), buf in zip(clamped, buffers)]
+    return (width, height), crops
+
+
+def _median_channel(values):
+    ordered = sorted(values)
+    return ordered[len(ordered) // 2]
+
+
+def _measure_box_ink(box_w, box_h, rgb_bytes, *, bg_threshold=28):
+    """Estimate background RGB from box edges and measure vertical ink span in pixels."""
+    if box_w <= 0 or box_h <= 0 or len(rgb_bytes) < box_w * box_h * 3:
+        return {"backgroundRgb": [0, 0, 0], "inkHeightPx": 0, "inkBoundsPx": None}
+    rs, gs, bs = [], [], []
+    for x in range(box_w):
+        for y in (0, box_h - 1):
+            idx = (y * box_w + x) * 3
+            rs.append(rgb_bytes[idx])
+            gs.append(rgb_bytes[idx + 1])
+            bs.append(rgb_bytes[idx + 2])
+    for y in range(1, box_h - 1):
+        for x in (0, box_w - 1):
+            idx = (y * box_w + x) * 3
+            rs.append(rgb_bytes[idx])
+            gs.append(rgb_bytes[idx + 1])
+            bs.append(rgb_bytes[idx + 2])
+    bg_r, bg_g, bg_b = _median_channel(rs), _median_channel(gs), _median_channel(bs)
+    top = bottom = None
+    row_bytes = box_w * 3
+    for y in range(box_h):
+        base = y * row_bytes
+        for x in range(box_w):
+            idx = base + x * 3
+            if (abs(rgb_bytes[idx] - bg_r) >= bg_threshold
+                    or abs(rgb_bytes[idx + 1] - bg_g) >= bg_threshold
+                    or abs(rgb_bytes[idx + 2] - bg_b) >= bg_threshold):
+                if top is None:
+                    top = y
+                bottom = y
+                break
+    ink_px = (bottom - top + 1) if top is not None else 0
+    return {
+        "backgroundRgb": [bg_r, bg_g, bg_b],
+        "inkHeightPx": ink_px,
+        "inkBoundsPx": {"top": top, "bottom": bottom} if top is not None else None,
+    }
+
+
+def _resolve_density(driver, coord_scale, *, platform=None, density=None):
+    if density is not None:
+        if type(density) not in (int, float) or not math.isfinite(density) or density <= 0:
+            raise ValueError("density must be a finite positive number")
+        return float(density)
+    caps = getattr(driver, "capabilities", None) or {}
+    plat = (platform or str(caps.get("platformName") or "")).lower()
+    if plat == "ios":
+        return float(coord_scale)
+    pixel_ratio = caps.get("pixelRatio") or caps.get("appium:pixelRatio")
+    if isinstance(pixel_ratio, (int, float)) and math.isfinite(pixel_ratio) and pixel_ratio > 0:
+        return float(pixel_ratio)
+    dpi = caps.get("deviceScreenDensity") or caps.get("appium:deviceScreenDensity")
+    if isinstance(dpi, (int, float)) and math.isfinite(dpi) and dpi > 0:
+        return round(float(dpi) / 160.0, 4)
+    getter = getattr(driver, "get_display_density", None)
+    if callable(getter):
+        try:
+            dpi = getter()
+            if isinstance(dpi, (int, float)) and math.isfinite(dpi) and dpi > 0:
+                return round(float(dpi) / 160.0, 4)
+        except Exception:
+            pass
+    udid = caps.get("udid") or caps.get("appium:udid")
+    if plat == "android" and isinstance(udid, str) and udid.strip():
+        try:
+            out = subprocess.check_output(
+                ["adb", "-s", udid, "shell", "wm", "density"], text=True, timeout=5,
+            )
+            match = re.search(r"Override density:\s*(\d+)", out) or re.search(r"Physical density:\s*(\d+)", out)
+            if match:
+                return round(int(match.group(1)) / 160.0, 4)
+        except (subprocess.SubprocessError, OSError):
+            pass
+    return float(coord_scale)
+
+
+def _normalize_typography_fields(fields):
+    if isinstance(fields, dict):
+        return [fields]
+    if (isinstance(fields, tuple) and len(fields) in (3, 4)
+            and isinstance(fields[0], str) and type(fields[2]) in (int, float)):
+        item = {"field": fields[0], "element": fields[1], "expectedDp": fields[2]}
+        if len(fields) == 4:
+            item["expectedLineHeightDp"] = fields[3]
+        return [item]
+    items = []
+    for entry in fields:
+        if isinstance(entry, dict):
+            items.append(entry)
+        elif isinstance(entry, (tuple, list)) and len(entry) in (3, 4):
+            item = {"field": entry[0], "element": entry[1], "expectedDp": entry[2]}
+            if len(entry) == 4:
+                item["expectedLineHeightDp"] = entry[3]
+            items.append(item)
+        else:
+            raise ValueError("each typography field must be (field, element, expected_dp) or a spec dict")
+    if not items:
+        raise ValueError("fields cannot be empty")
+    return items
+
+
+def _write_bytes_atomic(path, content):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent)
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(content)
+    os.replace(tmp, path)
+
+
+def measure_typography(driver, fields, *, evidence_dir=None, platform=None, density=None,
+                       tolerance_dp=1.0, bg_threshold=28, ink_scale=None,
+                       filename="typography.json", screenshot_name="typography.png"):
+    """Measure element line height, screenshot ink height and estimated font size (dp/pt) for one or more fields.
+
+    fields: (field_name, element_or_locator_or_rect, expected_dp[, expected_line_height_dp]), a spec dict,
+    or a sequence of them. When evidence_dir is provided, saves the screenshot and JSON report there.
+    """
+    if type(tolerance_dp) not in (int, float) or not math.isfinite(tolerance_dp) or tolerance_dp < 0:
+        raise ValueError("tolerance_dp must be finite and nonnegative")
+    specs = _normalize_typography_fields(fields)
+    resolved = []
+    for spec in specs:
+        field_name = spec.get("field")
+        expected_dp = spec.get("expectedDp")
+        if not isinstance(field_name, str) or not field_name.strip():
+            raise ValueError("field name must be non-empty text")
+        if type(expected_dp) not in (int, float) or not math.isfinite(expected_dp) or expected_dp <= 0:
+            raise ValueError(f"{field_name}: expectedDp must be a finite positive number")
+        target = spec.get("element")
+        if target is None and "locator" in spec:
+            target = locate(driver, spec["locator"])
+        elif isinstance(target, dict) and set(target) <= {name for name, _ in STRATEGIES}:
+            target = locate(driver, target)
+        elif target is None and "rect" in spec:
+            target = spec["rect"]
+        rect = _rect(target)
+        sample_text = spec.get("text")
+        if sample_text is None and not isinstance(target, dict):
+            try:
+                sample_text = getattr(target, "text", None)
+            except Exception:
+                sample_text = None
+        resolved.append((field_name.strip(), spec, rect, sample_text))
+
+    png_bytes = driver.get_screenshot_as_png()
+    window = driver.get_window_rect()
+    win_w = window["width"] if isinstance(window, dict) and window.get("width") else 0
+
+    # First pass needs image width to map element rect coords to screenshot pixels; read IHDR fast.
+    if not isinstance(png_bytes, (bytes, bytearray)) or len(png_bytes) < 24 or not png_bytes.startswith(PNG_SIGNATURE):
+        raise ValueError("invalid PNG screenshot data")
+    img_w, img_h = struct.unpack(">II", png_bytes[16:24])
+    coord_scale = round(img_w / win_w, 4) if win_w > 0 else 1.0
+    px_per_dp = _resolve_density(driver, coord_scale, platform=platform, density=density)
+
+    boxes = []
+    for _, _, rect, _ in resolved:
+        x0 = int(round(rect["x"] * coord_scale))
+        y0 = int(round(rect["y"] * coord_scale))
+        x1 = int(round((rect["x"] + rect["width"]) * coord_scale))
+        y1 = int(round((rect["y"] + rect["height"]) * coord_scale))
+        boxes.append((x0, y0, x1, y1))
+
+    (decoded_w, decoded_h), crops = _decode_png_boxes(png_bytes, boxes)
+    measurements = []
+    for (field_name, spec, rect, sample_text), (box_w, box_h, rgb_bytes) in zip(resolved, crops):
+        expected_dp = float(spec["expectedDp"])
+        field_tol = float(spec.get("toleranceDp", tolerance_dp))
+        expected_lh = spec.get("expectedLineHeightDp")
+        if expected_lh is not None and (type(expected_lh) not in (int, float)
+                                        or not math.isfinite(expected_lh) or expected_lh <= 0):
+            raise ValueError(f"{field_name}: expectedLineHeightDp must be a finite positive number")
+        scale_override = spec.get("inkScale", ink_scale)
+        if scale_override is not None:
+            if type(scale_override) not in (int, float) or not math.isfinite(scale_override) or scale_override <= 0:
+                raise ValueError(f"{field_name}: inkScale must be a finite positive number")
+            ratio = float(scale_override)
+        elif isinstance(sample_text, str) and sample_text.strip() and not CJK_RE.search(sample_text):
+            ratio = DEFAULT_ASCII_INK_SCALE
+        else:
+            ratio = DEFAULT_CJK_INK_SCALE
+        ink = _measure_box_ink(box_w, box_h, rgb_bytes, bg_threshold=bg_threshold)
+        box_height_px = round(rect["height"] * coord_scale, 2)
+        line_height_dp = round(box_height_px / px_per_dp, 2)
+        ink_height_px = ink["inkHeightPx"]
+        ink_height_dp = round(ink_height_px / px_per_dp, 2)
+        estimated_font_dp = round(ink_height_dp / ratio, 2) if ink_height_px > 0 else 0.0
+        ink_pass = ink_height_px > 0 and abs(estimated_font_dp - expected_dp) <= field_tol
+        if expected_lh is not None:
+            line_height_pass = abs(line_height_dp - float(expected_lh)) <= field_tol
+        else:
+            line_height_pass = (expected_dp - field_tol) <= line_height_dp <= (expected_dp * 1.85 + field_tol)
+        measurements.append({
+            "field": field_name,
+            "expectedDp": expected_dp,
+            "toleranceDp": field_tol,
+            "expectedLineHeightDp": float(expected_lh) if expected_lh is not None else None,
+            "rect": rect,
+            "boxHeightPx": box_height_px,
+            "lineHeightDp": line_height_dp,
+            "inkHeightPx": ink_height_px,
+            "inkHeightDp": ink_height_dp,
+            "inkBoundsPx": ink["inkBoundsPx"],
+            "inkScale": ratio,
+            "estimatedFontDp": estimated_font_dp,
+            "fontDeltaDp": round(estimated_font_dp - expected_dp, 2),
+            "backgroundRgb": ink["backgroundRgb"],
+            "inkPass": ink_pass,
+            "lineHeightPass": line_height_pass,
+            "passed": ink_pass and line_height_pass,
+        })
+
+    result = {
+        "schemaVersion": 1,
+        "density": px_per_dp,
+        "coordScale": coord_scale,
+        "imageSize": {"width": decoded_w, "height": decoded_h},
+        "passed": all(m["passed"] for m in measurements),
+        "measurements": measurements,
+    }
+    if evidence_dir is not None:
+        ev_dir = Path(evidence_dir)
+        shot_path = ev_dir / screenshot_name
+        json_path = ev_dir / filename
+        _write_bytes_atomic(shot_path, bytes(png_bytes))
+        result["screenshot"] = str(shot_path)
+        result["evidenceFile"] = str(json_path)
+        _write_bytes_atomic(json_path, (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    return result
 
 
 def edge_inputs(base, max_length):

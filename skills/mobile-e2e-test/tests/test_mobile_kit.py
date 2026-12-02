@@ -595,5 +595,138 @@ class ClipboardAndPasteTest(unittest.TestCase):
         ])
 
 
+def _make_png(width, height, bg, rects, *, color_type=6, filter_type=0):
+    """Build a minimal 8-bit PNG (RGB or RGBA) with solid ink rectangles for typography unit tests."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    bpp = 4 if color_type == 6 else 3
+    pixels = []
+    for y in range(height):
+        row = bytearray()
+        for x in range(width):
+            color = bg
+            for rx0, ry0, rx1, ry1, fg in rects:
+                if rx0 <= x < rx1 and ry0 <= y < ry1:
+                    color = fg
+            row.extend(color[:bpp])
+        pixels.append(row)
+
+    raw = bytearray()
+    prev = bytearray(width * bpp)
+    for row in pixels:
+        raw.append(filter_type)
+        if filter_type == 0:
+            raw.extend(row)
+        elif filter_type == 1:
+            for i, val in enumerate(row):
+                left = row[i - bpp] if i >= bpp else 0
+                raw.append((val - left) & 0xFF)
+        elif filter_type == 2:
+            for i, val in enumerate(row):
+                raw.append((val - prev[i]) & 0xFF)
+        elif filter_type == 3:
+            for i, val in enumerate(row):
+                left = row[i - bpp] if i >= bpp else 0
+                raw.append((val - ((left + prev[i]) >> 1)) & 0xFF)
+        elif filter_type == 4:
+            for i, val in enumerate(row):
+                left = row[i - bpp] if i >= bpp else 0
+                up = prev[i]
+                up_left = prev[i - bpp] if i >= bpp else 0
+                raw.append((val - mobile_kit._paeth(left, up, up_left)) & 0xFF)
+        prev = row
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
+    return (mobile_kit.PNG_SIGNATURE
+            + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(bytes(raw)))
+            + chunk(b"IEND", b""))
+
+
+class TypographyMeasurementTest(unittest.TestCase):
+    def _driver(self, png, *, win_w, win_h, caps=None):
+        return type("Driver", (), {
+            "capabilities": caps or {},
+            "get_screenshot_as_png": lambda self: png,
+            "get_window_rect": lambda self: {"x": 0, "y": 0, "width": win_w, "height": win_h},
+        })()
+
+    def _el(self, x, y, w, h, text=""):
+        return type("El", (), {"rect": {"x": x, "y": y, "width": w, "height": h}, "text": text})()
+
+    def test_measures_three_android_fields_and_writes_attempt_evidence_without_customer_text(self):
+        # Android @3x (pixelRatio=3.0): 14dp CJK ink ≈ 12dp = 36px, 14dp ASCII ink ≈ 10dp = 30px;
+        # line height = 20dp = 60px. 16dp CJK ink ≈ 14dp = 42px (fails 14dp ±1dp).
+        white = (255, 255, 255, 255)
+        ink = (30, 30, 30, 255)
+        png = _make_png(
+            300, 260, white,
+            [
+                (20, 22, 140, 58, ink),    # 36px ink -> 12dp / 0.86 = 13.95dp (PASS 14dp)
+                (20, 92, 120, 128, ink),   # 36px ink -> 12dp / 0.86 = 13.95dp (PASS 14dp)
+                (20, 165, 100, 195, ink),  # 30px ink -> 10dp / 0.72 = 13.89dp (PASS 14dp ASCII)
+            ],
+            color_type=6, filter_type=4,
+        )
+        driver = self._driver(png, win_w=300, win_h=260, caps={"platformName": "Android", "pixelRatio": 3.0})
+        fields = [
+            ("客户名称", self._el(10, 10, 150, 60, "保密客户甲"), 14),
+            ("负责人", self._el(10, 80, 150, 60, "张三"), 14),
+            ("相似度", self._el(10, 150, 120, 60, "85%"), 14),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            res = mobile_kit.measure_typography(driver, fields, evidence_dir=tmp)
+            self.assertTrue(res["passed"], res)
+            self.assertEqual([m["field"] for m in res["measurements"]], ["客户名称", "负责人", "相似度"])
+            self.assertEqual(res["measurements"][0]["lineHeightDp"], 20.0)
+            self.assertEqual(res["measurements"][0]["inkHeightPx"], 36)
+            self.assertAlmostEqual(res["measurements"][0]["estimatedFontDp"], 13.95, places=2)
+            self.assertEqual(res["measurements"][2]["inkHeightPx"], 30)
+            self.assertAlmostEqual(res["measurements"][2]["estimatedFontDp"], 13.89, places=2)
+            ev_json = Path(res["evidenceFile"]).read_text(encoding="utf-8")
+            self.assertNotIn("保密客户甲", ev_json)
+            self.assertTrue(Path(res["screenshot"]).is_file())
+
+    def test_detects_16dp_regression_against_14dp_expectation_and_supports_all_png_filters(self):
+        white = (255, 255, 255)
+        ink = (20, 20, 20)
+        for ftype in (0, 1, 2, 3, 4):
+            with self.subTest(filter_type=ftype):
+                # 16dp CJK @3x -> ink 42px (14dp / 0.86 = 16.28dp > 15dp -> FAIL)
+                png = _make_png(200, 100, white, [(20, 15, 120, 57, ink)], color_type=2, filter_type=ftype)
+                driver = self._driver(png, win_w=200, win_h=100, caps={"platformName": "Android", "pixelRatio": 3.0})
+                res = mobile_kit.measure_typography(driver, ("负责人", self._el(10, 5, 140, 72, "李四"), 14))
+                self.assertFalse(res["passed"])
+                m = res["measurements"][0]
+                self.assertEqual(m["inkHeightPx"], 42)
+                self.assertFalse(m["inkPass"])
+                self.assertGreater(m["estimatedFontDp"], 15.0)
+
+    def test_ios_logical_point_coordinates_scale_to_screenshot_pixels(self):
+        white = (255, 255, 255, 255)
+        ink = (0, 0, 0, 255)
+        # Window 100x100pt, screenshot 300x300px (@3x): element rect (10,10,60,20)pt -> (30,30,180,60)px
+        png = _make_png(300, 300, white, [(40, 42, 160, 78, ink)], color_type=6, filter_type=1)
+        driver = self._driver(png, win_w=100, win_h=100, caps={"platformName": "iOS"})
+        res = mobile_kit.measure_typography(driver, ("相似度", self._el(10, 10, 60, 20, "中文"), 14))
+        self.assertTrue(res["passed"], res)
+        self.assertEqual((res["coordScale"], res["density"]), (3.0, 3.0))
+        self.assertEqual(res["measurements"][0]["lineHeightDp"], 20.0)
+        self.assertEqual(res["measurements"][0]["inkHeightPx"], 36)
+
+    def test_invalid_inputs_are_rejected(self):
+        driver = self._driver(b"not-a-png", win_w=100, win_h=100)
+        with self.assertRaises(ValueError):
+            mobile_kit.measure_typography(driver, [])
+        with self.assertRaises(ValueError):
+            mobile_kit.measure_typography(driver, ("x", self._el(0, 0, 10, 10), 0))
+        with self.assertRaises(ValueError):
+            mobile_kit.measure_typography(driver, ("x", self._el(0, 0, 10, 10), 14))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -182,6 +182,9 @@ def test_code_survey_must_record_findings_or_skip_reason():
     assert errors == [] and any('仅引用 1 个文件' in w for w in warnings)
     data['codeSurvey'] = {'skipped': '纯新功能，不改动既有行为'}
     assert lint(data) == ([], [])
+    data['codeSurvey'] = {'skipped': '展示回归，预期来自缺陷说明'}
+    assert lint(data) == ([], [])
+    assert cases_tool.verify_survey(data) == []
 
 
 def test_verify_survey_requires_baseline_files_and_symbols_to_exist(tmp_path):

@@ -318,9 +318,13 @@ class ProbeTest(unittest.TestCase):
         self.android["appPath"] = str(self.root / "missing.apk")
         config = self.root / "mobile-private-missing.json"
         config.write_text(json.dumps(self.private))
+
+        # When appId is NOT installed on the device, missing appPath blocks with read-only boundary.
+        uninstalled_shell = self.shell({("adb", "-s", "A1", "shell", "dumpsys", "package"): (0, "Packages:\n")})
         buf = io.StringIO()
         with redirect_stdout(buf):
-            code = probe.main([str(config), str(run), "--authorize", "A1"], shell=self.shell(), aapt="aapt2")
+            code = probe.main([str(config), str(run), "--authorize", "A1"], shell=uninstalled_shell, aapt="aapt2",
+                              env={"ANDROID_HOME": "/sdk"})
         self.assertEqual(code, 2)
         payload = json.loads(buf.getvalue())
         self.assertEqual(payload["readOnlyBoundary"], {
@@ -330,6 +334,37 @@ class ProbeTest(unittest.TestCase):
         })
         self.assertTrue(any("never build or package" in r for r in payload["targets"][0]["reasons"]))
         self.assertTrue(any("ask the user to provide a valid local APK/IPA path" in a for a in payload["userActionRequired"]))
+
+        # When appId IS already installed, missing appPath stays READY and records 「未使用失效安装包」.
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = probe.main([str(config), str(run), "--authorize", "A1"], shell=self.shell(), aapt="aapt2",
+                              env={"ANDROID_HOME": "/sdk"})
+        self.assertEqual(code, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertEqual(payload["status"], "READY")
+        self.assertIn("未使用失效安装包", payload["targets"][0]["notes"])
+        ev = json.loads((run / "evidence/probe.json").read_text())
+        self.assertEqual(ev["targets"][0]["installedVersion"], ["1.2.0", "12"])
+        self.assertIsNone(ev["targets"][0]["appPathVersion"])
+        self.assertIn("未使用失效安装包", ev["targets"][0]["notes"])
+
+        # When --require-app-path is set (installing a new package), missing appPath still blocks.
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = probe.main([str(config), str(run), "--authorize", "A1", "--require-app-path"],
+                              shell=self.shell(), aapt="aapt2", env={"ANDROID_HOME": "/sdk"})
+        self.assertEqual(code, 2)
+        payload = json.loads(buf.getvalue())
+        self.assertTrue(any("appPath not found" in r for r in payload["targets"][0]["reasons"]))
+
+        # Android target without ANDROID_HOME or ANDROID_SDK_ROOT surfaces a note during probe.
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = probe.main([str(config), str(run), "--authorize", "A1"], shell=self.shell(), aapt="aapt2", env={})
+        self.assertEqual(code, 0)
+        payload = json.loads(buf.getvalue())
+        self.assertTrue(any("ANDROID_HOME" in n for n in payload["targets"][0]["notes"]))
 
     def test_apk_tls_block_instructs_asking_user_never_rebuilding(self):
         shell = FakeShell({

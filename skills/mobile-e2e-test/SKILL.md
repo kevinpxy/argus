@@ -11,7 +11,7 @@ description: Executes supplied cases or an Argus baseline on authorized local An
 
 ## 1. 确定 App 与测试范围
 
-直接调用时按 [工作流组合](../argus/references/workflows.md) 补齐前置：已验证的 run 直接复用，外部提供的用例经 [外部用例接入](../prd-to-cases/references/existing-cases.md) 规范化并按需完成 setup。设计和人工评审先于探索与脚本生成，发现结果发布先于执行；完整 PRD 工作流保持不变。只请求探针时按 [页面探针](#页面探针) 的较窄边界执行。
+直接调用时按 [工作流组合](../argus/references/workflows.md) 补齐前置：已验证的 run 直接复用，外部提供的用例经 [外部用例接入](../prd-to-cases/references/existing-cases.md) 规范化并按需完成 setup。设计和人工评审先于探索与脚本生成，发现结果发布先于执行；完整 PRD 工作流保持不变。有明确可观察展示预期的真机缺陷复测走 [展示类缺陷回归](../argus/references/regression.md#展示类缺陷回归)。只请求探针时按 [页面探针](#页面探针) 的较窄边界执行。
 
 - 确定授权的 App，阅读 PRD 和已有业务规则。源码和项目路径可选；没有仓库时，设备与 App 证据即可。
 - 脚本、依赖和输出只写仓库外私有 run 目录；App 仓库只读、供包与缺项询问边界见 [文件与状态](../argus/references/contracts.md#文件与状态)。

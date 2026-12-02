@@ -118,6 +118,60 @@ class ValidateConfigTest(unittest.TestCase):
                                 capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, "mobile config valid"))
 
+    def test_missing_app_path_uses_installed_app_unless_install_required(self):
+        import io
+        from contextlib import redirect_stdout
+
+        missing = self.config(self.android(appPath=str(self.root / "missing.apk")))
+        self.path.write_text(json.dumps(missing))
+        self.path.chmod(0o600)
+
+        found, notes = validate_config.inspect(self.path, installed_checker=lambda t: True)
+        self.assertEqual(found, [])
+        self.assertEqual(notes, ["targets[0].appPath: 未使用失效安装包"])
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = validate_config.main([str(self.path)], installed_checker=lambda t: True)
+        self.assertEqual(code, 0)
+        self.assertIn("mobile config valid", buf.getvalue())
+        self.assertIn("未使用失效安装包", buf.getvalue())
+
+        found_req, notes_req = validate_config.inspect(
+            self.path, installed_checker=lambda t: True, require_app_path=True,
+        )
+        self.assertEqual(found_req, ["targets[0].appPath: file not found"])
+        self.assertEqual(notes_req, [])
+
+        found_absent, _ = validate_config.inspect(self.path, installed_checker=lambda t: False)
+        self.assertEqual(found_absent, ["targets[0].appPath: file not found"])
+
+    def test_app_installed_on_device_checks_android_and_ios(self):
+        android_target = self.android(deviceId="A1", appId="com.example.app")
+        installed_shell = lambda cmd: (
+            (0, "List of devices attached\nA1\tdevice\n")
+            if cmd[:2] == ["adb", "devices"]
+            else (0, "Packages:\n  Package [com.example.app]\n    versionCode=39\n    versionName=1.1.0\n")
+        )
+        absent_shell = lambda cmd: (
+            (0, "List of devices attached\nA1\tdevice\n")
+            if cmd[:2] == ["adb", "devices"]
+            else (0, "Packages:\n")
+        )
+        self.assertTrue(validate_config.app_installed_on_device(android_target, shell=installed_shell))
+        self.assertFalse(validate_config.app_installed_on_device(android_target, shell=absent_shell))
+
+        ios_target = self.prebuilt(deviceId="U1", appId="com.example.ios")
+        ios_shell = lambda cmd: (
+            (0, json.dumps({"deviceList": ["U1"]}))
+            if cmd[:2] == ["ios", "list"]
+            else (0, json.dumps([
+                {"CFBundleIdentifier": "com.example.ios", "CFBundleShortVersionString": "1.1.0", "CFBundleVersion": "39"},
+                {"CFBundleIdentifier": ios_target["prebuiltWDABundleId"], "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1"},
+            ]))
+        )
+        self.assertTrue(validate_config.app_installed_on_device(ios_target, shell=ios_shell, which=lambda n: "/bin/" + n))
+
 
 if __name__ == "__main__":
     unittest.main()
