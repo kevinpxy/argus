@@ -42,14 +42,14 @@ AI 参与软件验收时，常见痛点是跳过需求追溯、凭空猜测页�
 适用于 Cursor、Codex、Claude Code、Antigravity、Grok、pi 等兼容 [Agent Skills](https://agentskills.io/) 的宿主：
 
 ```bash
-npx skills add kevinqpeng/argus
+npx skills add kevinpxy/argus
 ```
 
 完整测试流程的技能通过相对路径引用彼此，建议安装在同一个技能目录；仅需整理需求时可单独安装 `prd-rewrite`。查看可安装列表或按宿主全局安装：
 
 ```bash
-npx skills add kevinqpeng/argus --list
-npx skills add kevinqpeng/argus --agent grok -g
+npx skills add kevinpxy/argus --list
+npx skills add kevinpxy/argus --agent grok -g
 ```
 
 ### 2. 使用插件或包安装
@@ -58,10 +58,10 @@ npx skills add kevinqpeng/argus --agent grok -g
 
 | 宿主 | 安装命令 | 说明 |
 | --- | --- | --- |
-| **Claude Code** | `/plugin marketplace add kevinqpeng/argus`<br/>`/plugin install argus@argus-marketplace` | 通过 `.claude-plugin/` 市场与插件清单安装 |
-| **Antigravity** | `agy plugin install https://github.com/kevinqpeng/argus` | 读取根 `plugin.json`；本地修改用 `./argus`，纯技能用 `npx skills add kevinqpeng/argus --agent antigravity -g` |
-| **Grok** | `grok plugin install kevinqpeng/argus --trust` | 升级用 `grok plugin update` |
-| **pi** | `pi install git:github.com/kevinqpeng/argus` | 自动发现 `skills/`；项目级加 `-l`，升级用 `pi update --extensions`，卸载用 `pi remove git:github.com/kevinqpeng/argus` |
+| **Claude Code** | `/plugin marketplace add kevinpxy/argus`<br/>`/plugin install argus@argus-marketplace` | 通过 `.claude-plugin/` 市场与插件清单安装 |
+| **Antigravity** | `agy plugin install https://github.com/kevinpxy/argus` | 读取根 `plugin.json`；本地修改用 `./argus`，纯技能用 `npx skills add kevinpxy/argus --agent antigravity -g` |
+| **Grok** | `grok plugin install kevinpxy/argus --trust` | 升级用 `grok plugin update` |
+| **pi** | `pi install git:github.com/kevinpxy/argus` | 自动发现 `skills/`；项目级加 `-l`，升级用 `pi update --extensions`，卸载用 `pi remove git:github.com/kevinpxy/argus` |
 
 重启会话后即可按任务调用技能。以上方式共享同一套 `skills/`；执行自动化测试前仍需按需配置对应运行依赖与目标授权。
 

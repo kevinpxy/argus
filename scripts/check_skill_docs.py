@@ -56,12 +56,14 @@ def _check_manifests(root, errors):
             errors.append(f"{label}: JSON 解析失败 ({exc})")
     if "plugin.json" in manifests and ".claude-plugin/plugin.json" in manifests:
         base, claude = manifests["plugin.json"], manifests[".claude-plugin/plugin.json"]
-        for field in ("name", "version", "description"):
+        for field in ("name", "version", "description", "author"):
             if base.get(field) != claude.get(field):
                 errors.append(f".claude-plugin/plugin.json: {field} 与 plugin.json 不一致")
     if ".claude-plugin/marketplace.json" in manifests:
         market = manifests[".claude-plugin/marketplace.json"]
         ref = manifests.get("plugin.json") or manifests.get(".claude-plugin/plugin.json") or {}
+        if ref and "owner" in market and "author" in ref and market.get("owner") != ref.get("author"):
+            errors.append(".claude-plugin/marketplace.json: owner 与 plugin.json 的 author 不一致")
         plugins = market.get("plugins") or []
         if not plugins:
             errors.append(".claude-plugin/marketplace.json: plugins 列表为空")

@@ -68,8 +68,8 @@ class CheckSkillDocsTest(unittest.TestCase):
         self.assertEqual(check(internal)[0], [])
 
     def test_plugin_manifest_consistency(self):
-        base = '{"name": "argus", "version": "0.1.0", "description": "desc"}\n'
-        market = '{"name": "m", "plugins": [{"name": "argus", "source": "./", "version": "0.1.0", "description": "desc"}]}\n'
+        base = '{"name": "argus", "version": "0.1.0", "description": "desc", "author": {"name": "a"}}\n'
+        market = '{"name": "m", "owner": {"name": "a"}, "plugins": [{"name": "argus", "source": "./", "version": "0.1.0", "description": "desc"}]}\n'
         ok = make_repo({
             "skills/demo/SKILL.md": GOOD_SKILL,
             "plugin.json": base,
@@ -80,11 +80,13 @@ class CheckSkillDocsTest(unittest.TestCase):
         drifted = make_repo({
             "skills/demo/SKILL.md": GOOD_SKILL,
             "plugin.json": base,
-            ".claude-plugin/plugin.json": base.replace("0.1.0", "0.2.0"),
-            ".claude-plugin/marketplace.json": market.replace('"./"', '"./missing"'),
+            ".claude-plugin/plugin.json": base.replace("0.1.0", "0.2.0").replace('"a"', '"b"'),
+            ".claude-plugin/marketplace.json": market.replace('"./"', '"./missing"').replace('"a"', '"c"'),
         })
         errs = check(drifted)[0]
         self.assertTrue(any("version 与 plugin.json 不一致" in e for e in errs))
+        self.assertTrue(any("author 与 plugin.json 不一致" in e for e in errs))
+        self.assertTrue(any("owner 与 plugin.json 的 author 不一致" in e for e in errs))
         self.assertTrue(any("source 路径不存在" in e for e in errs))
 
     def test_diff_metrics_reports_char_delta_and_added_negations(self):
