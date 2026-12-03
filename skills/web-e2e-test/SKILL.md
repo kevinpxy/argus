@@ -39,7 +39,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 4. 接收脚本与执行断言
 
-直接调用时先按 [脚本生成子技能](../argus/skills/script-generation/SKILL.md) 取得已发布脚本、discovery 与 scripts 门禁结果；UI 地图准备或缺口补探交给 [页面探索子技能](../argus/skills/page-exploration/SKILL.md)。从 Argus 进入时复用相同哈希的已完成交接。
+直接调用时先按 [脚本生成](../argus/references/script-generation.md) 取得已发布脚本、discovery 与 scripts 门禁结果；UI 地图准备或缺口补探按 [页面探索](../argus/references/page-exploration.md) 执行。从 Argus 进入时复用相同哈希的已完成交接。
 
 两阶段脚本生成时，执行用 `cases/execution-cases.json` 中已发布入口；人工评审与原始计划仍绑定不可变的 `cases/cases.json`。先按 [产物生命周期](../argus/references/lifecycle.md) 完成 bind 和 scripts 门禁，审批文件保持原样，由 bind 对齐 runner。
 
@@ -50,12 +50,12 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ### 页面探针
 
-供页面探索子技能调用。先完成第 1–3 节的隔离、配置与授权检查，然后只操作浏览器并返回脱敏观察回执，脚本交接、业务执行和整套完成条件都不进入。计划、预算、共享地图和生成任务放行归探索协调者。
+供页面探索流程调用。先完成第 1–3 节的隔离、配置与授权检查，然后只操作浏览器并返回脱敏观察回执，脚本交接、业务执行和整套完成条件都不进入。计划、预算、共享地图和生成任务放行归探索协调者。
 
 - 定位优先 getByRole/getByLabel/getByTestId，其后稳定 CSS，XPath 兜底，按稳定性、唯一性和真实可用性验证候选，途经页入口（如导航菜单项）同样验证；同名文字出现在标题、菜单等多处时限定所属容器。已验证候选定点查询，不为单个元素重拍整页 snapshot。按 frame/弹窗/容器限定结构读取，状态未变时共享同次结构证据。
 - 探索截图默认关闭，只在视觉断言、歧义或必要证据时启用，优先相关区域，全页截图写明理由。等待用目标元素/业务状态及 Playwright actionability，固定 sleep 和逐步 networkidle 都不用。
 - 导航、结构读取、locator 查询、截图分别计时，失败也记；每次调用用协调者按 allow 返回的剩余预算和 timeout 作真实超时。地图只存定位描述，不存 ElementHandle。
-- 执行时局部验证当前状态与必要定位器；定位错误按 [诊断契约](../argus/references/page-diagnostics.md) 分类后，向页面探索子技能提交定点补探请求。保留必需截图及首次失败 trace/screenshot。
+- 执行时局部验证当前状态与必要定位器；定位错误按 [诊断契约](../argus/references/page-diagnostics.md) 分类后，按页面探索流程提交定点补探请求。保留必需截图及首次失败 trace/screenshot。
 
 ## 5. 冻结执行清单并分片
 

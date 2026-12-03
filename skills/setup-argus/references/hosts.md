@@ -6,7 +6,7 @@
 
 | 宿主 | 用户级安装入口 | 调用 | 默认模型发现 |
 | --- | --- | --- | --- |
-| Cursor | ~/.cursor/skills 或插件 | 在 Agent 中请求使用 argus | 当前会话公开的模型信息；无法确认时为 unknown |
+| Cursor | ~/.cursor/skills | 在 Agent 中请求使用 argus | 当前会话公开的模型信息；无法确认时为 unknown |
 | Codex | ~/.agents/skills；安装器另给 ~/.codex/skills 链接兼容旧版本 | `$argus` 或直接要求读取文件 | CODEX_HOME/config.toml 或 ~/.codex/config.toml，活动 profile；会话覆盖从宿主元信息读取 |
 | pi | ~/.pi/agent/skills；亦支持 ~/.agents/skills | `/skill:argus`；修改后 `/reload` | PI_CODING_AGENT_DIR 或 ~/.pi/agent/settings.json 的 defaultProvider/defaultModel，项目 .pi/settings.json 及当前会话另核对 |
 | Claude Code | ~/.claude/skills | `/argus` | settings.json 的 model，managed/project/local/env/启动覆盖按实际版本解析；具体会话模型通过宿主公开信息 |

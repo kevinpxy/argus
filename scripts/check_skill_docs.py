@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""按 lessons.md 检查 Skill 文档：链接与锚点、description 触发句、开头强制先读；否定句只统计。
+"""按 lessons.md 与 agentskills.io 规范检查 Skill 文档与插件清单：
+链接与锚点、SKILL.md 目录层级与 name 规范、description 触发句、开头强制先读、插件清单一致性；否定句只统计。
 
 用法：python3 scripts/check_skill_docs.py [仓库根]
 退出码：0 = 通过，1 = 有错误。
 """
 import difflib
+import json
 import os
 import re
 import subprocess
@@ -13,7 +15,9 @@ from pathlib import Path
 
 NEGATION = re.compile(r"不得|禁止|不能|不要|不可(?!用|执行)|不许")
 TRIGGER = re.compile(r"Use (only )?when|Use for|用于|时，?使用")
+SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+HTML_LINK = re.compile(r"""(?:href|src)=["']([^"'\s]+)["']""")
 PY_ANCHOR = re.compile(r"skills/([\w\-/]+\.md)#([^\"'\s)]+)")
 
 
@@ -28,13 +32,60 @@ def anchors(path, cache={}):
     return cache[path]
 
 
+def _skill_roots(root):
+    roots = [root / "skills"]
+    internal = root / ".agents" / "skills"
+    if internal.is_dir():
+        roots.append(internal)
+    return [r.resolve() for r in roots if r.is_dir()]
+
+
+def _check_manifests(root, errors):
+    root_manifest = root / "plugin.json"
+    claude_manifest = root / ".claude-plugin" / "plugin.json"
+    claude_market = root / ".claude-plugin" / "marketplace.json"
+    manifests = {}
+    for label, path in (("plugin.json", root_manifest),
+                        (".claude-plugin/plugin.json", claude_manifest),
+                        (".claude-plugin/marketplace.json", claude_market)):
+        if not path.is_file():
+            continue
+        try:
+            manifests[label] = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            errors.append(f"{label}: JSON 解析失败 ({exc})")
+    if "plugin.json" in manifests and ".claude-plugin/plugin.json" in manifests:
+        base, claude = manifests["plugin.json"], manifests[".claude-plugin/plugin.json"]
+        for field in ("name", "version", "description"):
+            if base.get(field) != claude.get(field):
+                errors.append(f".claude-plugin/plugin.json: {field} 与 plugin.json 不一致")
+    if ".claude-plugin/marketplace.json" in manifests:
+        market = manifests[".claude-plugin/marketplace.json"]
+        ref = manifests.get("plugin.json") or manifests.get(".claude-plugin/plugin.json") or {}
+        plugins = market.get("plugins") or []
+        if not plugins:
+            errors.append(".claude-plugin/marketplace.json: plugins 列表为空")
+        for entry in plugins:
+            src = entry.get("source")
+            if isinstance(src, str) and not (root / src).exists():
+                errors.append(f".claude-plugin/marketplace.json: source 路径不存在 {src}")
+            if ref and entry.get("name") == ref.get("name"):
+                for field in ("version", "description"):
+                    if field in entry and entry.get(field) != ref.get(field):
+                        errors.append(f".claude-plugin/marketplace.json: {field} 与 plugin.json 不一致")
+
+
 def check(root):
+    root = root.resolve()
     errors, negations = [], []
-    docs = sorted(root.glob("*.md")) + sorted((root / "skills").rglob("*.md"))
+    skill_roots = _skill_roots(root)
+    docs = sorted(root.glob("*.md"))
+    for sr in skill_roots:
+        docs.extend(sorted(sr.rglob("*.md")))
     for doc in docs:
         text = doc.read_text(encoding="utf-8")
         rel = doc.relative_to(root)
-        for target in MD_LINK.findall(text):
+        for target in MD_LINK.findall(text) + HTML_LINK.findall(text):
             if target.startswith(("http://", "https://", "mailto:")):
                 continue
             path, _, anchor = target.partition("#")
@@ -48,17 +99,29 @@ def check(root):
         if count:
             negations.append((count, str(rel)))
         if doc.name == "SKILL.md":
-            desc = re.search(r"^description:\s*(.*)$", text, re.M)
+            if doc.parent.parent.resolve() not in skill_roots:
+                errors.append(f"{rel}: SKILL.md 须直接位于 <skills-root>/<name>/SKILL.md，不可嵌套在另一技能内")
+            fm = re.match(r"^---\n(.*?)\n---", text, re.S)
+            fm_text = fm.group(1) if fm else ""
+            name_m = re.search(r"^name:\s*[\"']?([^\"'\n]+)[\"']?$", fm_text, re.M)
+            name = name_m.group(1).strip() if name_m else ""
+            if not name or len(name) > 64 or not SKILL_NAME.match(name):
+                errors.append(f"{rel}: name 非法（须为 <=64 字符的小写字母数字与短横线）")
+            elif name != doc.parent.name:
+                errors.append(f"{rel}: name ({name}) 与目录名 ({doc.parent.name}) 不一致")
+            desc = re.search(r"^description:\s*(.*)$", fm_text, re.M)
             if not desc or not TRIGGER.search(desc.group(1)):
                 errors.append(f"{rel}: description 缺少触发句（Use when …／用于 …）")
             body = text.split("\n## ", 1)[0]
             if "先读" in body:
                 errors.append(f"{rel}: 第一个步骤前出现强制「先读」，改为按需链接")
-    for script in sorted((root / "skills").rglob("*.py")):
-        for path, anchor in PY_ANCHOR.findall(script.read_text(encoding="utf-8")):
-            found = anchors(root / "skills" / path)
-            if found is None or anchor not in found:
-                errors.append(f"{script.relative_to(root)}: 锚点失效 skills/{path}#{anchor}")
+    for sr in skill_roots:
+        for script in sorted(sr.rglob("*.py")):
+            for path, anchor in PY_ANCHOR.findall(script.read_text(encoding="utf-8")):
+                found = anchors(root / "skills" / path)
+                if found is None or anchor not in found:
+                    errors.append(f"{script.relative_to(root)}: 锚点失效 skills/{path}#{anchor}")
+    _check_manifests(root, errors)
     return errors, sorted(negations, reverse=True)
 
 
@@ -75,8 +138,8 @@ def diff_metrics(root, base="HEAD"):
     probe = _git(root, "rev-parse", "--verify", base)
     if probe.returncode != 0:
         return []
-    changed = _git(root, "diff", "--name-only", base, "--", "*.md", "skills/**/*.md")
-    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", "*.md", "skills/**/*.md")
+    changed = _git(root, "diff", "--name-only", base, "--", "*.md", "skills/**/*.md", ".agents/skills/**/*.md")
+    untracked = _git(root, "ls-files", "--others", "--exclude-standard", "--", "*.md", "skills/**/*.md", ".agents/skills/**/*.md")
     rels = sorted({line.strip() for line in (changed.stdout + "\n" + untracked.stdout).splitlines() if line.strip()})
     rows = []
     for rel in rels:

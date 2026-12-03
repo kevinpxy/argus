@@ -9,13 +9,14 @@ skills/<skill-name>/
   SKILL.md          # 技能入口与核心工作流
   references/       # 按需加载的参考文档与模板
   scripts/          # Python 辅助脚本与门禁校验
-  tests/            # pytest 单元测试
-plugin.json         # 插件元数据（同步 .claude-plugin / .codex-plugin / .cursor-plugin / .agents）
+  tests/            # pytest / unittest 单元测试
+.agents/skills/     # 仅用于本仓库维护的内部技能（不随对外技能分发）
+plugin.json         # 插件元数据（与 .claude-plugin/ 保持同步）
 ```
 
-- **相对路径与清单一致**：技能间通过相对路径互相引用；新增、重命名或迁移技能时，同步检查相关 `SKILL.md` 引用及各宿主插件清单。
+- **相对路径与清单一致**：技能间通过相对路径互相引用；新增、重命名或迁移技能时，同步检查相关 `SKILL.md` 引用及插件清单（由 `check_skill_docs.py` 校验）。
 - **文档与脚本语言**：面向用户和 Agent 的说明、提示词与注释以简洁准确的中文为主；代码符号、配置键与 CLI 参数保持英文原名。
-- **改写 Skill 文档**：新增或修改 `SKILL.md`、`references/`、门禁脚本前，按 [lessons.md](lessons.md) 的原则改写；改完按 [skill-review](skills/skill-review/SKILL.md) 跑检查并逐条修复到对齐原则。
+- **改写 Skill 文档**：新增或修改 `SKILL.md`、`references/`、门禁脚本前，按 [lessons.md](lessons.md) 的原则改写；改完按 [skill-review](.agents/skills/skill-review/SKILL.md) 跑检查并逐条修复到对齐原则。
 - **测试验证**：修改 `scripts/` 或门禁逻辑后，运行对应技能的 `pytest`（如 `pytest skills/argus/tests`、`pytest skills/prd-to-cases/tests`）并确认全部通过。
 - **验收分层**：包验收（`check_skill_docs.py` 与脚本自测通过、宿主安装文件可读）、宿主验收（新会话能发现并触发 Skill、运行工具、区分默认模型与会话模型）、集成验收（UI/API 正常与权限链路、失败 screenshot/trace、表格增查改与附件，性能/安全按所选范围）三层分别报告，包验收通过只代表包本身。
 - **敏感数据隔离**：`.env*`、测试账号及运行产物保存在私有工作区，严禁提交到仓库。
@@ -81,7 +82,7 @@ plugin.json         # 插件元数据（同步 .claude-plugin / .codex-plugin / 
 
 ### 推荐 scope（落定到 Argus）
 
-- **技能级改动**：使用对应技能目录名，如 `argus`、`prd-to-cases`、`cases-to-xmind`、`prd-rewrite`、`setup-argus`、`decision-router`、`bug-reporter`、`web-e2e-test`、`mobile-e2e-test`、`android-apk-install`、`ios-ipa-install`、`coverage-check`、`skill-review`。
+- **技能级改动**：使用对应技能目录名，如 `argus`、`formal-verification`、`prd-to-cases`、`cases-to-xmind`、`prd-rewrite`、`setup-argus`、`decision-router`、`bug-reporter`、`web-e2e-test`、`mobile-e2e-test`、`android-apk-install`、`ios-ipa-install`、`skill-review`。
 - **仓库级改动**：跨技能或根配置变更可使用 `plugin`、`docs`、`ci`，或省略 scope。
 
 ### 示例

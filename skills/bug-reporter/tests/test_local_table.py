@@ -1,10 +1,12 @@
 import csv
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from local_table import publish, validate_receipt, main
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from local_table import publish, validate_receipt, main  # noqa: E402
 from unittest.mock import patch
 import contextlib
 import io

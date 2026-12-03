@@ -27,10 +27,13 @@ class CheckSkillDocsTest(unittest.TestCase):
     def test_broken_anchor_in_markdown_and_python(self):
         root = make_repo({"skills/demo/SKILL.md": GOOD_SKILL + "见 [规则](references/a.md#不存在)。\n",
                           "skills/demo/references/a.md": "# A\n",
-                          "skills/demo/scripts/x.py": 'GUIDE = "skills/demo/references/a.md#旧锚点"\n'})
+                          "skills/demo/scripts/x.py": 'GUIDE = "skills/demo/references/a.md#旧锚点"\n',
+                          "README.md": '# Demo\n<img src="./missing.svg" />\n<a href="#不存在">bad</a>\n'})
         errors = check(root)[0]
         self.assertTrue(any("SKILL.md" in e and "不存在" in e for e in errors))
         self.assertTrue(any("x.py" in e and "旧锚点" in e for e in errors))
+        self.assertTrue(any("README.md" in e and "missing.svg" in e for e in errors))
+        self.assertTrue(any("README.md" in e and "#不存在" in e for e in errors))
 
     def test_description_without_trigger_fails(self):
         root = make_repo({"skills/demo/SKILL.md": GOOD_SKILL.replace(" Use when someone wants it.", "")})
@@ -48,6 +51,41 @@ class CheckSkillDocsTest(unittest.TestCase):
         errors, negations = check(root)
         self.assertEqual(errors, [])
         self.assertEqual(negations, [(1, "skills/demo/SKILL.md")])
+
+    def test_skill_name_and_nesting_rules(self):
+        mismatch = GOOD_SKILL.replace("name: demo", "name: other")
+        self.assertTrue(any("目录名" in e for e in check(make_repo({"skills/demo/SKILL.md": mismatch}))[0]))
+        bad_name = GOOD_SKILL.replace("name: demo", "name: Bad_Name")
+        self.assertTrue(any("name 非法" in e for e in check(make_repo({"skills/Bad_Name/SKILL.md": bad_name}))[0]))
+        nested = make_repo({
+            "skills/parent/SKILL.md": GOOD_SKILL.replace("name: demo", "name: parent"),
+            "skills/parent/skills/child/SKILL.md": GOOD_SKILL.replace("name: demo", "name: child"),
+        })
+        self.assertTrue(any("不可嵌套" in e for e in check(nested)[0]))
+        internal = make_repo({
+            ".agents/skills/demo/SKILL.md": GOOD_SKILL,
+        })
+        self.assertEqual(check(internal)[0], [])
+
+    def test_plugin_manifest_consistency(self):
+        base = '{"name": "argus", "version": "0.1.0", "description": "desc"}\n'
+        market = '{"name": "m", "plugins": [{"name": "argus", "source": "./", "version": "0.1.0", "description": "desc"}]}\n'
+        ok = make_repo({
+            "skills/demo/SKILL.md": GOOD_SKILL,
+            "plugin.json": base,
+            ".claude-plugin/plugin.json": base,
+            ".claude-plugin/marketplace.json": market,
+        })
+        self.assertEqual(check(ok)[0], [])
+        drifted = make_repo({
+            "skills/demo/SKILL.md": GOOD_SKILL,
+            "plugin.json": base,
+            ".claude-plugin/plugin.json": base.replace("0.1.0", "0.2.0"),
+            ".claude-plugin/marketplace.json": market.replace('"./"', '"./missing"'),
+        })
+        errs = check(drifted)[0]
+        self.assertTrue(any("version 与 plugin.json 不一致" in e for e in errs))
+        self.assertTrue(any("source 路径不存在" in e for e in errs))
 
     def test_diff_metrics_reports_char_delta_and_added_negations(self):
         root = make_repo({"skills/demo/SKILL.md": GOOD_SKILL + "按流程执行，不可绕过。\n"})

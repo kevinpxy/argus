@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""按 lessons.md 流程一次跑完 Skill 改动的全部检查：文档门禁、标识保留、四组 unittest、改动技能的 pytest。
+"""按 lessons.md 流程一次跑完 Skill 改动的全部检查：文档门禁、标识保留、五组 unittest、改动技能的 pytest。
 
-用法：python3 -B skills/skill-review/scripts/review.py [--base 提交，默认 HEAD]
+用法：python3 -B .agents/skills/skill-review/scripts/review.py [--base 提交，默认 HEAD]
 退出码：0 = 全部通过，1 = 有失败项。
 """
 import argparse
@@ -11,8 +11,14 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]
-UNITTEST_DIRS = ('skills/setup-argus/tests', 'skills/argus/tests', 'skills/bug-reporter/scripts', 'scripts')
+ROOT = Path(__file__).resolve().parents[4]
+UNITTEST_DIRS = (
+    'skills/setup-argus/tests',
+    'skills/argus/tests',
+    'skills/bug-reporter/tests',
+    'skills/formal-verification/tests',
+    'scripts',
+)
 ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': '/dev/null', 'PYTHONDONTWRITEBYTECODE': '1'}
 
 
@@ -22,10 +28,17 @@ def _git(root, *args):
 
 
 def changed_skills(root, base):
-    """相对 base 有改动（含未跟踪文件）的技能目录名。"""
-    paths = (_git(root, 'diff', '--name-only', base, '--', 'skills')
-             + _git(root, 'ls-files', '--others', '--exclude-standard', '--', 'skills')).split()
-    return sorted({p.split('/')[1] for p in paths if p.count('/') >= 2})
+    """相对 base 有改动（含未跟踪文件）的技能目录路径（如 skills/argus、.agents/skills/skill-review）。"""
+    paths = (_git(root, 'diff', '--name-only', base, '--', 'skills', '.agents/skills')
+             + _git(root, 'ls-files', '--others', '--exclude-standard', '--', 'skills', '.agents/skills')).split()
+    found = set()
+    for p in paths:
+        parts = p.split('/')
+        if parts[0] == 'skills' and len(parts) >= 3:
+            found.add(f'skills/{parts[1]}')
+        elif parts[:2] == ['.agents', 'skills'] and len(parts) >= 4:
+            found.add(f'.agents/skills/{parts[2]}')
+    return sorted(found)
 
 
 def steps(root, base):
@@ -35,8 +48,8 @@ def steps(root, base):
     for d in UNITTEST_DIRS:
         yield f'unittest {d}', py + ['-m', 'unittest', 'discover', '-s', d, '-p', 'test_*.py'], False
     pytest = shutil.which('pytest')
-    for skill in changed_skills(root, base):
-        tests = f'skills/{skill}/tests'
+    for skill_dir in changed_skills(root, base):
+        tests = f'{skill_dir}/tests'
         if (root / tests).is_dir() and tests not in UNITTEST_DIRS:
             yield f'pytest {tests}', ([pytest, '-q', '-p', 'no:cacheprovider', tests] if pytest
                                       else py + ['-c', 'raise SystemExit("未找到 pytest")']), False

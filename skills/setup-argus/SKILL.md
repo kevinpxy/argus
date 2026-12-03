@@ -38,7 +38,7 @@ python3 <本目录>/scripts/host_config.py ensure-run --host <当前宿主> --st
 
 ensure-run 已在 `manifestPath` 写好 run 身份（runId、projectId、runConfigHash，带 `--platform` 时含 platforms），已有 manifest 保持原样；`sessionRunReused: true` 表示复用了已有 run，以返回的 runId 为准。`suiteRuns` 列出同方案下已有用例的 run（新到旧），换端或回归时从中选来源 run 写入 `manifest.source.reusedFrom`。`strayEntries` 列出 projectDir 根目录下约定之外的条目，产物只写进 run 目录，这些条目交给用户处理。`privateFiles` 中 `blocking: true` 且状态不是 `FILLED` 的文件，按 [本机配置页优先](references/interaction.md#本机配置页优先默认) 补齐并校验通过；MySQL 只影响需要查库的用例。
 
-按 [面向用户的表述](references/interaction.md#面向用户的表述) 向用户简要展示项目、测试任务名称与生效设置（`effective` 中的用例格式、人工评审等），然后直接进入调用方的下一阶段。用户在对话中要求改偏好时按 [对话中的偏好](references/interaction.md#对话中的偏好) 保存，从下一个 run 生效。Playwright、Appium、TLC 等依赖在首次实际使用时按 [Playwright](../web-e2e-test/references/playwright.md)、[Appium](../mobile-e2e-test/references/appium.md)、[TLC](../argus/skills/formal-verification/SKILL.md) 引导检查，只补缺的那一项，安装前取得授权。
+按 [面向用户的表述](references/interaction.md#面向用户的表述) 向用户简要展示项目、测试任务名称与生效设置（`effective` 中的用例格式、人工评审等），然后直接进入调用方的下一阶段。用户在对话中要求改偏好时按 [对话中的偏好](references/interaction.md#对话中的偏好) 保存，从下一个 run 生效。Playwright、Appium、TLC 等依赖在首次实际使用时按 [Playwright](../web-e2e-test/references/playwright.md)、[Appium](../mobile-e2e-test/references/appium.md)、[TLC](../formal-verification/SKILL.md) 引导检查，只补缺的那一项，安装前取得授权。
 
 完成条件：阻断型私有文件已确认填好，调用方已进入下一阶段。
 

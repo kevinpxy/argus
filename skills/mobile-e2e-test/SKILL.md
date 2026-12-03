@@ -41,7 +41,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 
 按 [资源规划契约](../argus/references/execution-planning.md#新-run-执行规划必需) 冻结新 run 并申领绑定，把授权设备、实际主机端口和完整账号组合登记到主机级租约表，并核对实际能力与租约一致。设备、账号和业务资源在 run 之间互斥；一台设备同时最多承载一个可变 UI 会话，相互隔离的不同设备可以并行。超时或断连时，确认 worker 和 Session 已停止后才释放租约，不因租约时长自动改派。
 
-直接调用时，已发布脚本、发现结果和 scripts 门禁结果从 [脚本生成](../argus/skills/script-generation/SKILL.md) 获取；UI 地图准备和缺失定位交给 [页面探索](../argus/skills/page-exploration/SKILL.md)。由 Argus 派发时，复用哈希一致的已完成交接。生成阶段沿用已有的 Appium 语言与框架，不占用设备；新建骨架按 [执行骨架](references/harness.md#搭建与发现)。
+直接调用时，已发布脚本、发现结果和 scripts 门禁结果按 [脚本生成](../argus/references/script-generation.md) 获取；UI 地图准备和缺失定位按 [页面探索](../argus/references/page-exploration.md) 执行。由 Argus 派发时，复用哈希一致的已完成交接。生成阶段沿用已有的 Appium 语言与框架，不占用设备；新建骨架按 [执行骨架](references/harness.md#搭建与发现)。
 
 两阶段生成执行 `cases/execution-cases.json` 中已发布的条目；人工评审和原始计划仍绑定冻结的 `cases/cases.json`。按 [产物生命周期](../argus/references/lifecycle.md) 完成 bind 和 scripts 门禁；批准文件保持不动，由 bind 对齐 runner。
 

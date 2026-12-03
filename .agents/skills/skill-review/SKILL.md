@@ -1,18 +1,20 @@
 ---
 name: skill-review
 description: Brings edits to this repo's SKILL.md, references and gate scripts into line with lessons.md by running every required check and fixing each failure and principle violation in place, then reports what was fixed. Use when a Skill doc or gate script in argus has just been changed, or before committing such a change.
+metadata:
+  internal: true
 ---
 
 # Skill 改动对齐
 
-目标：本次改动在交付前已经符合 [lessons.md 原则](../../lessons.md#原则)，检查全部通过。发现问题就直接修，汇报只记录修了什么和为什么剩下。
+目标：本次改动在交付前已经符合 [lessons.md 原则](../../../lessons.md#原则)，检查全部通过。发现问题就直接修，汇报只记录修了什么和为什么剩下。
 
 修复范围限于本次 diff 涉及的内容，只调整表述、位置和承载方式，Skill 的行为结论保持不变；把文字规则改成脚本检查时同时补测试。
 
 ## 1. 跑检查并修到通过
 
 ```bash
-python3 -B skills/skill-review/scripts/review.py [--base <提交>]
+python3 -B .agents/skills/skill-review/scripts/review.py [--base <提交>]
 ```
 
 `--base` 默认 `HEAD`，对齐未提交的改动；对齐整条分支时传 `$(git merge-base HEAD main)`。检查项以脚本输出为准，失败项按输出直接修：门禁报错改链接、锚点或 description；测试失败修代码或文档；「标识保留」列出的标识，措辞变化或已由脚本、测试承载的记下结论，真丢了的补回。

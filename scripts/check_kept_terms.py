@@ -19,10 +19,13 @@ def git(root, *args):
 
 def missing_terms(root, base="HEAD"):
     files = list(root.glob("*.md")) + list((root / "skills").rglob("*"))
+    internal = root / ".agents" / "skills"
+    if internal.is_dir():
+        files.extend(internal.rglob("*"))
     corpus = "\n".join(p.read_text(encoding="utf-8", errors="ignore")
                        for p in files if p.is_file() and p.suffix in {".md", ".py", ".json"})
     report = {}
-    for rel in git(root, "diff", "--name-only", base, "--", "skills", "*.md").split():
+    for rel in git(root, "diff", "--name-only", base, "--", "skills", ".agents/skills", "*.md").split():
         if not rel.endswith(".md"):
             continue
         old = git(root, "show", f"{base}:{rel}")

@@ -15,7 +15,7 @@
 ## 用例与脚本（第 2、4 阶段）
 
 - lint 只查结构，业务质量由 prd-to-cases 的独立评审子 Agent 和人工评审负责。改了 cases.json 就重新 render 并重跑 design 门禁。
-- 地图的探索、复用与预算见 [页面探索](../skills/page-exploration/SKILL.md)，脚本计划与发布见 [脚本生成](../skills/script-generation/SKILL.md)。用例在脚本生成后被修改时，重出脚本计划并重新 discovery。
+- 地图的探索、复用与预算见 [页面探索](page-exploration.md)，脚本计划与发布见 [脚本生成](script-generation.md)。用例在脚本生成后被修改时，重出脚本计划并重新 discovery。
 
 ## 重试纪律（第 5 阶段每次失败后）
 
@@ -34,7 +34,7 @@
 | 手改评审表 | 与 cases.json 脱节 | 改 cases.json 后重新 render |
 | 失败后整文件重跑 | 重试替代诊断 | 出诊断包，定向重跑 |
 | 定位器未验证就写断言 | 跳过页面地图 | 先探针再脚本 |
-| 排除类断言只查页面字样、`assert a or b` 恒真 | 违规时照样通过 | 按 [数据条件断言](../skills/script-generation/SKILL.md#数据条件断言) 比对记录 ID 并跑反例 |
+| 排除类断言只查页面字样、`assert a or b` 恒真 | 违规时照样通过 | 按 [数据条件断言](script-generation.md#数据条件断言) 比对记录 ID 并跑反例 |
 | 断言浮层 `toHaveCount(0)` | AntD、vxe 等组件关闭后节点常驻 | 改可见性断言 |
 | 直接定位 vxe 操作列 | 操作列可能在固定列镜像表里 | 先看地图的定位器来源 |
 | 每用例新开浏览器与登录 | 冷启动重复计费 | 复用角色级 context |

@@ -12,8 +12,8 @@
 | 外部用例整理或导入 | prd-to-cases | 按[外部用例接入](../../prd-to-cases/references/existing-cases.md)规范化，保留原步骤和预期；完成边界同用例设计 |
 | 已有用例执行 Web/H5/API | web-e2e-test | 复用完整基线或接入外部用例 → design → 本轮人工评审 → UI 地图（API 跳过）→ 脚本与 discovery → 执行 → [Bug 与汇总交付](#按终点交付) → report 门禁 |
 | 已有用例执行移动端 | mobile-e2e-test | 同上，使用本地真机与 Appium 的平台检查和隔离 |
-| 只探索页面 | argus-page-exploration | 批准用例、矩阵、目标与预算就绪 → 平台准备和探针 → 全量地图 check；交付地图及缺口 |
-| 只生成脚本 | argus-script-generation | 批准用例与矩阵 → 缺失 UI 地图 → 生成、发布、bind、真实 discovery、scripts 门禁；交付脚本 |
+| 只探索页面 | argus（[页面探索](page-exploration.md)） | 批准用例、矩阵、目标与预算就绪 → 平台准备和探针 → 全量地图 check；交付地图及缺口 |
+| 只生成脚本 | argus（[脚本生成](script-generation.md)） | 批准用例与矩阵 → 缺失 UI 地图 → 生成、发布、bind、真实 discovery、scripts 门禁；交付脚本 |
 | 记录缺陷或做语义判断 | bug-reporter / decision-router | 校验输入后执行自身职责，用例、平台和业务执行保持原样 |
 | 性能、安全或形式化专项 | 对应专项技能 | 只补本技能所需来源、范围、配置和授权；真实执行仍受人工评审及专项门禁约束 |
 | 一条完整工作流 | argus | 按主流程串联上列能力，复用相同 run、指纹和回执 |

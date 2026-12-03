@@ -1,13 +1,13 @@
 ---
-name: argus-formal-verification
-description: Argus 按需子技能。写用例遇到多事件交错、并发、重试、回调或状态机难题时，使用真实 Java+TLC（tlc_runner.py）执行 TLA+ 模型检查，并将反例或未验证结论落地到 cases.json 的用例与 questions。
+name: formal-verification
+description: 使用真实 Java+TLC（tlc_runner.py）按需执行 TLA+ 模型检查，将反例或未验证结论落地到 cases.json 的用例与 questions。用于写用例遇到多事件交错、并发、重试、回调或状态机难题时。
 ---
 
 # 形式化验证（按需）
 
 目标是用真实 TLC 找出人工推演容易漏掉的交错反例，并**把每个反例变成 cases.json 里的用例**。没跑起来就如实写「未验证」，不假装通过。
 
-是否启用按 [形式化按需触发准则](../../../decision-router/references/formal-routing.md) 判断，通用规则在 [共享契约](../../references/contracts.md)，用到哪条读哪节。模型、配置、TLC 输出和反例全部写本 run 的 `formal/`，项目源码只读。
+是否启用按 [形式化按需触发准则](../decision-router/references/formal-routing.md) 判断，通用规则在 [共享契约](../argus/references/contracts.md)，用到哪条读哪节。模型、配置、TLC 输出和反例全部写本 run 的 `formal/`，项目源码只读。
 
 ## 1. 准备 TLC
 
