@@ -128,15 +128,21 @@ class NextStepAndProofTest(unittest.TestCase):
         write(self.run_dir / "manifest.json", manifest)
         self.assertEqual(next_step.inspect_run(self.run_dir)["currentStage"], "review", "评审期间不回退到设计")
 
-        stages = ["review", "target", "scripts", "execution", "delivery", "report", "completed"]
+        stages = ["review", "db_review", "target", "scripts", "execution", "delivery", "report", "completed"]
         passing = set()
         for expected in stages:
             with ExitStack() as stack:
-                for phase in passing:
+                if "review" in passing:
+                    stack.enter_context(patch("lifecycle.approved_cases", lambda run, manifest: []))
+                if "db_review" in passing:
+                    stack.enter_context(patch.object(next_step, "db_review_gaps", lambda run, cases: []))
+                for phase in passing - {"db_review"}:
                     stack.enter_context(patch.object(phase_gate.Gate, phase, lambda self: None))
                 report = next_step.inspect_run(self.run_dir)
             self.assertEqual(report["currentStage"], expected)
-            if expected != "completed":
+            if expected == "db_review":
+                self.assertIn("db_review.py", report["nextCommand"])
+            elif expected != "completed":
                 self.assertIn(f"--phase {expected}", report["nextCommand"])
                 self.assertTrue(report["missing"])
             passing |= {"review"} if expected == "review" else {"scripts", "cases"} if expected == "scripts" else {expected}
@@ -201,6 +207,11 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertTrue(any("交付" in gap for gap in self.report_gaps()))
         self.local_delivery()
         self.assertEqual(self.report_gaps(), [], "未计时不阻断报告，但必须完成所选交付")
+        write(self.run_dir / "cases/db-checks.json",
+              {"schemaVersion": 1, "checks": {"C1": {"level": "required", "reason": "归档状态在库表"}}})
+        self.assertTrue(any("数据库" in gap for gap in self.report_gaps()))
+        write(self.run_dir / "report.md", "计划 执行 通过 门禁 耗时：unknown 数据库核验 1 条通过")
+        self.assertEqual(self.report_gaps(), [])
 
     def test_report_gate_blocks_unstopped_mobile_services_and_runtime_temp_marker(self):
         write(self.run_dir / "report.md", "计划 执行 通过 门禁 耗时：unknown")

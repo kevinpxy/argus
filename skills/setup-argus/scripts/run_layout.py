@@ -32,6 +32,7 @@ FILES = {
     "caseEvidenceRoot": ("evidence/cases", "evidence"),
     "caseEvidence": ("evidence/cases/{case}", "evidence/{case}"),
     "precondition": ("evidence/preconditions/{case}.json", "evidence/{case}/precondition.json"),
+    "dbAssert": ("evidence/db-assert/{case}.json", "evidence/{case}/db-assert.json"),
     "diagnosis": ("evidence/diagnosis/{case}-{n}.md", "evidence/{case}/diagnosis-{n}.md"),
     "resultTable": ("cases/results{ext}", "out/results{ext}"),
     "report": ("report.md", "out/report.md"),

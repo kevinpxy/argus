@@ -10,6 +10,8 @@ from cases_tool import (RENDERERS, _norm as norm_text, deliverable_name, lint, r
                         summary, vague_expected, verify_survey)
 
 CASES = 'cases/cases.json'
+DB_CHECKS = 'cases/db-checks.json'
+DB_REVIEW = 'cases/db-review.json'
 
 
 DEFENSIVE_EXPECTATION_RE = re.compile(

@@ -5,7 +5,7 @@ Usage:
   python3 fixtures.py check <runDir>                 validate fixtures.json
   python3 fixtures.py locks --case <id>... <runDir>  business:<domain>:<scope> resources for those cases
   python3 fixtures.py report <runDir>                registry status: pending / deleted / failed / isolated
-Harness code imports Registry, make_prefix and calibrate; the business-specific create/delete/read-back calls
+Harness code imports Registry, make_prefix, calibrate and wait_visible; the business-specific create/delete/read-back calls
 stay in the run's harness.
 """
 import argparse
@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 import secrets
 import sys
+import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
 from common import write_json_atomic  # noqa: E402
@@ -69,12 +70,19 @@ def make_prefix(exists, attempts=5):
     raise ValueError(f"every generated prefix collided with existing data after {attempts} attempts")
 
 
-def calibrate(candidates, evaluate, accept, algorithm_version):
-    """Trial each candidate input through the real computation; freeze the first whose observed value is accepted."""
+def calibrate(candidates, evaluate, accept, algorithm_version, prefix):
+    """Trial each candidate through the real computation; freeze the first whose observed value is accepted.
+
+    Candidates are the exact values that will be written, run prefix included, so the prefix is part of what is scored.
+    """
+    missing = [c for c in candidates if prefix not in str(c)]
+    if missing:
+        raise ValueError(f"candidates must carry the run prefix {prefix}: {missing}")
     for tried, candidate in enumerate(candidates, 1):
         observed = evaluate(candidate)
         if accept(observed):
-            return {"input": candidate, "observed": observed, "algorithmVersion": algorithm_version, "tried": tried}
+            return {"input": candidate, "observed": observed, "algorithmVersion": algorithm_version,
+                    "prefix": prefix, "tried": tried}
     raise ValueError("no candidate reached the target value; widen the candidates or check the algorithm")
 
 
@@ -85,11 +93,26 @@ def freeze_calibration(run_dir, name, result):
     write_json_atomic(path, frozen)
 
 
-def frozen_calibration(run_dir, name, algorithm_version):
-    """The frozen result, or None when absent or the algorithm version changed (recalibrate)."""
+def frozen_calibration(run_dir, name, algorithm_version, prefix):
+    """The frozen result, or None when absent or the algorithm version or run prefix changed (recalibrate)."""
     path = Path(run_dir) / "fixtures/calibration.json"
     result = json.loads(path.read_text()).get(name) if path.is_file() else None
-    return result if result and result["algorithmVersion"] == algorithm_version else None
+    if result and result["algorithmVersion"] == algorithm_version and result.get("prefix") == prefix:
+        return result
+    return None
+
+
+def wait_visible(find, timeout, interval, clock=time.monotonic, sleep=time.sleep):
+    """Poll find() through the entry the case reads from until it returns the created data, or raise TimeoutError."""
+    start, attempts = clock(), 0
+    while True:
+        attempts += 1
+        found = find()
+        if found:
+            return {"found": found, "attempts": attempts, "waitedSeconds": clock() - start}
+        if clock() - start + interval > timeout:
+            raise TimeoutError(f"created data not visible after {attempts} attempts in {timeout}s")
+        sleep(interval)
 
 
 class Registry:

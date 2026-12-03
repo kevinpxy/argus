@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Argus 查库确认</title>
+<title>Argus 查库与造数确认</title>
 <style>
 :root {
   --bg: #f5f6f8;
@@ -28,6 +28,7 @@
   --accent-active: #163996;
   --accent-text: #2355d6;
   --accent-soft: #eef3fe;
+  --accent-border: #c4d6fc;
   --accent-fg: #ffffff;
   --focus-border: #2355d6;
   --focus-ring: rgba(35, 85, 214, 0.22);
@@ -74,6 +75,7 @@
     --accent-active: #1e40af;
     --accent-text: #74a4ff;
     --accent-soft: rgba(116, 164, 255, 0.14);
+    --accent-border: rgba(116, 164, 255, 0.32);
     --accent-fg: #ffffff;
     --focus-border: #6094fa;
     --focus-ring: rgba(96, 148, 250, 0.34);
@@ -169,6 +171,38 @@ h1 {
   font-weight: 500;
 }
 
+a.meta-link {
+  text-decoration: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+a.meta-link:hover {
+  border-color: var(--border-input-hover);
+  background: var(--surface-hover);
+}
+
+a.meta-link:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+.meta-chip.meta-accent {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.meta-chip.meta-accent code {
+  color: var(--accent-text);
+}
+
+a.meta-link.meta-accent:hover {
+  border-color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
 .defaults-note {
   margin: 0;
   color: var(--muted);
@@ -221,16 +255,25 @@ h1 {
   border-radius: var(--radius-card);
   padding: 22px 24px;
   margin-top: 16px;
+  scroll-margin-top: 20px;
 }
 
 .card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 14px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--border-subtle);
+}
+
+.card-head-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
 .card-head h2 {
@@ -285,6 +328,11 @@ h1 {
 }
 
 .case-item.off {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+
+.case-item.data-blocked {
   background: var(--warn-soft);
   border-color: var(--warn-border);
 }
@@ -351,11 +399,13 @@ h1 {
   color: var(--border-input-hover);
 }
 
-.case-item.off .case-group {
+.case-item.off .case-group,
+.case-item.data-blocked .case-group {
   color: var(--warn);
 }
 
-.case-item.off .case-group::before {
+.case-item.off .case-group::before,
+.case-item.data-blocked .case-group::before {
   color: var(--warn-border);
 }
 
@@ -370,6 +420,137 @@ h1 {
 
 .case-item.added .case-meta {
   margin-left: 0;
+}
+
+/* Data plan items */
+.plan-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px;
+}
+
+.filter-pill {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-pill:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-input-hover);
+  color: var(--fg);
+}
+
+.filter-pill[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+}
+
+.filter-pill .filter-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.data-steps {
+  margin-top: 10px;
+}
+
+.data-step + .data-step {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.case-item.data-blocked .data-step + .data-step {
+  border-top-color: var(--warn-border);
+}
+
+.data-meta {
+  margin: 0;
+  grid-template-columns: 2.6em 1fr;
+  gap: 6px 10px;
+}
+
+#dataPlan.has-multi .data-meta {
+  grid-template-columns: 3.4em 1fr;
+}
+
+.data-meta dt {
+  font-variant-numeric: tabular-nums;
+}
+
+.case-item.data-blocked .data-meta dt {
+  color: var(--warn);
+}
+
+.data-pre {
+  color: var(--fg);
+}
+
+.data-plan-body {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.data-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.data-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.45;
+  padding: 1px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-secondary);
+}
+
+.data-badge.cross {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
+.data-badge.reuse {
+  background: var(--ok-soft);
+  border-color: var(--ok-border);
+  color: var(--ok);
+}
+
+.data-badge.blocked {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.data-entry {
+  margin: 0;
+  color: var(--fg-secondary);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
 }
 
 .case-meta dt {
@@ -658,6 +839,12 @@ button.link-danger:hover:not(:disabled) {
   border: 1px solid var(--warn-border);
 }
 
+.status-pill.accent {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: 1px solid var(--accent-border);
+}
+
 .empty-state {
   padding: 16px;
   border-radius: var(--radius-sub);
@@ -819,8 +1006,18 @@ footer .inner {
   }
 
   button.link {
-    min-height: 36px;
+    min-height: 44px;
     padding: 4px 10px;
+  }
+
+  .filter-pill {
+    height: auto;
+    min-height: 44px;
+    padding: 6px 12px;
+  }
+
+  .data-badge {
+    white-space: normal;
   }
 
   footer {
@@ -859,6 +1056,7 @@ footer .inner {
 
 @media (prefers-reduced-motion: reduce) {
   .case-item,
+  a.meta-link,
   textarea,
   select,
   button {
@@ -870,9 +1068,9 @@ footer .inner {
 <body>
 <main>
   <header class="page-head">
-    <h1>查库确认</h1>
+    <h1>查库与造数确认</h1>
     <div class="meta-bar" id="meta" aria-live="polite"><span class="muted">正在加载…</span></div>
-    <p class="defaults-note" id="feature">保存后按此清单开始端测，需查库的用例由独立 SQL agent 核对库表。</p>
+    <p class="defaults-note" id="feature">保存后按此清单开始端测：需查库的用例由独立 SQL agent 核对库表，造数按下方计划执行。</p>
   </header>
 
   <div id="banner" class="notice notice-err hidden" role="alert" aria-live="assertive">
@@ -893,7 +1091,7 @@ footer .inner {
     <span id="mysqlText"></span>
   </div>
 
-  <section class="card" aria-labelledby="headingRequired">
+  <section id="sectionRequired" class="card" aria-labelledby="headingRequired">
     <div class="card-head">
       <h2 id="headingRequired">识别为需要 SQL 核验的用例</h2>
       <span class="card-tag" id="reqCount">加载中…</span>
@@ -902,7 +1100,7 @@ footer .inner {
     <div id="required" class="case-list"></div>
   </section>
 
-  <section class="card" aria-labelledby="headingSupplement">
+  <section id="sectionSupplement" class="card" aria-labelledby="headingSupplement">
     <div class="card-head">
       <h2 id="headingSupplement">补充遗漏的用例</h2>
       <span class="card-tag" id="addCount">可选</span>
@@ -918,6 +1116,26 @@ footer .inner {
       <button type="button" id="add" disabled>补充</button>
     </div>
     <div id="added" class="case-list"></div>
+  </section>
+
+  <section id="sectionData" class="card" aria-labelledby="headingData">
+    <div class="card-head">
+      <h2 id="headingData">造数计划</h2>
+      <div class="card-head-tags" id="dataHeadTags">
+        <span class="card-tag" id="dataCount">加载中…</span>
+      </div>
+    </div>
+    <p class="card-desc">列出依赖特定业务记录的前置及其来源。标「跨端」的由被测端以外的一端走真实流程造数，保存即授权。计划有误就点取消，回到对话说明要改哪条。</p>
+    <div id="crossWarn" class="notice notice-warn hidden" role="status">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path d="M7.14 2.5a1 1 0 0 1 1.72 0l5.45 9.25A1 1 0 0 1 13.45 13.25H2.55a1 1 0 0 1-.86-1.5L7.14 2.5Z" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/>
+        <path d="M8 6v3.25" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+        <circle cx="8" cy="11.2" r="0.8" fill="currentColor"/>
+      </svg>
+      <span id="crossText"></span>
+    </div>
+    <div id="dataFilters" class="plan-filters hidden" role="group" aria-label="筛选造数计划"></div>
+    <div id="dataPlan" class="case-list"></div>
   </section>
 </main>
 
@@ -951,7 +1169,12 @@ let state = null;
 let cases = [];
 let removed = {};
 let added = {};
+let dataFilter = "all";
 const removedDrafts = {};
+
+function scrollBehavior() {
+  return window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+}
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -972,7 +1195,7 @@ async function call(path, body) {
 function showBanner(text, scroll = true) {
   $("bannerText").textContent = text;
   $("banner").classList.remove("hidden");
-  if (scroll) $("banner").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (scroll) $("banner").scrollIntoView({ behavior: scrollBehavior(), block: "nearest" });
 }
 
 function hideBanner() {
@@ -1092,6 +1315,172 @@ function renderRequired() {
   list.forEach((c) => box.append(buildRequiredRow(c)));
 }
 
+const VIA_TEXT = { ui: "真实界面造数", api: "业务接口造数", sql: "只读复用已有记录", none: "造不出（将记为 blocked）" };
+const PLATFORM_TEXT = { web: "Web 端", mobile: "App 端" };
+
+function isCrossItem(d, cross) {
+  return Boolean((d.via === "ui" || d.via === "api") && d.platform && d.platform in cross);
+}
+
+function dataPlanStats() {
+  const cross = (state && state.crossConfig) || {};
+  const list = cases.filter((c) => (c.data || []).length);
+  let totalItems = 0;
+  let crossTotal = 0;
+  let blockedTotal = 0;
+  list.forEach((c) => {
+    c.data.forEach((d) => {
+      totalItems += 1;
+      if (isCrossItem(d, cross)) crossTotal += 1;
+      if (d.via === "none") blockedTotal += 1;
+    });
+  });
+  return { list, totalItems, crossTotal, blockedTotal };
+}
+
+function applyDataFilter(nextFilter) {
+  dataFilter = nextFilter;
+  const filters = $("dataFilters");
+  filters.querySelectorAll("button[data-filter]").forEach((btn) => {
+    btn.setAttribute("aria-pressed", String(btn.dataset.filter === dataFilter));
+  });
+  $("dataPlan").querySelectorAll(".data-case").forEach((row) => {
+    const match = dataFilter === "all" || (row.dataset.cats || "").split(" ").includes(dataFilter);
+    row.classList.toggle("hidden", !match);
+  });
+}
+
+function renderDataPlan() {
+  const box = $("dataPlan");
+  const headTags = $("dataHeadTags");
+  const filters = $("dataFilters");
+  box.replaceChildren();
+  filters.replaceChildren();
+  filters.classList.add("hidden");
+
+  const cross = state.crossConfig || {};
+  const { list, totalItems, crossTotal, blockedTotal } = dataPlanStats();
+  const countEl = $("dataCount");
+  countEl.textContent = list.length
+    ? (totalItems > list.length ? `${list.length} 条用例 · ${totalItems} 项` : `${list.length} 条用例`)
+    : "无";
+
+  headTags.replaceChildren(countEl);
+  if (crossTotal > 0) {
+    headTags.append(el("span", "status-pill accent", `跨端 ${crossTotal} 项`));
+  }
+  if (blockedTotal > 0) {
+    headTags.append(el("span", "status-pill warn", `造不出 ${blockedTotal} 项`));
+  }
+
+  const notReady = Object.entries(cross).filter(([, v]) => v !== "FILLED").map(([p]) => `${p}-private.json`);
+  $("crossWarn").classList.toggle("hidden", !notReady.length);
+  if (notReady.length) {
+    $("crossText").textContent = `跨端造数需要 ${notReady.join("、")} 填写完整，补全前相关用例会记为 blocked。`;
+  }
+
+  if (!list.length) {
+    box.append(el("p", "empty-state", "没有依赖特定业务记录的前置。"));
+    return;
+  }
+
+  const hasAnyMulti = list.some((c) => c.data.length > 1);
+  box.classList.toggle("has-multi", hasAnyMulti);
+
+  const catCounts = { cross: 0, blocked: 0, local: 0, reuse: 0 };
+  const frag = document.createDocumentFragment();
+
+  list.forEach((c) => {
+    const row = el("article", "case-item data-case");
+    row.dataset.cid = c.caseId;
+
+    const cats = new Set();
+    let hasBlocked = false;
+
+    const head = el("div", "case-head");
+    const heading = el("span", "case-heading");
+    heading.append(el("span", "case-id", c.caseId), el("span", "case-title", c.title));
+    if (c.group) heading.append(el("span", "case-group", c.group));
+    head.append(heading);
+
+    const multi = c.data.length > 1;
+    const steps = el("div", "data-steps");
+
+    c.data.forEach((d, idx) => {
+      const isCross = isCrossItem(d, cross);
+      const isBlocked = d.via === "none";
+      const isReuse = d.via === "sql";
+      if (isCross) cats.add("cross");
+      else if (isBlocked) cats.add("blocked");
+      else if (isReuse) cats.add("reuse");
+      else cats.add("local");
+      if (isBlocked) hasBlocked = true;
+
+      const step = el("div", "data-step");
+      const dl = el("dl", "case-meta data-meta");
+
+      const preText = (c.preconditions || [])[d.index] || `前置 ${d.index + 1}`;
+      dl.append(el("dt", null, multi ? `前置 ${idx + 1}` : "前置"), el("dd", "data-pre", preText));
+
+      dl.append(el("dt", null, "来源"));
+      const dd = el("dd", "data-plan-body");
+      const tags = el("div", "data-tags");
+      if (isCross) {
+        tags.append(el("span", "data-badge cross", "跨端"));
+      }
+      const viaLabel = VIA_TEXT[d.via] || d.via || "未知方式";
+      const platformLabel = d.platform ? (PLATFORM_TEXT[d.platform] || d.platform) : "";
+      const sourceText = platformLabel && !isBlocked ? `${platformLabel} · ${viaLabel}` : viaLabel;
+      const badgeCls = isBlocked ? "data-badge blocked" : (isReuse ? "data-badge reuse" : "data-badge");
+      tags.append(el("span", badgeCls, sourceText));
+      dd.append(tags);
+
+      const entryText = String(d.entry || "").trim();
+      if (entryText) {
+        dd.append(el("p", "data-entry", entryText));
+      }
+      dl.append(dd);
+      step.append(dl);
+      steps.append(step);
+    });
+
+    if (hasBlocked) row.classList.add("data-blocked");
+    row.dataset.cats = [...cats].join(" ");
+    cats.forEach((k) => { if (k in catCounts) catCounts[k] += 1; });
+
+    row.append(head, steps);
+    frag.append(row);
+  });
+
+  box.append(frag);
+
+  const defs = [
+    ["cross", "跨端授权"],
+    ["blocked", "造不出"],
+    ["local", "本端造数"],
+    ["reuse", "只读复用"],
+  ].filter(([k]) => catCounts[k] > 0);
+
+  if (defs.length >= 2) {
+    const makeBtn = (key, label, count) => {
+      const btn = el("button", "filter-pill");
+      btn.type = "button";
+      btn.dataset.filter = key;
+      btn.setAttribute("aria-pressed", String(dataFilter === key));
+      btn.append(label, el("span", "filter-count", String(count)));
+      btn.onclick = () => applyDataFilter(key);
+      return btn;
+    };
+    filters.append(makeBtn("all", "全部", list.length));
+    defs.forEach(([k, label]) => filters.append(makeBtn(k, label, catCounts[k])));
+    filters.classList.remove("hidden");
+    if (dataFilter !== "all" && !defs.some(([k]) => k === dataFilter)) {
+      dataFilter = "all";
+    }
+    applyDataFilter(dataFilter);
+  }
+}
+
 function renderPicker() {
   const pick = $("picker");
   const prevValue = pick.value;
@@ -1177,12 +1566,19 @@ function updateSummary() {
   $("reqCount").textContent = `${keptReq} / ${reqList.length}`;
   $("addCount").textContent = addedIds.length ? `已补充 ${addedIds.length} 条` : "可选";
 
+  const { list: dataCases, crossTotal } = dataPlanStats();
   const chips = [];
   if (state.feature) {
     chips.push(`<span class="meta-chip">功能 <strong>${esc(state.feature)}</strong></span>`);
   }
   chips.push(`<span class="meta-chip">已批准 <code>${cases.length}</code> 条</span>`);
-  chips.push(`<span class="meta-chip">最终需查库 <code>${finalTotal}</code> 条</span>`);
+  chips.push(`<a class="meta-chip meta-link" href="#sectionRequired">最终需查库 <code>${finalTotal}</code> 条</a>`);
+  if (dataCases.length) {
+    chips.push(`<a class="meta-chip meta-link" href="#sectionData">造数计划 <code>${dataCases.length}</code> 条</a>`);
+  }
+  if (crossTotal > 0) {
+    chips.push(`<a class="meta-chip meta-link meta-accent" href="#sectionData">跨端授权 <code>${crossTotal}</code> 项</a>`);
+  }
   $("meta").innerHTML = chips.join("");
 
   const blankRemoved = removedIds.filter((cid) => !String(removed[cid] || "").trim()).length;
@@ -1193,6 +1589,7 @@ function updateSummary() {
   const parts = [`最终需查库 ${finalTotal} 条`];
   if (removedIds.length) parts.push(`取消 ${removedIds.length} 条`);
   if (addedIds.length) parts.push(`补充 ${addedIds.length} 条`);
+  if (crossTotal > 0) parts.push(`授权跨端造数 ${crossTotal} 项`);
   if (missingReasons) {
     parts.push(`${missingReasons} 条待填原因`);
     noteEl.classList.add("warn");
@@ -1242,7 +1639,7 @@ function validateReasons() {
   if (msgs.length) {
     showBanner(msgs.join("；"), !firstInvalid);
     if (firstInvalid) {
-      firstInvalid.scrollIntoView({ behavior: "smooth", block: "center" });
+      firstInvalid.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
       firstInvalid.focus();
     }
     return false;
@@ -1286,7 +1683,7 @@ $("add").onclick = () => {
     const row = document.querySelector(`#required .case-item[data-cid="${CSS.escape(cid)}"]`);
     if (row && row._setChecked) {
       row._setChecked(true);
-      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
     }
   } else {
     const c = cases.find((x) => x.caseId === cid);
@@ -1311,6 +1708,9 @@ $("save").onclick = async () => {
   try {
     const r = await call("/api/save", { removed, added });
     const needMysqlWarn = r.required.length > 0 && r.mysql !== "FILLED";
+    const crossCfg = r.crossConfig || {};
+    const unreadyCross = Object.entries(crossCfg).filter(([, v]) => v !== "FILLED").map(([p]) => `${p}-private.json`);
+    const needCrossWarn = unreadyCross.length > 0;
     const items = [
       { label: "最终需 SQL 核验用例", value: `${r.required.length} 条`, tone: "ok" },
     ];
@@ -1320,6 +1720,9 @@ $("save").onclick = async () => {
     if (r.added && r.added.length) {
       items.push({ label: "人工补充查库", value: `${r.added.length} 条`, tone: "ok" });
     }
+    if (r.dataAuthorized && r.dataAuthorized.length) {
+      items.push({ label: "已授权跨端造数", value: `${r.dataAuthorized.length} 项`, tone: "ok" });
+    }
     if (r.required.length > 0) {
       items.push({
         label: "MySQL 连接配置",
@@ -1327,12 +1730,22 @@ $("save").onclick = async () => {
         tone: r.mysql === "FILLED" ? "ok" : "warn",
       });
     }
+    if (Object.keys(crossCfg).length > 0) {
+      items.push({
+        label: "跨端造数配置",
+        value: needCrossWarn ? `未配置完整（${unreadyCross.join("、")}）` : "已配置完整",
+        tone: needCrossWarn ? "warn" : "ok",
+      });
+    }
+    const missingFiles = [];
+    if (needMysqlWarn) missingFiles.push("mysql-private.json");
+    if (needCrossWarn) missingFiles.push(...unreadyCross);
     finish(
-      "查库清单已保存",
+      "查库与造数清单已保存",
       items,
-      needMysqlWarn ? "warn" : "ok",
-      needMysqlWarn
-        ? "需查库的用例在补全 mysql-private.json 前会记为 blocked。请先补全 MySQL 配置再开始端测。"
+      missingFiles.length ? "warn" : "ok",
+      missingFiles.length
+        ? `补全 ${missingFiles.join("、")} 前，相关用例会记为 blocked。请先补全配置再开始端测。`
         : "可以关闭此页，回到对话继续端测。"
     );
   } catch (e) {
@@ -1364,11 +1777,13 @@ call("/api/state").then((s) => {
   }
   renderRequired();
   renderPicker();
+  renderDataPlan();
   updateSummary();
   $("save").disabled = false;
 }).catch((e) => {
   $("meta").textContent = "";
   $("reqCount").textContent = "—";
+  $("dataCount").textContent = "—";
   showBanner("加载失败：" + e.message);
 });
 </script>

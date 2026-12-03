@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import run_layout
 from case_contract import CASES, case_format, load_cases, review_artifact_matches, review_artifacts
 from case_reuse import evaluate_reuse, public_reuse_report
-from phase_gate import Gate, case_review_baseline_gaps, case_review_gaps, read_json, verify_design_proof
+from phase_gate import Gate, case_review_baseline_gaps, case_review_gaps, db_review_gaps, read_json, verify_design_proof
 
 CASES_TOOL = "python3 <prd-to-cases>/scripts/cases_tool.py"
 
@@ -239,6 +239,18 @@ def inspect_run(run_dir: Path) -> dict:
         if gaps:
             return step(stage, command, doc, gaps)
         completed.append(stage)
+        if stage == "review":
+            from lifecycle import approved_cases
+            gaps = db_review_gaps(run_dir, approved_cases(run_dir, manifest))
+            if gaps:
+                return step(
+                    "db_review",
+                    f"逐条判断已批准用例是否查库、data 前置从哪端造，写 cases/db-checks.json，再后台运行 python3 <argus>/scripts/db_review.py "
+                    f"{run_dir}，请人员在本机确认页核对、补充并保存",
+                    "skills/argus/references/mysql.md#1-判断是否查库",
+                    gaps,
+                )
+            completed.append("db_review")
 
     return step("completed", "全部阶段门禁已通过，按 SKILL.md 第 8 节清理并交付", "skills/argus/SKILL.md#8-报告与清理", [])
 

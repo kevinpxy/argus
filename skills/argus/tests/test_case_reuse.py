@@ -13,7 +13,7 @@ import case_reuse
 import lifecycle
 import next_step
 import phase_gate
-from test_design import write_cases
+from test_design import confirm_db_checks, write_cases
 
 
 def write_json(path: Path, data) -> None:
@@ -131,6 +131,7 @@ class CaseReuseAndSnapshotTest(unittest.TestCase):
             "--round", str(review_round),
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        confirm_db_checks(run_dir)
         return json.loads(res.stdout)
 
     def test_approve_freezes_immutable_snapshot_and_preserves_prior_rounds(self):

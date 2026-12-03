@@ -12,7 +12,9 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import lifecycle
 from case_contract import execution_cases, review_artifacts
-from phase_gate import (Gate, consumed_preconditions, precondition_consumption_gaps,
+from test_design import confirm_db_checks
+from phase_gate import (Gate, consumed_preconditions, data_plan_kind_gaps, data_plan_receipt_gaps, db_assert_gaps,
+                        db_check_gaps, precondition_consumption_gaps,
                         precondition_evidence_gaps, precondition_kind_gaps,
                         unrepaired_script_defect_gaps)
 from metrics import summarize
@@ -54,6 +56,7 @@ class LifecycleTests(unittest.TestCase):
                        "discoveredTitles": {f"C{i}": f"title {i}"}})
             self.write(f"tmp/T{i}/1/owner.json", {"runId": "R1", "taskId": f"T{i}", "attempt": 1, "state": "stopped"})
             (self.run / f"tmp/T{i}/1/cache").write_text("temporary")
+        confirm_db_checks(self.run)
 
     def write(self, name, data):
         p = self.run / name
@@ -86,6 +89,7 @@ class LifecycleTests(unittest.TestCase):
             "reviewedAt": "2026-11-06T10:00:00+08:00", "approvalRef": "evidence/approval.json",
             "approvalHash": lifecycle.file_hash(self.run / "evidence/approval.json")}
         self.write("manifest.json", self.manifest)
+        confirm_db_checks(self.run)
 
     def shared_modules(self):
         self.plan["tasks"].insert(0, {"taskId": "LOGIN", "caseIds": [],
@@ -580,6 +584,80 @@ class LifecycleTests(unittest.TestCase):
         items[0]["status"] = "blocked"
         (self.run / "evidence/preconditions/C1.json").unlink()
         self.assertEqual(precondition_evidence_gaps(self.run, tasks, items), [])
+
+    def test_db_checks_need_level_and_reason_per_approved_case(self):
+        cases = [{"caseId": "C1"}]
+        na = {"level": "na", "reason": "纯界面交互"}
+        self.assertEqual(db_check_gaps(cases, {"C1": na}), [])
+        for checks in ({}, {"C1": {"level": "na"}}, {"C1": {"level": "na", "reason": " "}},
+                       {"C1": {"level": "maybe", "reason": "x"}}, {"C1": na, "C9": na}):
+            with self.subTest(checks=checks):
+                self.assertTrue(db_check_gaps(cases, checks))
+
+    def test_data_plan_names_source_platform_or_why_it_cannot_be_built(self):
+        cases = [{"caseId": "C1", "fixtures": ["已登录", "存在归档品牌"]}]
+        na = {"level": "na", "reason": "纯界面交互"}
+        web = {"index": 1, "via": "ui", "platform": "web", "entry": "后台品牌管理新建后归档"}
+        for data, ok in (([], True), ([web], True),
+                         ([{"index": 1, "via": "sql", "entry": "无归档入口，只读复用历史记录"}], True),
+                         ([{"index": 1, "via": "none", "entry": "后台无归档入口且未配 MySQL"}], True),
+                         ({"index": 1}, False), ([{**web, "index": 2}], False), ([web, web], False),
+                         ([{**web, "via": "guess"}], False), ([{**web, "platform": None}], False),
+                         ([{"index": 1, "via": "sql", "platform": "web", "entry": "x"}], False),
+                         ([{**web, "entry": " "}], False)):
+            with self.subTest(data=data):
+                gaps = db_check_gaps(cases, {"C1": {**na, "data": data}})
+                self.assertEqual(not gaps, ok, gaps)
+
+    def test_precondition_kinds_follow_confirmed_data_plan(self):
+        self.write("cases/db-checks.json", {"schemaVersion": 1, "checks": {
+            "C1": {"level": "na", "reason": "x", "data": [{"index": 1, "via": "ui", "platform": "web", "entry": "后台建品牌"}]},
+            "C2": {"level": "na", "reason": "x"}}})
+        for kinds, ok in (({"C1": ["state", "data"], "C2": ["state"]}, True),
+                          ({"C1": ["state", "state"], "C2": ["state"]}, False),
+                          ({"C1": ["state", "data"], "C2": ["data"]}, False)):
+            with self.subTest(kinds=kinds):
+                gaps = data_plan_kind_gaps(self.run, [{"taskId": "T1", "preconditionKinds": kinds}])
+                self.assertEqual(not gaps, ok, gaps)
+
+    def test_cross_platform_receipt_must_come_from_planned_platform(self):
+        self.write("cases/db-checks.json", {"schemaVersion": 1, "checks": {
+            "C1": {"level": "na", "reason": "x", "data": [{"index": 0, "via": "ui", "platform": "web", "entry": "后台建品牌"}]},
+            "C2": {"level": "na", "reason": "x", "data": [{"index": 0, "via": "ui", "platform": "mobile", "entry": "App 建线索"}]}}})
+        items = [{"caseId": "C1", "status": "passed"}, {"caseId": "C2", "status": "passed"}]
+        planned = {"index": 0, "source": "ui", "platform": "web", "ids": ["B-1"], "evidenceRefs": []}
+        self.write("evidence/preconditions/C2.json", {"schemaVersion": 1, "caseId": "C2",
+                                                       "items": [{"index": 0, "source": "ui", "ids": ["L-1"]}]})
+        for entry, ok in ((planned, True), ({**planned, "platform": None}, False),
+                          ({**planned, "platform": "mobile"}, False), ({**planned, "source": "sql"}, False)):
+            self.write("evidence/preconditions/C1.json", {"schemaVersion": 1, "caseId": "C1", "items": [entry]})
+            with self.subTest(entry=entry):
+                gaps = data_plan_receipt_gaps(self.run, items, {"mobile"})
+                self.assertEqual(not gaps, ok, gaps)
+        items[0]["status"] = "blocked"
+        self.write("evidence/preconditions/C1.json", {"schemaVersion": 1, "caseId": "C1", "items": []})
+        self.assertEqual(data_plan_receipt_gaps(self.run, items, {"mobile"}), [])
+
+    def test_passed_required_db_case_needs_sql_receipt(self):
+        confirm_db_checks(self.run, required={"C1"})
+        items = [{"caseId": "C1", "status": "passed"}, {"caseId": "C2", "status": "passed"}]
+        self.write("evidence/db/C1-query.json", {"rows": 1})
+        good = {"caseId": "C1", "status": "passed", "agentId": "sql-1",
+                "assertions": [{"field": "status", "expected": "ARCHIVED", "actual": "ARCHIVED"}],
+                "evidenceRefs": ["evidence/db/C1-query.json"]}
+        self.assertTrue(db_assert_gaps(self.run, items))
+        for receipt, ok in (({**good, "status": "blocked"}, False), ({**good, "caseId": "C2"}, False),
+                            ({**good, "agentId": ""}, False), ({**good, "assertions": []}, False),
+                            ({**good, "evidenceRefs": ["evidence/db/missing.json"]}, False), (good, True)):
+            self.write("evidence/db-assert/C1.json", receipt)
+            with self.subTest(receipt=receipt):
+                gaps = db_assert_gaps(self.run, items)
+                self.assertEqual(not gaps, ok, gaps)
+        (self.run / "evidence/db-assert/C1.json").unlink()
+        items[0]["status"] = "blocked"
+        self.assertEqual(db_assert_gaps(self.run, items), [])
+        self.write("cases/db-checks.json", {"schemaVersion": 1, "checks": {"C1": {"level": "na", "reason": "事后改判"}}})
+        self.assertTrue(any("确认后被改动" in g for g in db_assert_gaps(self.run, items)))
 
     def test_scripts_gate_blocks_missing_or_extra_discovered_cases(self):
         for tid in ("T1", "T2"):

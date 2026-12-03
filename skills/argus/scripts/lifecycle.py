@@ -14,7 +14,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (digest, run_layout, file_hash, path_names, publish_bytes, require, safe_path, unique,
                     write_bytes_atomic, write_json_atomic)
-from case_contract import (CASES,
+from case_contract import (CASES, DB_CHECKS, DB_REVIEW,
                            execution_cases as convert, load_cases, render_review_artifact, require_judgeable,
                            review_artifact_matches, review_artifacts)
 from case_reuse import (APPROVE_DECISION, REUSE_DECISION, approval_scope, evaluate_reuse, expected_input_hash,
@@ -250,6 +250,10 @@ def reuse_approval(run, raw_ref, actor, recorded_at, source_ref, review_round=1,
         cases_target = safe_path(run, CASES)
         if not info["casesPresent"]:
             write_bytes_atomic(cases_target, safe_path(parent_dir, parent["approvedCasesRef"]).read_bytes())
+        for rel in (DB_CHECKS, DB_REVIEW):  # 回执绑定已批准用例哈希，用例变了自然失效
+            inherited = safe_path(parent_dir, rel)
+            if not safe_path(run, rel).is_file() and inherited.is_file():
+                write_bytes_atomic(safe_path(run, rel), inherited.read_bytes())
 
         doc = load_cases(run)
         if not review_artifact_matches(run, doc):

@@ -69,6 +69,19 @@ def write_cases(run, doc=DOC, render=True, fmt="xlsx", reviewed=True):
         assert cases_tool(["render", str(path), "--out", str(run / "cases"), "--format", fmt]) == 0
 
 
+def confirm_db_checks(run, required=()):
+    """模拟人员在查库确认页保存：已批准用例逐条写结论，回执绑定用例与清单哈希。"""
+    import lifecycle
+    cases = lifecycle.approved_cases(run, json.loads((run / "manifest.json").read_text(encoding="utf-8")))
+    checks = {c["caseId"]: {"level": "required", "reason": "结论依赖库表"} if c["caseId"] in required
+              else {"level": "na", "reason": "纯界面交互"} for c in cases}
+    (run / "cases/db-checks.json").write_text(json.dumps({"schemaVersion": 1, "checks": checks}), encoding="utf-8")
+    (run / "cases/db-review.json").write_text(json.dumps({
+        "schemaVersion": 1, "actorType": "human", "removed": {}, "added": {},
+        "casesHash": phase_gate.digest(cases),
+        "checksHash": phase_gate.file_hash(run / "cases/db-checks.json")}), encoding="utf-8")
+
+
 class DesignGateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

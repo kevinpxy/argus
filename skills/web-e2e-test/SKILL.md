@@ -34,7 +34,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 - 每个角色实例/租户/worker/case 独立认证和 Context，可变资源按 runId+worker+attempt+caseId 隔离。同一用例的角色会话可同时保留，账号选择、生命周期及脱敏按 [多角色用例编排](../argus/references/multi-role.md)；角色会话不跨用例复用。
 - 按 [前置数据证据](../argus/references/contracts.md#前置数据证据) 走真实业务流程准备带 runId 前缀的 fixtures 并登记精确资源 ID；`data` 前置由脚本按 [前置记录 ID](references/harness.md#前置记录-id) 读取。
-- 用例依赖 App 端数据时，按 [跨端数据配合](../argus/references/contracts.md#跨端数据配合) 核对配合端配置与授权并询问缺项。
+- 造数计划中由 App 端造的数据按 [跨端造数任务](../argus/references/execution-planning.md#跨端造数任务) 在 App 端 Appium harness 中先行准备，缺项按 [跨端数据配合](../argus/references/contracts.md#跨端数据配合) 询问。
 - 测试级 fixture 管可变对象，worker 级只共享安全连接/只读资源。
 
 ## 4. 接收脚本与执行断言
@@ -45,7 +45,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 - UI 断言按真实用户操作路径验证业务行为；API 验证 HTTP、业务码、契约和后置状态。依据业务规则审查生成代码后执行，mock 依赖单独标注。
 - 验证「只改输入、不提交时列表保持原样、不发新查询」这类预期，用 `page.on('request')` 统计对应接口的请求次数没有增加，并比对操作前后的完整业务 ID 列表（虚拟滚动表格需滚动采集或取接口响应）。视口内可见的行会随滚动和虚拟列表回收变化，只作佐证。
-- 每条用例执行前按 [数据库核验规则](../argus/references/mysql.md) 判断是否查库；需要时由主 Agent 调度独立 SQL agent 并汇总回执，业务 runner 保留业务断言并传递业务 ID 与页面观测状态。
+- `cases/db-checks.json` 标为 `required` 的用例（端测前按 [判断是否查库](../argus/references/mysql.md#1-判断是否查库) 经人员确认），由主 Agent 调度独立 SQL agent 并汇总回执，业务 runner 保留业务断言并传递业务 ID 与页面观测状态。
 - 多角色用例先核对 [步骤计划与依赖](../argus/references/multi-role.md#步骤计划与依赖) 与批准用例一致，完整链在一个 test/Playwright worker 内执行；等待前置业务状态，只并行经确认独立的批次。前置失败阻断后继，收齐已启动独立分支结果后汇总一个用例结果，必需断言全部完成才 passed。
 
 ### 页面探针

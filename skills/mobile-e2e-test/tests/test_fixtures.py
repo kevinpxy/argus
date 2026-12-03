@@ -77,20 +77,35 @@ class PrefixAndCalibrationTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "collide"):
             fixtures.make_prefix(lambda p: True, attempts=2)
 
-    def test_calibration_picks_first_candidate_meeting_target_and_records_version(self):
-        evaluate = {"a": 59, "b": 60, "c": 61}.get
-        result = fixtures.calibrate(["a", "b", "c"], evaluate, lambda v: v >= 60, "v3")
-        self.assertEqual(result, {"input": "b", "observed": 60, "algorithmVersion": "v3", "tried": 2})
+    def test_calibration_picks_first_candidate_meeting_target_and_records_version_and_prefix(self):
+        evaluate = {"at1a2b3c品牌A": 59, "at1a2b3c品牌B": 60}.get
+        result = fixtures.calibrate(["at1a2b3c品牌A", "at1a2b3c品牌B"], evaluate, lambda v: v >= 60, "v3", "at1a2b3c")
+        self.assertEqual(result, {"input": "at1a2b3c品牌B", "observed": 60, "algorithmVersion": "v3",
+                                  "prefix": "at1a2b3c", "tried": 2})
         with self.assertRaisesRegex(ValueError, "no candidate"):
-            fixtures.calibrate(["a"], evaluate, lambda v: v > 100, "v3")
+            fixtures.calibrate(["at1a2b3c品牌A"], evaluate, lambda v: v > 100, "v3", "at1a2b3c")
+        with self.assertRaisesRegex(ValueError, "prefix"):
+            fixtures.calibrate(["品牌B"], evaluate, lambda v: v >= 60, "v3", "at1a2b3c")
 
-    def test_frozen_calibration_is_reused_until_algorithm_changes(self):
+    def test_frozen_calibration_is_reused_until_algorithm_or_prefix_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)
-            fixtures.freeze_calibration(run, "threshold", {"input": "b", "observed": 60, "algorithmVersion": "v3", "tried": 2})
-            self.assertEqual(fixtures.frozen_calibration(run, "threshold", "v3")["input"], "b")
-            self.assertIsNone(fixtures.frozen_calibration(run, "threshold", "v4"))
-            self.assertIsNone(fixtures.frozen_calibration(run, "other", "v3"))
+            fixtures.freeze_calibration(run, "threshold", {"input": "at1a2b3c品牌B", "observed": 60,
+                                                           "algorithmVersion": "v3", "prefix": "at1a2b3c", "tried": 2})
+            self.assertEqual(fixtures.frozen_calibration(run, "threshold", "v3", "at1a2b3c")["input"], "at1a2b3c品牌B")
+            self.assertIsNone(fixtures.frozen_calibration(run, "threshold", "v4", "at1a2b3c"))
+            self.assertIsNone(fixtures.frozen_calibration(run, "threshold", "v3", "at9f9f9f"))
+            self.assertIsNone(fixtures.frozen_calibration(run, "other", "v3", "at1a2b3c"))
+
+    def test_wait_visible_polls_until_found_then_reports_wait(self):
+        now, answers = [0.0], iter([None, [], ["B-7"]])
+        result = fixtures.wait_visible(lambda: next(answers), timeout=10, interval=2,
+                                       clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
+        self.assertEqual(result, {"found": ["B-7"], "attempts": 3, "waitedSeconds": 4.0})
+        now[0] = 0.0
+        with self.assertRaisesRegex(TimeoutError, "not visible after 3 attempts"):
+            fixtures.wait_visible(lambda: None, timeout=5, interval=2,
+                                  clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s))
 
 
 class RegistryTest(unittest.TestCase):

@@ -64,6 +64,15 @@ python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventor
 - 端口统一登记为 `port:<host>:<number>`。Android 核对 udid/systemPort，用到 WebView 或录像时核对 chromedriverPort/mjpegServerPort。iOS 核对 udid/wdaLocalPort，Xcode 模式另核对 derivedDataPath 与签名。只用空闲端口。参考 [UiAutomator2](https://github.com/appium/appium-uiautomator2-driver) 与 [XCUITest](https://appium.github.io/appium-xcuitest-driver/latest/guides/parallel-tests/) 对应版本文档。
 - Session ID、实际 capabilities、驱动版本写入受保护证据。无论正常还是异常，先采证据，再在 finally 中 delete session、清理资源，确认 Session 结束后 finish。单设备最多一个执行会话；设备锁管不到后端数据竞争，后端账号和数据也要隔离。
 
+## 跨端造数任务
+
+造数计划确认回执 `cases/db-review.json` 的 `dataAuthorized` 非空时，冻结执行计划前为每个配合端加一个造数任务，与被测端用例任务分开：
+
+- 造数任务 `platform` 取配合端，`caseIds` 为空，`accountRequirements` 写造数所需角色。inventory 同时列出配合端路线（Web 浏览器槽位或已授权设备），`execution.py` 同时传两端私有文件。
+- 被测端用例任务用 `dependsOn` 依赖造数任务。
+- 造数任务在配合端技能的私有 harness 中执行：Web 端用 [web-e2e-test](../../web-e2e-test/SKILL.md) 的 Playwright harness，App 端用 [mobile-e2e-test](../../mobile-e2e-test/SKILL.md) 的 Appium harness。按 `fixtures.json` 的 `ref` 走真实流程，逐条登记 Registry 并写入 `precondition.json` 对应项（标 `platform`）。
+- 被测端用例全部结束后，仍由配合端 harness 按登记 ID 逆序清理。
+
 ## 账号池
 
 同一角色或租户需要多个专用账号时，引导用户在现有 `web-private.json` 或 `mobile-private.json` 中本地编辑 `accountPools`，格式为角色 → 租户 → 账号数组，无租户用空字符串。文件保持权限 0600，密码只存在于这些文件和 runner 内存中。创建模板只增加空字段。

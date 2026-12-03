@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bug-reporter" / "s
 from common import digest, file_hash, run_layout, safe_path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mobile-e2e-test/scripts/harness"))
 from mobile_kit import mobile_check_gaps
-from case_contract import (case_format, load_cases,
+from case_contract import (DB_CHECKS, DB_REVIEW, case_format, load_cases,
                            norm_text, review_artifact_matches, review_artifacts, summary, verify_survey)
 from publish_view import DISPLAY_REGRESSION_SKIP, publish
 from case_reuse import evaluate_reuse, verify_reused_case_review_receipt
@@ -248,6 +248,151 @@ def precondition_kind_gaps(cases, tasks) -> list[str]:
                 if not plain_state and not (isinstance(reason, str) and reason.strip()):
                     gaps.append(f"{cid}: 前置 {index}「{text}」不像单纯的会话/页面状态，标 data；"
                                 f"确属状态时在 stateReasons.{cid}.\"{index}\" 写明理由")
+    return gaps
+
+
+DB_LEVELS = {"required", "na"}
+
+
+def load_db_checks(run_dir) -> dict:
+    """cases/db-checks.json 的 checks 映射；文件缺失或格式错误返回空映射，由 scripts 门禁报缺口。"""
+    data = read_json(safe_path(Path(run_dir), DB_CHECKS))
+    checks = data.get("checks") if isinstance(data, dict) else None
+    return checks if isinstance(checks, dict) else {}
+
+
+def confirmed_db_review(run_dir, cases) -> dict | None:
+    """人员在查库确认页保存的回执；已批准用例或清单在确认后变动时视为未确认。"""
+    run_dir = Path(run_dir)
+    review = read_json(safe_path(run_dir, DB_REVIEW))
+    checks = safe_path(run_dir, DB_CHECKS)
+    if (isinstance(review, dict) and review.get("actorType") == "human" and checks.is_file()
+            and review.get("casesHash") == digest(cases) and review.get("checksHash") == file_hash(checks)):
+        return review
+    return None
+
+
+DATA_VIA = {"ui", "api", "sql", "none"}
+
+
+def _data_item_ok(item, count: int, seen: set) -> bool:
+    if not isinstance(item, dict):
+        return False
+    idx, via, platform, note = item.get("index"), item.get("via"), item.get("platform"), item.get("entry")
+    return (type(idx) is int and 0 <= idx < count and idx not in seen and via in DATA_VIA
+            and (platform in PRECONDITION_PLATFORMS if via in ("ui", "api") else platform is None)
+            and isinstance(note, str) and bool(note.strip()))
+
+
+def data_plan_gaps(case, entry) -> list[str]:
+    """造数计划逐条对应 data 前置：ui/api 写来源端，sql 只读复用已有记录，none 写明造不出的原因。"""
+    cid, count = case["caseId"], len(case.get("fixtures") or [])
+    plan = entry.get("data", []) if isinstance(entry, dict) else []
+    if not isinstance(plan, list):
+        return [f"{cid}: {DB_CHECKS} 的 data 须为数组"]
+    seen = set()
+    for item in plan:
+        if not _data_item_ok(item, count, seen):
+            return [f"{cid}: {DB_CHECKS} 的 data 项须写不重复的前置 index（0..{count - 1}）、via（ui/api/sql/none）与 entry，"
+                    f"仅 ui/api 写 platform（web/mobile）"]
+        seen.add(item["index"])
+    return []
+
+
+def db_check_gaps(cases, checks) -> list[str]:
+    """每条已批准用例都要有查库结论与理由及合法的造数计划，且不含多余用例。"""
+    gaps = []
+    ids = [case["caseId"] for case in cases]
+    extra = sorted(set(checks) - set(ids))
+    if extra:
+        gaps.append(f"{DB_CHECKS} 含不存在的用例：{', '.join(extra[:8])}")
+    for case in cases:
+        cid = case["caseId"]
+        entry = checks.get(cid)
+        level = entry.get("level") if isinstance(entry, dict) else None
+        reason = entry.get("reason") if isinstance(entry, dict) else None
+        if level not in DB_LEVELS or not (isinstance(reason, str) and reason.strip()):
+            gaps.append(f"{cid}: {DB_CHECKS} 须写 level（required 或 na）与 reason")
+        gaps.extend(data_plan_gaps(case, entry))
+    return gaps
+
+
+def data_plan(run_dir) -> dict[str, dict[int, dict]]:
+    """已写入清单的造数计划：caseId → 前置序号 → 计划项。"""
+    return {cid: {item["index"]: item for item in entry.get("data") or [] if isinstance(item, dict)}
+            for cid, entry in load_db_checks(run_dir).items() if isinstance(entry, dict)}
+
+
+def data_plan_kind_gaps(run_dir, tasks) -> list[str]:
+    """脚本计划标为 data 的前置须与人员确认的造数计划一一对应。"""
+    plan = {cid: set(items) for cid, items in data_plan(run_dir).items() if items}
+    declared = {cid: {i for i, kind in enumerate(kinds) if kind == "data"}
+                for task in tasks for cid, kinds in (task.get("preconditionKinds") or {}).items()
+                if isinstance(kinds, list)}
+    declared = {cid: idx for cid, idx in declared.items() if idx}
+    return [f"{cid}: preconditionKinds 的 data 前置 {sorted(declared.get(cid, ()))} 与已确认造数计划 "
+            f"{sorted(plan.get(cid, ()))} 不一致，改脚本计划或改 {DB_CHECKS} 后重新确认"
+            for cid in sorted(set(plan) | set(declared)) if plan.get(cid) != declared.get(cid)]
+
+
+def data_plan_receipt_gaps(run_dir, items, platforms) -> list[str]:
+    """通过的用例里，计划由另一端造的数据须在回执中标该端且走真实流程，计划走流程的不能改用 sql 复用。"""
+    plan = data_plan(run_dir)
+    gaps = []
+    for item in items:
+        cid = item.get("caseId")
+        if item.get("status") not in ("passed", "flaky") or not plan.get(cid):
+            continue
+        receipt = read_json(safe_path(Path(run_dir), run_layout.rel(run_dir, "precondition", case=cid)))
+        entries = receipt.get("items") if isinstance(receipt, dict) and receipt.get("caseId") == cid else None
+        by_index = {e.get("index"): e for e in entries or [] if isinstance(e, dict)}
+        for idx, planned in sorted(plan[cid].items()):
+            got = by_index.get(idx)
+            if got is None or planned["via"] not in ("ui", "api"):
+                continue
+            if got.get("source") == "sql":
+                gaps.append(f"{cid}: 前置 {idx} 计划走 {planned['platform']} 端真实流程造数，回执却用 sql 复用；"
+                            f"造不出时改 {DB_CHECKS} 后重新确认")
+            elif planned["platform"] not in platforms and got.get("platform") != planned["platform"]:
+                gaps.append(f"{cid}: 前置 {idx} 计划由 {planned['platform']} 端造数，回执须标 platform={planned['platform']}")
+    return gaps
+
+
+def db_review_gaps(run_dir, cases) -> list[str]:
+    """端测前查库清单须覆盖已批准用例，并经人员在确认页保存。"""
+    gaps = db_check_gaps(cases, load_db_checks(run_dir))
+    if not gaps and confirmed_db_review(run_dir, cases) is None:
+        gaps.append("查库清单未经人员确认或确认后有变动：运行 db_review.py <runDir> 由人员在确认页核对保存")
+    return gaps
+
+
+def required_db_cases(run_dir) -> set[str]:
+    return {cid for cid, entry in load_db_checks(run_dir).items()
+            if isinstance(entry, dict) and entry.get("level") == "required"}
+
+
+def db_assert_gaps(run_dir, items) -> list[str]:
+    """查库清单须与人员确认回执一致；level=required 的用例判 passed/flaky 前，须有本用例独立 SQL agent 写下的 passed 回执。"""
+    required = required_db_cases(run_dir)
+    gaps = []
+    checks = safe_path(Path(run_dir), DB_CHECKS)
+    review = read_json(safe_path(Path(run_dir), DB_REVIEW))
+    if checks.is_file() and not (isinstance(review, dict) and review.get("checksHash") == file_hash(checks)):
+        gaps.append(f"{DB_CHECKS} 在人员确认后被改动：重新运行 db_review.py <runDir> 确认")
+    for item in items:
+        cid = item.get("caseId") or "<no-id>"
+        if cid not in required or item.get("status") not in ("passed", "flaky"):
+            continue
+        ref = run_layout.rel(run_dir, "dbAssert", case=cid)
+        receipt = read_json(safe_path(Path(run_dir), ref))
+        refs = receipt.get("evidenceRefs") if isinstance(receipt, dict) else None
+        ok = (isinstance(receipt, dict) and receipt.get("caseId") == cid and receipt.get("status") == "passed"
+              and str(receipt.get("agentId") or "").strip()
+              and isinstance(receipt.get("assertions"), list) and receipt["assertions"]
+              and isinstance(refs, list) and refs and all(_run_file(run_dir, r) for r in refs))
+        if not ok:
+            gaps.append(f"{cid}: 查库结论为 required，通过结论缺少 SQL 核验通过回执 {ref}；"
+                        f"MySQL 未就绪记 blocked，核验不符记 failed")
     return gaps
 
 
@@ -922,6 +1067,7 @@ class Gate:
         except (ValueError, KeyError, TypeError, OSError) as exc:
             self.need(False, "用例未批准不得生成脚本：" + str(exc))
             return
+        self.gaps.extend(db_review_gaps(self.run_dir, cases))
         plan_path = (self.manifest.get("scripts") or {}).get("planRef") or "cases/scripts/plan.json"
         plan = read_json(safe_path(self.run_dir, plan_path))
         if not self.need(isinstance(plan, dict) and plan.get("tasks"), f"缺少脚本计划 {plan_path}"):
@@ -955,6 +1101,7 @@ class Gate:
                           and 0 <= r["index"] < counts.get(cid, 0) for r in required), f"{cid}: 无效断言索引")
                 self.need(required == declared.get(cid, []), f"{cid}: 采集到的移动端断言与脚本计划不一致")
         self.gaps.extend(precondition_kind_gaps(cases, plan["tasks"]))
+        self.gaps.extend(data_plan_kind_gaps(self.run_dir, plan["tasks"]))
         covered = {item.get("caseId") for item in discovered if isinstance(item, dict)}
         uncovered = [item.get("caseId") for item in cases if item.get("caseId") not in covered]
         extra = sorted(covered - {item.get("caseId") for item in cases})
@@ -996,6 +1143,8 @@ class Gate:
         try:
             plan = read_json(safe_path(self.run_dir, plan_path)) or {}
             self.gaps.extend(precondition_evidence_gaps(self.run_dir, plan.get("tasks") or [], items))
+            self.gaps.extend(db_assert_gaps(self.run_dir, items))
+            self.gaps.extend(data_plan_receipt_gaps(self.run_dir, items, platforms))
         except ValueError as exc:
             self.need(False, "前置数据证据校验失败：" + str(exc))
         self._unpublished_scripts()
@@ -1072,6 +1221,8 @@ class Gate:
             results = read_json(self.run_dir / "results.json")
             items = results if isinstance(results, list) else (results or {}).get("results") or []
             self.gaps.extend(failed_case_report_gaps(items, text))
+            if required_db_cases(self.run_dir):
+                self.need("数据库" in text, "report.md 缺少「数据库」核验摘要（cases/db-checks.json 含 required 用例）")
         self._unpublished_scripts()
         self._runtime_cleanup()
 
