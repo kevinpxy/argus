@@ -158,8 +158,9 @@ class InlineOverridesTests(unittest.TestCase):
                 self.assertEqual(data["config"], expected)
                 self.assertEqual(data["runId"], report["runId"])
                 self.assertEqual(snapshot.parent.parent, project_dir / "suites" / "demo" / "runs")
+                self.assertEqual(snapshot.name, "run-config.json")
                 self.assertEqual(sorted(snapshot.parent.iterdir()),
-                                 [snapshot, snapshot.parent / "cases", snapshot.parent / "manifest.json"])
+                                 sorted([snapshot, snapshot.parent / "cases", snapshot.parent / "manifest.json"]))
                 self.assertNotIn("private-test-secret", snapshot.read_text() + json.dumps(report))
                 snapshots.append(snapshot)
             self.assertNotEqual(*snapshots)
@@ -385,6 +386,7 @@ class ProjectNamingTests(unittest.TestCase):
                 "delivery": {"mode": "local"}, "bugPublisher": {"method": "local", "localFormat": "csv"}})
             run_id = str(uuid.uuid4())
             _, sources, _, snapshot = freeze_run(root / "todo-app", "codex", run_id, **options, suite="demo")
+            snapshot.with_name("results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
             summary = dict.fromkeys(("status", "scope", "coverage", "p0", "counts", "cleanup", "limitations"), "test")
             summary.update(featureOverview="test", caseCount=0, executedCount=0, passedCount=0,
                            incompleteCases=[], executor="", executedAt="2026-11-05T00:00:00+00:00")

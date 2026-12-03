@@ -71,7 +71,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 ## 6. 保存 attempt 证据
 
 - 保存每次 attempt、首次失败、脱敏后的断言、截图、设备与 Appium 日志、page source，以及可用时的录屏。Playwright trace 不适用。
-- runner 原始输出保存在 `evidence/appium-results.json`，由 execution 门禁校验。目录结构和转换为 `results.json` 的方式见 [执行骨架](references/harness.md#证据)。
+- runner 原始输出保存在 `raw/appium-results.json`，由 execution 门禁校验。目录结构和转换为 `results.json` 的方式见 [执行骨架](references/harness.md#证据)。
 - 缺证据记为 `evidence_missing`；判定通过需要业务状态断言，截图只作佐证。先失败后通过的最终状态以 `results.py` 输出为准，口径见[文件与状态](../argus/references/contracts.md#文件与状态)。
 - 设备释放前按[主动观察用户操作](references/assertions.md#主动观察用户操作)收齐本轮回执。
 

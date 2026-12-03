@@ -14,7 +14,7 @@ UI 采集到的列表与接口在同一参数下返回的列表逐项对账：
 3. 执行：
 
    ```text
-   python3 <this-skill>/scripts/compare.py <ui.json> <api.json> --mapping <mapping.json> --out <runDir>/evidence/reconcile/<caseId>.json
+   python3 <this-skill>/scripts/compare.py <ui.json> <api.json> --mapping <mapping.json> --out <runDir>/evidence/<caseId>/reconcile.json
    ```
 
    报告内容以脚本输出为准。接口顺序不代表展示顺序时加 `--no-order`。
@@ -33,13 +33,13 @@ UI 采集到的列表与接口在同一参数下返回的列表逐项对账：
 2. 根据刚看到的状态，选一个最能验证疑点的相邻动作。例如用户返回后，刚才的选择应如何呈现？在授权和预算内用可逆操作验证，保存前后证据；需要额外写入或预算耗尽时记下待核点。
 3. 协调者将动作与脱敏画面交给[视觉检查](../../argus/references/agents.md#视觉检查)，结合实际输入和状态变化核实影响。必要时安全复现。按[缺陷归因](../../bug-reporter/SKILL.md#1-分类并复现失败)处理，个人样式偏好单列为建议。
 
-**完成条件。** 设备释放前，协调者在 `evidence/interaction-review.json` 记录所观察的路径和缺口。同一设备、路径和状态可合并记录，逐次查看各自的画面。回执按下例填写，校验以 execution 门禁输出为准。
+**完成条件。** 设备释放前，协调者在 `gates/interaction-review.json` 记录所观察的路径和缺口。同一设备、路径和状态可合并记录，逐次查看各自的画面。回执按下例填写，校验以 execution 门禁输出为准。
 
 ```json
 {"schemaVersion":1,"reviews":[{
   "reviewer":"观察者","scope":"设备、路径与状态","attemptHashes":["对应 attempt 的 resultHash"],
   "actions":["选择地点后查看营业时间并返回"],"observations":["返回后仍显示刚选的地点，见录屏 00:12"],
-  "evidenceRefs":["evidence/cases/C1/本次执行/video.mp4"],"status":"normal","limitations":[],"findings":[]
+  "evidenceRefs":["evidence/C1/本次执行/video.mp4"],"status":"normal","limitations":[],"findings":[]
 }]}
 ```
 

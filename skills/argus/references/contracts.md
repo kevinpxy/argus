@@ -18,11 +18,11 @@
 以真实测试人员视角执行端测：优先走真实业务流程（被测流程走真实 UI，前置支撑走真实 UI 或授权业务写接口）自造带运行前缀的数据并登记 ID，再配合 [数据库核验](mysql.md#1-判断是否查库) 确认落库与页面展示状态一致。用例结论依赖特定业务记录时，先取得这些记录的真实 ID 再判定，结论才与数据有关。例如“归档品牌不出现在结果中”：库里没有同名归档品牌，或页面根本不展示归档状态时，检查“归档”字样不出现必然通过。
 
 - **分类。** 脚本计划的 `preconditionKinds` 为每条前置标注 `data`（需要特定记录存在，含其状态、归属或相似度）或 `state`（登录、所在页面、会话等由步骤准备的状态），以 scripts 门禁输出为准。
-- **取证。** 执行前优先按真实业务流程造数（`ui`/`api`/`fixture`，跨端附 `platform`），写入 `evidence/preconditions/<caseId>.json`：
+- **取证。** 执行前优先按真实业务流程造数（`ui`/`api`/`fixture`，跨端附 `platform`），写入 `evidence/<caseId>/precondition.json`：
 
   ```json
   {"schemaVersion":1,"caseId":"TC-018","items":[
-    {"index":0,"source":"ui","platform":"web","ids":["新建角色或单据 ID"],"evidenceRefs":["evidence/flow/TC-018-pre.json"]}]}
+    {"index":0,"source":"ui","platform":"web","ids":["新建角色或单据 ID"],"evidenceRefs":["evidence/TC-018/flow-pre.json"]}]}
   ```
 
   `index` 是该前置在用例 `fixtures` 中的零基序号，`evidenceRefs` 指向本 run 内的造数回执、接口响应或只读查库回执。确无真实业务流程造数入口（如历史存量、归档/已转化旧单）时，才派 SQL agent 按 [数据库核验](mysql.md#1-判断是否查库) 只读查询已有记录（`source` 取 `sql`）并写明 `reason`。
@@ -40,7 +40,7 @@
 | App 端需要 Web 端数据 | 只能在 Web 后台创建的角色、权限、审批流/流程数据、规则配置或上游单据 | 同 `projectDir` 的 `web-private.json`（`baseUrl`、Web 角色账号）、业务入口信息与 Web 端造数授权 |
 
 - 缺失配置、设备/包、账号、业务信息或授权时，暂停受阻用例并按 [阻塞问答](../../setup-argus/references/interaction.md) 向用户询问，列明受阻用例、所需数据与缺项（凭据只填在私有文件），请用户补齐并授权配合端造数，或由用户在配合端走真实流程后提供真实业务 ID；无关用例照常推进，仍缺项或拒绝时仅受阻用例记 blocked。
-- 信息齐全且获授权时，在隔离 harness 走配合端真实 UI 或业务写接口创建带运行前缀的数据，登记精确 ID 写入 `evidence/preconditions/<caseId>.json`（标 `platform`）供主测端验证与只读数据库核对，收尾按登记 ID 逆序清理。
+- 信息齐全且获授权时，在隔离 harness 走配合端真实 UI 或业务写接口创建带运行前缀的数据，登记精确 ID 写入 `evidence/<caseId>/precondition.json`（标 `platform`）供主测端验证与只读数据库核对，收尾按登记 ID 逆序清理。
 
 ## 输入冻结与分母
 

@@ -86,7 +86,7 @@ class DeviceNetTest(unittest.TestCase):
             if url.startswith("https://") and not trusts_ca:
                 return
             if reaches_proxy and device.proxy["mode"] == "manual":
-                path = self.run_dir / netproxy.PROBES
+                path = self.run_dir / netproxy.probes_ref(self.run_dir)
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("a") as out:
                     out.write(json.dumps({"token": url.rsplit("/", 1)[1]}) + "\n")
@@ -116,7 +116,7 @@ class DeviceNetTest(unittest.TestCase):
         self.assertEqual(report["status"], "BLOCKED")
         self.assertIn("probe", report["reason"])
         self.assertEqual(self.capabilities(), [])
-        self.assertTrue((self.run_dir / devicenet.RECORD).is_file(), "record kept so clear-proxy can restore")
+        self.assertTrue((self.run_dir / devicenet.record_ref(self.run_dir)).is_file(), "record kept so clear-proxy can restore")
         devicenet.clear_proxy(self.run_dir, self.ios, None, wda=wda)
         self.assertEqual(device.proxy["mode"], "off")
 
@@ -130,7 +130,7 @@ class DeviceNetTest(unittest.TestCase):
         self.assertEqual(device.opened[-1], devicenet.CA_DOWNLOAD_URL)
         self.assertEqual(device.proxy["mode"], "manual", "proxy stays set so the probe host can serve the profile")
         self.assertEqual(self.capabilities(), [])
-        self.assertTrue((self.run_dir / devicenet.RECORD).is_file(), "record kept so clear-proxy can restore")
+        self.assertTrue((self.run_dir / devicenet.record_ref(self.run_dir)).is_file(), "record kept so clear-proxy can restore")
 
     def test_ios_proxy_blocks_when_wda_is_down(self):
         class Down:
@@ -160,7 +160,7 @@ class DeviceNetTest(unittest.TestCase):
         self.assertEqual(offline["status"], "SET")
         self.assertEqual(spawned, [["ios", "devicestate", "enable", "SlowNetworkCondition", "SlowNetwork100PctLoss",
                                     "--udid=U1"]])
-        state = self.run_dir / devicenet.IOS_NETWORK.format(device="U1")
+        state = self.run_dir / devicenet.ios_network_ref(self.run_dir, "U1")
         pid = json.loads(state.read_text())["conditionPid"]
         devicenet.network(self.run_dir, self.ios, "online", listing, wda=wda)
         self.assertFalse(appium_server.pid_alive(pid))

@@ -2,9 +2,13 @@
 import hashlib
 import json
 import os
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+import sys
 import tempfile
 import unicodedata
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus/scripts"))
+import run_layout  # noqa: E402,F401  run 内路径统一从路径表取
 
 
 def digest(value):

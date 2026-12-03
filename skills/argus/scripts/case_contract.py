@@ -3,17 +3,13 @@ from pathlib import Path
 import re
 import sys
 
-from common import safe_path
+from common import run_layout, safe_path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
 from cases_tool import (RENDERERS, _norm as norm_text, deliverable_name, lint, review_matches, source_digest,  # noqa: E402
                         summary, vague_expected, verify_survey)
 
 CASES = 'cases/cases.json'
-CASE_REVIEW_BASELINE = 'evidence/case-review-baseline.json'
-CASE_REVIEW_RECEIPT = 'evidence/case-review-receipt.json'
-CASE_REVIEW_SNAPSHOT = 'evidence/case-review-baseline-cases.json'
-CASE_REVIEW_DIFF = 'evidence/case-review-diff.json'
 
 
 DEFENSIVE_EXPECTATION_RE = re.compile(
@@ -101,7 +97,7 @@ def require_judgeable(doc):
 def case_format(run_dir):
     """评审文件格式取 run 冻结配置的 caseFormat，旧 run 缺省 xlsx。"""
     import json
-    path = safe_path(Path(run_dir), 'argus-model.json')
+    path = run_layout.path(run_dir, 'config')
     if not path.is_file():
         return 'xlsx'
     try:

@@ -44,7 +44,7 @@ description: 按批准用例和已验证地图生成、发布测试脚本并绑�
 
 协调者按 [前置数据证据](../../references/contracts.md#前置数据证据) 标注前置类型，标为 `data` 的用例这样生成断言：
 
-- 脚本读取 `evidence/preconditions/<caseId>.json` 的记录 ID（移动端见[搭建与发现](../../../mobile-e2e-test/references/harness.md#搭建与发现)，Web 见[前置记录 ID](../../../web-e2e-test/references/harness.md#前置记录-id)），与结果中的业务 ID（如卡片 resource-id 中的主键、接口响应的 id）比较：应出现的逐个确认存在，应排除的逐个确认不存在。比对前收齐全部结果（滚动到列表末尾），只看首屏会漏掉排在后面的记录。
+- 脚本读取 `evidence/<caseId>/precondition.json` 的记录 ID（移动端见[搭建与发现](../../../mobile-e2e-test/references/harness.md#搭建与发现)，Web 见[前置记录 ID](../../../web-e2e-test/references/harness.md#前置记录-id)），与结果中的业务 ID（如卡片 resource-id 中的主键、接口响应的 id）比较：应出现的逐个确认存在，应排除的逐个确认不存在。比对前收齐全部结果（滚动到列表末尾），只看首屏会漏掉排在后面的记录。
 - 涉及新增、提交、审批或状态流转且需只读数据库核验时，脚本保存本次产生的业务 ID 与页面展示状态，供 SQL agent 核对落库数据与页面状态一致。
 - 断言要在预期被违反时失败。检查页面从不展示的字样，或前一步已保证为真的 `assert a or b`，在违规时照样通过。
 - 发布前用替身数据跑反例：把应排除的 ID 放进结果，或去掉应出现的 ID，测试都要失败，结果记入 notesFile。

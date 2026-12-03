@@ -133,7 +133,7 @@ class NetproxyTest(unittest.TestCase):
         self.assertEqual((flow.response.status_code, flow.response.content), (200, b"-----BEGIN CERTIFICATE-----"))
         self.assertEqual(flow.response.headers["Content-Type"], "application/x-x509-ca-cert")
         self.assertTrue(flow.metadata["argus_probe"], "certificate download stays out of case evidence")
-        self.assertFalse((self.run_dir / netproxy.PROBES).exists(), "certificate download is not a probe token")
+        self.assertFalse((self.run_dir / netproxy.probes_ref(self.run_dir)).exists(), "certificate download is not a probe token")
 
     def test_redaction_covers_default_and_configured_keys_and_patterns(self):
         clean = netproxy.redact(exchange(), self.rules["redact"])
@@ -194,12 +194,12 @@ class NetproxyTest(unittest.TestCase):
         self.assertIn("mitmdump not found", report["reason"])
 
         # Start, reuse, and stop cleanly.
-        log_path = self.run_dir / netproxy.LOG
+        log_path = self.run_dir / netproxy.log_ref(self.run_dir)
         tcp_up = lambda h, p: log_path.is_file() and "fake mitmdump started:" in log_path.read_text()
         code, started = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump()), timeout=5, check_tcp=tcp_up)
         self.addCleanup(netproxy.stop, self.run_dir, check_tcp=lambda *_: False)
         self.assertEqual((code, started["status"]), (0, "STARTED"), started)
-        self.assertEqual(started["logRef"], netproxy.LOG)
+        self.assertEqual(started["logRef"], netproxy.log_ref(self.run_dir))
         self.assertEqual(started["allowHosts"], ["api.example.test"])
         log_text = log_path.read_text()
         self.assertIn(f"argus_run={self.run_dir.resolve()}", log_text)
@@ -212,7 +212,7 @@ class NetproxyTest(unittest.TestCase):
         # Updating rule hosts restarts the run-owned proxy with the new allow-hosts scope.
         updated = dict(RULES, observe=RULES["observe"] + [{"name": "auth", "host": "sso.example.test", "path": "/login"}])
         (self.run_dir / "network-rules.json").write_text(json.dumps(updated))
-        old_pid = json.loads((self.run_dir / netproxy.STATE).read_text())["pid"]
+        old_pid = json.loads((self.run_dir / netproxy.state_ref(self.run_dir)).read_text())["pid"]
         tcp_state = {"calls": 0}
         def restart_tcp(h, p):
             tcp_state["calls"] += 1
@@ -223,10 +223,10 @@ class NetproxyTest(unittest.TestCase):
         self.assertFalse(netproxy._pid_alive(old_pid))
         self.assertIn("--allow-hosts (?i)^sso\\.example\\.test(:\\d+)?$", log_path.read_text())
 
-        pid = json.loads((self.run_dir / netproxy.STATE).read_text())["pid"]
+        pid = json.loads((self.run_dir / netproxy.state_ref(self.run_dir)).read_text())["pid"]
         code, stopped = netproxy.stop(self.run_dir, check_tcp=lambda *_: False)
         self.assertEqual((code, stopped["status"]), (0, "STOPPED"))
-        self.assertFalse((self.run_dir / netproxy.STATE).exists())
+        self.assertFalse((self.run_dir / netproxy.state_ref(self.run_dir)).exists())
         self.assertFalse(netproxy._pid_alive(pid))
         self.assertEqual(netproxy.stop(self.run_dir, check_tcp=lambda *_: False)[1]["status"], "NOT_RUNNING")
 
@@ -234,7 +234,7 @@ class NetproxyTest(unittest.TestCase):
         code, crashed = netproxy.start(config, self.run_dir, binary=str(self.fake_mitmdump(fail=True)), timeout=3,
                                        check_tcp=lambda *_: False)
         self.assertEqual((code, crashed["status"]), (2, "BLOCKED"))
-        self.assertEqual(crashed["logRef"], netproxy.LOG)
+        self.assertEqual(crashed["logRef"], netproxy.log_ref(self.run_dir))
         self.assertIn("startup failed", log_path.read_text())
 
     def test_allow_host_patterns_match_only_rule_hosts(self):

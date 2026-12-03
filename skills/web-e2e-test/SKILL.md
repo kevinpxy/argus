@@ -15,7 +15,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 - 只读发现项目页面/API 和业务规则，记录源码版本。
 - 确认 [Playwright 安装引导](references/playwright.md) 所需依赖为 READY；缺失时按引导装到私有目录并验证。
-- 在 workspacePath/harness 创建本 run 专用 Playwright 配置、脚本和依赖，显式设置 outputDir、reporter、trace、认证状态、缓存与浏览器 profile。运行时只指定这份配置；项目的 Playwright 配置、fixtures、globalSetup、环境文件、认证状态和浏览器会话都留在项目里，需要复用的断言逻辑复制到私有 harness 并审查依赖。
+- 在 workspacePath/harness 创建本 run 专用 Playwright 配置和脚本，依赖链接到[共享缓存](references/playwright.md)；按 [证据与原始输出](references/harness.md#证据与原始输出) 设置 outputDir、reporter 与 trace，认证状态和浏览器 profile 留在本 run 的 harness。运行时只指定这份配置；项目的 Playwright 配置、fixtures、globalSetup、环境文件、认证状态和浏览器会话都留在项目里，需要复用的断言逻辑复制到私有 harness 并审查依赖。
 - 批量通过只来自 runner，浏览器探索不计。
 
 完成条件：私有 harness 可运行，项目配置/fixture/package.json/锁文件无变化。
@@ -63,7 +63,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 - 从 runner 真实发现数据生成 caseId+matrixId+automationRef 清单。
 - 冻结用例、矩阵、预期分片、输入哈希，再按 suite/ID/标签/目录分片。资源无法隔离时串行。
-- runner `retries=0`。失败后先出诊断包 `evidence/diagnosis/<caseId>-<attempt>.md`，再只定向重跑该用例（文件名+行号或 `-g`）。
+- runner `retries=0`。失败后先出诊断包 `evidence/<caseId>/diagnosis-<attempt>.md`，再只定向重跑该用例（文件名+行号或 `-g`）。
 - 每个 caseId 最多一次有证据的修复与修复后重跑；仍失败则停止自动修改并记录新旧错误。
 
 ## 6. 保存每次尝试的证据
@@ -71,7 +71,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 - teardown 前采集安全的失败截图、trace、相关 console/network，API 保存脱敏请求/响应/correlation ID；API 截图 N/A。多角色按 [账号、证据与收尾](../argus/references/multi-role.md#账号证据与收尾) 记录步骤/批次、失败角色与前置结果，明细由 TestResult.evidence 引用。
 - 认证信息不得进入附件；缺截图或无法安全留存的证据标 evidence_missing。
 - 每个 attempt 记录时间、duration、环境、断言和 error。
-- 原始 reporter 输出保存为 `evidence/playwright-results.json`，execution 门禁核对它；无法适配为契约时记 UNSUPPORTED，空结果不算通过。
+- 原始 reporter 输出按 [证据与原始输出](references/harness.md#证据与原始输出) 逐轮追加到 `raw/playwright-results.json`，execution 门禁核对它；无法适配为契约时记 UNSUPPORTED，空结果不算通过。
 - 截图检查准备清晰原图或局部图，按 [视觉检查提示词](../argus/references/agents.md#视觉检查) 交冻结的 `vision` 子 Agent 判断；业务状态仍由 runner、API 和必要 DB 断言。
 
 ## 7. 复现失败并核查根因

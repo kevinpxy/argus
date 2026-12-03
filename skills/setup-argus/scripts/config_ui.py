@@ -24,7 +24,7 @@ from bug_questions import format_choice, is_url
 from config_schema import CASE_FORMATS, ConfigError, ROLE_PURPOSES, agent_settings, load_json
 from discovery import detect_bug_channels
 from ensure_run import (INHERIT_ROLES, STAGES, build_config_ui, private_files)
-from layout import git_work_tree
+from layout import can_hold_view
 from workspace import HOSTS, configure, workspace_paths
 
 PAGE_FILE = Path(__file__).resolve().with_name("config_ui_page.html")
@@ -165,7 +165,7 @@ def load_form_state(project: Path, host: str, stage: str, platform: str | None,
         "projectId": pid,
         "projectDir": str(pdir),
         "projectViewDir": str(project / ".argus"),
-        "isGit": git_work_tree(project) is not None,
+        "canHoldView": can_hold_view(project),
         "rolePurposes": ROLE_PURPOSES,
         "detectedChannels": detect_bug_channels(available_channels),
         "sections": secs,
@@ -209,7 +209,7 @@ def apply_submission(project: Path, host: str, stage: str, platform: str | None,
     if isinstance(prefs, dict):
         runtime_patch: dict = {"schemaVersion": 1}
         project_patch: dict = {"schemaVersion": 1, "execution": {}}
-        if git_work_tree(project) is not None and "viewInProject" in prefs:
+        if can_hold_view(project) and "viewInProject" in prefs:
             project_patch["viewInProject"] = bool(prefs["viewInProject"])
         if "caseFormat" in prefs:
             fmt = prefs["caseFormat"]
@@ -715,7 +715,7 @@ def run_wizard(project: Path, host: str, stage: str, platform: str | None,
         "onFailure": prefs.get("onFailure") or "ask",
     }
     if not use_defaults:
-        if state["isGit"]:
+        if state["canHoldView"]:
             new_prefs["viewInProject"] = ask_bool("产物视图同步到项目 .argus/ 目录", bool(prefs.get("viewInProject", True)))
         new_prefs["caseFormat"] = ask("用例评审格式 (xmind/xlsx/csv)", prefs.get("caseFormat") or "xmind")
         new_prefs["requireHumanCaseReview"] = ask_bool("开启人工用例评审门禁", bool(prefs.get("requireHumanCaseReview", True)))

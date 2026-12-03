@@ -31,9 +31,9 @@ auto 只在已验证能力中选路由，各宿主预装的适配器不同。优
 
 ## 执行后的发布回执
 
-本地交付由 `local_table.py` 写 `local-publish.json`。在线交付由执行写入的 Agent 保存以下材料，完成状态以 `phase_gate.py <runDir> --phase delivery` 为准。
+本地交付由 `local_table.py` 写 `out/local-publish.json`。在线交付由执行写入的 Agent 保存以下材料，完成状态以 `phase_gate.py <runDir> --phase delivery` 为准。
 
-- 在本 run 的 `publish.json` 记录 `schemaVersion=1`、`runId`、`status=ONLINE_COMPLETED`、去重后的 `bugCount`，以及 `bugTable` 和 `runTable`。每张表记录实际链接 `url`、读回文件在 run 内的相对路径 `readbackRef` 和文件的 SHA-256 `readbackHash`。
+- 在本 run 的 `out/publish.json` 记录 `schemaVersion=1`、`runId`、`status=ONLINE_COMPLETED`、去重后的 `bugCount`，以及 `bugTable` 和 `runTable`。每张表记录实际链接 `url`、读回文件在 run 内的相对路径 `readbackRef` 和文件的 SHA-256 `readbackHash`。
 - 读回文件保存 `{runId, rows: [{recordId, values}]}`。从平台读取记录 ID 和字段值。对移动端主动观察确认的 Bug，在对应读回行的 `values` 外附上 `fingerprint`，将观察关联到实际记录。零缺陷的 Bug 表取空数组；汇总表取本次的一行，在行上标明 `runId`，在 `values` 中保留实际读回的整数「测试bug数」。
 
 ## 新建、复用、导入
@@ -80,7 +80,7 @@ python3 <本Skill>/scripts/local_table.py --run-config <runConfigPath> --input <
 输入含 schemaVersion=1、runId、bugs（共享 Bug 契约数组，零缺陷传空数组）、summary。summary 保留 status、scope、coverage、p0、counts、cleanup、limitations，并提供 featureOverview、caseCount、executedCount、passedCount、incompleteCases（每项含 caseId、status；failed 另含 attribution=product/environment/data/unknown，product 带本 run 关联该用例的 bugId，其余项带 reason）、executor、executedAt（带时区的 ISO 时间）。三个计数来自冻结用例与最终运行结果。计数关系、表头、去重、锁、BOM、公式注入防护和读回由脚本检查，报错时按信息修正输入；表头被改动时脚本保留原表并报告，迁移另行核对数据。
 
 - 累计数据在本机项目目录 tables/bugs.csv、tables/runs.csv，私有索引在同目录 bugs.meta.json、runs.meta.json。跨 run 同指纹更新原行，保留创建时间和人工优先级。
-- 按 `bugPublisher.localFormat` 交付一种格式。CSV 的 Bug 明细和汇总各一份；Excel 使用 openpyxl，两个工作表在同一份工作簿。本地文件按[报告命名规则](../../argus/references/report.md#命名)命名。交付路径取 `local-publish.json` 的 `bugDelivery` 和 `summaryDelivery`。
+- 按 `bugPublisher.localFormat` 交付一种格式。CSV 的 Bug 明细和汇总各一份；Excel 使用 openpyxl，两个工作表在同一份工作簿。本地文件按[报告命名规则](../../argus/references/report.md#命名)命名。交付路径取 `out/local-publish.json` 的 `bugDelivery` 和 `summaryDelivery`，均相对 run 目录。
 - 中断后用原输入重试。已有工作簿如有人工修改，保留原件并核对。脚本返回 `LOCAL_COMPLETED` 表示所选本地格式已读回；doctor 的 `LOCAL_NOT_VERIFIED` 表示尚待验证。
 - 复用本 run 的格式。历史 run 回退本地且仍缺格式时，记录用户单选结果到 `manifest.publication.localFormat`。仅在用户已接受本次回退时传 `--fallback-approved`。
 

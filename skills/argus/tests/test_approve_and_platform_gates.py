@@ -197,6 +197,38 @@ class PlatformGateTest(unittest.TestCase):
         self.assertIn("缺少 web runner 原始输出", web_gaps[0])
 
 
+class WebFailureEvidenceGateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.run = Path(self.tmp.name)
+        write(self.run / "run-config.json", {"runId": "r1"})
+        write(self.run / "manifest.json", {"runId": "r1", "platforms": ["web"], "execution": {"retries": 0}})
+        write(self.run / "raw/playwright-results.json", {"suites": []})
+        (self.run / "evidence/TC-1").mkdir(parents=True)
+        self.diagnosis = self.run / "evidence/TC-1/diagnosis-1.md"
+        self.diagnosis.write_text("定位器超时")
+        write(self.run / "results.json", [{"caseId": "TC-1", "status": "failed",
+                                           "diagnosisRef": "evidence/TC-1/diagnosis-1.md"}])
+
+    def web_gaps(self):
+        return [g for g in gaps(self.run, "execution") if "Web 失败证据" in g]
+
+    def test_failed_web_case_needs_screenshot_or_trace_in_its_evidence_folder(self):
+        self.assertEqual(len(self.web_gaps()), 1)
+        (self.run / "evidence/TC-1/1").mkdir()
+        (self.run / "evidence/TC-1/1/trace.zip").write_bytes(b"zip")
+        self.assertEqual(self.web_gaps(), [])
+
+    def test_diagnosis_marking_evidence_missing_is_accepted(self):
+        self.diagnosis.write_text("截图含凭据未留存：evidence_missing")
+        self.assertEqual(self.web_gaps(), [])
+
+    def test_old_layout_run_is_not_rechecked(self):
+        (self.run / "run-config.json").rename(self.run / "argus-model.json")
+        self.assertEqual(self.web_gaps(), [])
+
+
 class InteractionReviewGateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

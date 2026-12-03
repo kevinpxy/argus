@@ -3,8 +3,8 @@
 
 Usage: python3 probe.py <mobile-private.json> <runDir> [--authorize <deviceId> ...]
                         [--require-proxy] [--allow-missing-proxy] [--system-ca]
-Writes <runDir>/evidence/probe.json (manifest.target.probeEvidence) and
-<runDir>/evidence/mobile-inventory.json (execution.py --inventory). Exit 0 = all READY, 2 = some BLOCKED.
+Writes the run's probe.json (manifest.target.probeEvidence) and
+mobile-inventory.json (execution.py --inventory); locations come from run_layout. Exit 0 = all READY, 2 = some BLOCKED.
 Read-only: nothing is installed, reset or reconfigured on a device.
 """
 import argparse
@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
-from common import write_json_atomic  # noqa: E402
+from common import run_layout, write_json_atomic  # noqa: E402
 
 FIND = object()
 PORT_FIELDS = ("systemPort", "chromedriverPort", "wdaLocalPort", "mjpegServerPort")
@@ -610,15 +610,15 @@ def main(argv=None, shell=shell_run, aapt=FIND, which=shutil.which, lan_ip=sugge
         allow_missing_proxy=args.allow_missing_proxy, system_ca=args.system_ca,
         require_app_path=args.require_app_path, which=which, lan_ip=lan_ip, free_port=free_port, env=env,
     )
-    write_json_atomic(args.run_dir / "evidence/probe.json", evidence)
-    write_json_atomic(args.run_dir / "evidence/mobile-inventory.json", inventory)
+    write_json_atomic(run_layout.path(args.run_dir, "probe"), evidence)
+    write_json_atomic(run_layout.path(args.run_dir, "inventory"), inventory)
     network = evidence["network"]
     net_ok = network["status"] in ("NOT_NEEDED", "READY", "SKIPPED_BY_USER")
     ready = all(t["status"] == "READY" for t in evidence["targets"]) and net_ok
     output = {
         "status": "READY" if ready else "BLOCKED",
-        "probeEvidence": "evidence/probe.json",
-        "inventory": "evidence/mobile-inventory.json",
+        "probeEvidence": run_layout.rel(args.run_dir, "probe"),
+        "inventory": run_layout.rel(args.run_dir, "inventory"),
         "targets": [{k: t[k] for k in ("deviceId", "status", "reasons", "notes") if k != "notes" or t.get("notes")}
                     for t in evidence["targets"]],
         "network": {k: network[k] for k in ("status", "cases", "reasons", "mitmdump", "suggestedProxy") if k in network},

@@ -13,7 +13,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from case_contract import CASE_REVIEW_RECEIPT, CASES, case_format, load_cases, review_artifact_matches, review_artifacts
+from common import run_layout
+from case_contract import CASES, case_format, load_cases, review_artifact_matches, review_artifacts
 from case_reuse import evaluate_reuse, public_reuse_report
 from phase_gate import Gate, case_review_baseline_gaps, case_review_gaps, read_json, verify_design_proof
 
@@ -63,6 +64,7 @@ def phase_gaps(run_dir: Path, phases: tuple[str, ...]) -> list[str]:
 
 
 def inspect_run(run_dir: Path) -> dict:
+    receipt_ref = run_layout.rel(run_dir, "caseReviewReceipt")
     manifest = read_json(run_dir / "manifest.json")
     completed: list[str] = []
     warnings: list[str] = []
@@ -155,25 +157,25 @@ def inspect_run(run_dir: Path) -> dict:
             if baseline_gaps:
                 cmd = (
                     prefix
-                    + f"运行 python3 <argus>/scripts/dispatch.py {run_dir / 'argus-model.json'} case_review"
-                    "（生成差异清单 evidence/case-review-diff.json 并锁存基线），仅对变更用例及受影响规则做独立评审"
+                    + f"运行 python3 <argus>/scripts/dispatch.py {run_layout.path(run_dir, 'config')} case_review"
+                    "（生成差异清单 case-review-diff.json 并锁存基线），仅对变更用例及受影响规则做独立评审"
                 )
             else:
                 cmd = (
                     prefix
                     + f"完成差异评审并修订 cases.json 后，运行 python3 <argus>/scripts/lifecycle.py {run_dir} case-review "
-                    f"--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成 {CASE_REVIEW_RECEIPT}"
+                    f"--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成 {receipt_ref}"
                 )
         else:
             if baseline_gaps:
                 cmd = (
-                    f"运行 python3 <argus>/scripts/dispatch.py {run_dir / 'argus-model.json'} case_review"
+                    f"运行 python3 <argus>/scripts/dispatch.py {run_layout.path(run_dir, 'config')} case_review"
                     "（自动锁存评审前用例哈希并输出派发卡），再按派发卡（forkTurns=none）派全新只读 case_review 子 Agent 独立评审"
                 )
             else:
                 cmd = (
                     f"完成独立评审并修订 cases.json 后，运行 python3 <argus>/scripts/lifecycle.py {run_dir} case-review "
-                    f"--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成 {CASE_REVIEW_RECEIPT}"
+                    f"--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成 {receipt_ref}"
                 )
         missing = list(review_gaps)
         if reuse["status"] == "INVALID_SOURCE":

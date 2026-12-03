@@ -59,13 +59,13 @@ class CleanupAndProcessStopTest(unittest.TestCase):
 
     def test_appium_stop_escalates_to_sigkill_when_sigterm_ignored(self):
         proc = self._spawn(ignore_sigterm=True)
-        log = self.run_dir / appium_server.LOG
+        log = self.run_dir / appium_server.log_ref(self.run_dir)
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text("appium log\n")
-        state = self._write_json(appium_server.STATE, {
+        state = self._write_json(appium_server.state_ref(self.run_dir), {
             "pid": proc.pid,
             "serverUrl": "http://127.0.0.1:4723",
-            "logRef": appium_server.LOG,
+            "logRef": appium_server.log_ref(self.run_dir),
         })
         code, report = appium_server.stop_server(self.run_dir, timeout=0.3, check_ready=lambda _: False)
         self.assertEqual((code, report["status"]), (0, "STOPPED"), report)
@@ -75,10 +75,10 @@ class CleanupAndProcessStopTest(unittest.TestCase):
 
     def test_appium_stop_blocks_and_keeps_state_if_server_still_responding(self):
         proc = self._spawn()
-        state = self._write_json(appium_server.STATE, {
+        state = self._write_json(appium_server.state_ref(self.run_dir), {
             "pid": proc.pid,
             "serverUrl": "http://127.0.0.1:4723",
-            "logRef": appium_server.LOG,
+            "logRef": appium_server.log_ref(self.run_dir),
         })
         code, report = appium_server.stop_server(self.run_dir, timeout=0.2, check_ready=lambda _: True)
         self.assertEqual((code, report["status"]), (2, "BLOCKED"), report)
@@ -121,6 +121,23 @@ class CleanupAndProcessStopTest(unittest.TestCase):
         again_code, again = wda.stop_all(self.run_dir, timeout=1.0, check_ready=lambda _: False)
         self.assertEqual((again_code, again["status"]), (0, "NOT_RUNNING"))
 
+    def test_cleanup_on_new_layout_run_reads_raw_and_per_case_evidence(self):
+        self._write_json("run-config.json", {"runId": "R-NEW"})
+        self._write_json("manifest.json", {"runId": "R-NEW"})
+        video = self.run_dir / "evidence/C-1/run1/video.mp4"
+        video.parent.mkdir(parents=True)
+        video.write_bytes(b"mp4")
+        self._write_json("raw/appium-results.json", {"schemaVersion": 1, "runs": [{"tests": [
+            {"caseId": "C-1", "outcome": "passed", "evidence": {"video": "evidence/C-1/run1/video.mp4"}}]}]})
+        (self.run_dir / "raw/network").mkdir(parents=True)
+        (self.run_dir / "raw/network/current-case").write_text("")
+
+        code, report = cleanup.cleanup_run(self.run_dir, timeout=0.3, check_ready=lambda _: False,
+                                           check_tcp=lambda *_: False)
+        self.assertEqual((code, report["status"]), (0, "CLEANED"), report)
+        self.assertFalse((self.run_dir / "raw/network/current-case").exists())
+        self.assertFalse(video.exists(), "passed video not cited by the interaction review is dropped")
+
     def test_cleanup_run_stops_ios_services_cleans_temps_and_preserves_evidence_idempotently(self):
         appium_proc = self._spawn(ignore_sigterm=True)
         wda_run = self._spawn(ignore_sigterm=True)
@@ -132,10 +149,10 @@ class CleanupAndProcessStopTest(unittest.TestCase):
         self._write_json("results.json", {"schemaVersion": 1, "results": []})
         (self.run_dir / "report.md").write_text("# report\n")
 
-        self._write_json(appium_server.STATE, {
-            "pid": appium_proc.pid, "serverUrl": "http://127.0.0.1:4723", "logRef": appium_server.LOG,
+        self._write_json(appium_server.state_ref(self.run_dir), {
+            "pid": appium_proc.pid, "serverUrl": "http://127.0.0.1:4723", "logRef": appium_server.log_ref(self.run_dir),
         })
-        (self.run_dir / appium_server.LOG).write_text("appium evidence\n")
+        (self.run_dir / appium_server.log_ref(self.run_dir)).write_text("appium evidence\n")
 
         self._write_json("evidence/wda/IOS-1.json", {
             "pids": [wda_run.pid, wda_fwd.pid],
@@ -144,10 +161,10 @@ class CleanupAndProcessStopTest(unittest.TestCase):
         })
         (self.run_dir / "evidence/wda/IOS-1.log").write_text("wda evidence\n")
 
-        self._write_json(netproxy.STATE, {
-            "pid": proxy_proc.pid, "host": "127.0.0.1", "port": 8080, "logRef": netproxy.LOG,
+        self._write_json(netproxy.state_ref(self.run_dir), {
+            "pid": proxy_proc.pid, "host": "127.0.0.1", "port": 8080, "logRef": netproxy.log_ref(self.run_dir),
         })
-        (self.run_dir / netproxy.LOG).write_text("proxy evidence\n")
+        (self.run_dir / netproxy.log_ref(self.run_dir)).write_text("proxy evidence\n")
         (self.run_dir / "evidence/network/C-1.jsonl").write_text("{}\n")
         (self.run_dir / "evidence/network/current-case").write_text("")
         case_video = self.run_dir / "evidence/cases/C-1/run1/video.mp4"
@@ -186,9 +203,9 @@ class CleanupAndProcessStopTest(unittest.TestCase):
             self.assertFalse(appium_server.pid_alive(proc.pid))
 
         for gone in (
-            appium_server.STATE,
+            appium_server.state_ref(self.run_dir),
             "evidence/wda/IOS-1.json",
-            netproxy.STATE,
+            netproxy.state_ref(self.run_dir),
             "evidence/network/current-case",
             "harness/.pytest_cache",
             "harness/__pycache__",
@@ -198,9 +215,9 @@ class CleanupAndProcessStopTest(unittest.TestCase):
             self.assertFalse((self.run_dir / gone).exists(), f"{gone} should be removed")
 
         for kept in (
-            appium_server.LOG,
+            appium_server.log_ref(self.run_dir),
             "evidence/wda/IOS-1.log",
-            netproxy.LOG,
+            netproxy.log_ref(self.run_dir),
             "evidence/network/C-1.jsonl",
             "evidence/cases/C-1/run1/video.mp4",
             "results.json",
@@ -247,7 +264,7 @@ class CleanupAndProcessStopTest(unittest.TestCase):
         self.assertIn(passed, report["removedFiles"])
 
     def test_cleanup_blocks_unconsented_android_proxy_then_restores_with_consent(self):
-        self._write_json(devicenet.RECORD, {
+        self._write_json(devicenet.record_ref(self.run_dir), {
             "deviceId": "AND-1", "previous": ":0", "wanted": "10.0.0.2:8080", "readback": "10.0.0.2:8080",
             "caInstalled": True,
         })
@@ -257,7 +274,7 @@ class CleanupAndProcessStopTest(unittest.TestCase):
 
         code, blocked = cleanup.cleanup_run(self.run_dir, config_path=config, user_consented=False)
         self.assertEqual((code, blocked["status"]), (2, "BLOCKED"))
-        self.assertTrue((self.run_dir / devicenet.RECORD).is_file())
+        self.assertTrue((self.run_dir / devicenet.record_ref(self.run_dir)).is_file())
         self.assertFalse((self.run_dir / "evidence/network/current-case").exists())
 
         calls = []
@@ -269,14 +286,14 @@ class CleanupAndProcessStopTest(unittest.TestCase):
         code, cleaned = cleanup.cleanup_run(self.run_dir, config_path=config, user_consented=True, shell=fake_shell)
         self.assertEqual((code, cleaned["status"]), (0, "CLEANED"), cleaned)
         self.assertEqual(cleaned["deviceProxy"]["status"], "RESTORED")
-        self.assertFalse((self.run_dir / devicenet.RECORD).exists())
+        self.assertFalse((self.run_dir / devicenet.record_ref(self.run_dir)).exists())
         self.assertFalse((self.run_dir / "evidence/network").exists())
 
     def test_cleanup_brings_ios_back_online_then_restores_wifi_proxy(self):
         device = FakeSettingsDevice(mode="manual", host="10.0.0.2", port="8080", airplane="1", hidden_until_swipe=())
-        self._write_json(devicenet.RECORD, {"deviceId": "IOS-1", "platform": "ios", "previous": {"mode": "off"},
+        self._write_json(devicenet.record_ref(self.run_dir), {"deviceId": "IOS-1", "platform": "ios", "previous": {"mode": "off"},
                                             "wanted": "10.0.0.2:8080", "readback": "manual", "caInstalled": True})
-        self._write_json(devicenet.IOS_NETWORK.format(device="IOS-1"), {"deviceId": "IOS-1", "airplane": True})
+        self._write_json(devicenet.ios_network_ref(self.run_dir, "IOS-1"), {"deviceId": "IOS-1", "airplane": True})
         self._write_json("capabilities.json", {"available": ["network-fault", "network-observe", "ui"]})
         config = self.root / "mobile-private.json"
         config.write_text(json.dumps({"targets": [{"platform": "ios", "deviceId": "IOS-1", "wdaLocalPort": 8100}]}))
@@ -289,7 +306,7 @@ class CleanupAndProcessStopTest(unittest.TestCase):
         code, report = cleanup.cleanup_run(self.run_dir, config_path=config, user_consented=True, ios_wda=fake_wda)
         self.assertEqual((code, report["status"]), (0, "CLEANED"), report)
         self.assertEqual((device.airplane, device.proxy["mode"]), ("0", "off"))
-        self.assertFalse((self.run_dir / devicenet.RECORD).exists())
+        self.assertFalse((self.run_dir / devicenet.record_ref(self.run_dir)).exists())
         self.assertEqual(json.loads((self.run_dir / "capabilities.json").read_text())["available"], ["ui"])
 
 if __name__ == "__main__":

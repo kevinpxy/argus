@@ -18,6 +18,7 @@ from urllib.request import url2pathname
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus" / "scripts"))
 from layout import is_run_location
+import run_layout
 from publication_config import resolve_publication
 
 BUG_COLUMNS = {"priority": "优先级", "module": "模块", "title": "标题描述",
@@ -409,8 +410,10 @@ def validate_receipt(receipt, run_config, local_format=None):
             raise ValueError("invalid delivered bug fingerprints")
     for key, columns, count in (("bugDelivery", BUG_COLUMNS, receipt.get("deliveryBugRows")),
                                  ("summaryDelivery", RUN_COLUMNS, receipt.get("deliveryRunRows"))):
-        path = Path(receipt[key])
-        if (path.resolve().parent != run_config.resolve().parent / "delivery"
+        # 回执记相对 run 的路径；旧回执的绝对路径在迁移后失效，统一按文件名回到本 run 的交付目录。
+        delivery_dir = run_layout.path(run_config.resolve().parent, "delivery")
+        path = delivery_dir / Path(receipt[key]).name
+        if (path.resolve().parent != delivery_dir
                 or path.suffix != "." + selected or not path.is_file()
                 or type(count) is not int or count < 0
                 or (key == "summaryDelivery" and count != 1)
@@ -471,11 +474,18 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
         raise ValueError("invalid project scope")
     table_dir = (project / "tables").resolve()
     expected = run_config.resolve()
-    if (expected.name != "argus-model.json" or expected.parent.name != run_id
+    if (expected != run_layout.path(expected.parent, "config") or expected.parent.name != run_id
             or not is_run_location(project, expected.parent)
             or not table_dir.is_relative_to(state) or not expected.is_relative_to(state)
             or any((parent / ".git").exists() for parent in [table_dir, *table_dir.parents, expected.parent])):
         raise ValueError("tables must stay in the private scope outside Git repositories")
+    try:
+        executed = json.loads((expected.parent / "results.json").read_text())
+        executed = executed if isinstance(executed, list) else executed.get("results")
+    except (OSError, ValueError, AttributeError):
+        executed = None
+    if not executed:
+        raise ValueError("run has no execution results.json; pass the execution gate first")
     manifest_path = run_config.parent / "manifest.json"
     config = resolve_publication(snapshot, json.loads(manifest_path.read_text()) if manifest_path.exists() else {})
     delivery = config["delivery"]
@@ -540,7 +550,7 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
         if not isinstance(bug["caseIds"], list) or not bug["caseIds"] or any(not isinstance(cid, str) or not cid for cid in bug["caseIds"]):
             raise ValueError("bug case IDs must be a nonempty string list")
         fingerprints.add(bug["fingerprint"])
-    delivery_dir = run_config.resolve().parent / "delivery"
+    delivery_dir = run_layout.path(run_config.resolve().parent, "delivery")
     if delivery_dir.is_symlink() or delivery_dir.resolve().parent != run_config.resolve().parent:
         raise ValueError("delivery directory must stay inside the private run")
     now = datetime.now(timezone.utc).isoformat()
@@ -603,7 +613,7 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
                         "summary": summary}
         write_bugs(bug_path, metadata_path, existing)
         write_runs(run_path, runs_metadata_path, runs)
-        delivery_dir = run_config.resolve().parent / "delivery"
+        delivery_dir = run_layout.path(run_config.resolve().parent, "delivery")
         delivery_dir.mkdir(mode=0o700, exist_ok=True)
         bug_delivery = delivery_dir / f"{delivery_date}-{feature_name}-Bug列表.{local_format}"
         summary_delivery = delivery_dir / f"{delivery_date}-{feature_name}-测试汇总表.{local_format}"
@@ -613,20 +623,21 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
         else:
             bug_delivery = summary_delivery = delivery_dir / f"{delivery_date}-{feature_name}-测试报告.xlsx"
             expected_bugs = [existing[bug["fingerprint"]] for bug in bugs]
-            previous_path = run_config.resolve().parent / "local-publish.json"
+            previous_path = run_layout.path(run_config.resolve().parent, "localReceipt")
             previous = json.loads(previous_path.read_text()) if previous_path.exists() else {}
             if (bug_delivery.exists() and previous.get("deliveryHashes", {}).get(bug_delivery.name)
                     != hashlib.sha256(bug_delivery.read_bytes()).hexdigest()):
                 check_workbook_content(bug_delivery, expected_bugs, [runs[run_id]], run_dir)
             else:
                 delivery_xlsx(bug_delivery, expected_bugs, [runs[run_id]], run_dir)
+        delivery_rel = run_layout.rel(run_config.resolve().parent, "delivery")
         receipt = {"schemaVersion": 1, "runId": run_id, "status": "LOCAL_COMPLETED", "format": local_format, "onlineStatus": "NOT_CONFIRMED",
-                   "bugTable": str(bug_path), "runTable": str(run_path), "bugDelivery": str(bug_delivery), "summaryDelivery": str(summary_delivery), "bugRows": len(existing), "runRows": len(runs),
+                   "bugTable": str(bug_path), "runTable": str(run_path), "bugDelivery": f"{delivery_rel}/{bug_delivery.name}", "summaryDelivery": f"{delivery_rel}/{summary_delivery.name}", "bugRows": len(existing), "runRows": len(runs),
                    "deliveryBugRows": len(bugs), "deliveryRunRows": 1, "bugFingerprints": sorted(fingerprints),
                    "deliveryHashes": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [bug_delivery, summary_delivery]},
                    "hashes": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [bug_path, run_path]}}
         validate_receipt(receipt, run_config, local_format)
-        receipt_path = run_config.resolve().parent / "local-publish.json"
+        receipt_path = run_layout.path(run_config.resolve().parent, "localReceipt")
         fd, temporary = tempfile.mkstemp(prefix=".local-publish.", dir=receipt_path.parent)
         try:
             with os.fdopen(fd, "w") as stream:

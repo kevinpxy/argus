@@ -12,6 +12,9 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus/scripts"))
+import run_layout  # noqa: E402
+
 CASE_TABLES = {".xlsx", ".xmind", ".csv"}
 DELIVERABLES = {".xlsx", ".csv", ".md"}
 UNPASSED = {"failed", "error", "flaky", "blocked"}
@@ -70,21 +73,21 @@ def platform_of(manifest, run_dir=None):
         return target_plat
     if run_dir is not None:
         run_dir = Path(run_dir)
-        probe_targets = load(run_dir / "evidence" / "probe.json").get("targets") or []
+        probe_targets = load(run_layout.path(run_dir, "probe")).get("targets") or []
         by_device = {
             str(t["deviceId"]): str(t.get("platform") or "").strip().lower()
             for t in probe_targets
             if isinstance(t, dict) and t.get("deviceId")
             and str(t.get("platform") or "").strip().lower() in MOBILE_OS
         }
-        raw_runs = load(run_dir / "evidence" / "appium-results.json").get("runs") or []
+        raw_runs = load(run_layout.path(run_dir, "appiumResults")).get("runs") or []
         used = {str(r["device"]) for r in raw_runs if isinstance(r, dict) and r.get("device")}
         if not used and target.get("deviceId"):
             used = {str(target["deviceId"])}
         matched = {by_device[d] for d in used if d in by_device}
         if len(matched) == 1:
             return next(iter(matched))
-        sessions = run_dir / "evidence" / "sessions"
+        sessions = run_layout.path(run_dir, "sessions")
         if sessions.is_dir():
             seen = {
                 str((load(p).get("capabilities") or {}).get("platformName") or "").strip().lower()
@@ -126,13 +129,14 @@ def type_name(path):
 
 
 def deliverables(run_dir):
-    """{视图文件名: 源文件}；执行结果表只取一份，优先命名副本，没有时用 cases/results.*。"""
+    """{视图文件名: 源文件}；执行结果表只取一份，优先命名副本，没有时用 run 的 results.*。"""
     items = {}
-    for path in [*files(run_dir, DELIVERABLES), *files(run_dir / "delivery", DELIVERABLES)]:
-        if path.name != "doctor.md":
+    folders = dict.fromkeys([run_dir, run_layout.path(run_dir, "delivery"), run_layout.path(run_dir, "report").parent])
+    for path in (path for folder in folders for path in files(folder, DELIVERABLES)):
+        if path.name != "doctor.md" and path.stem != "results":
             items[type_name(path)] = path
     if not any(name.startswith("执行结果.") for name in items):
-        for path in files(run_dir / "cases", CASE_TABLES):
+        for path in files(run_layout.path(run_dir, "resultTable", ext="").parent, CASE_TABLES):
             if path.stem == "results":
                 items[f"执行结果{path.suffix}"] = path
     return items
@@ -206,7 +210,7 @@ def suite_baseline(run_dir):
             (gates.get("design") or {}).get("status") == "PASSED"
             or (gates.get("humanCaseReview") or {}).get("status") == "PASSED"
             or (other / "results.json").is_file()
-            or (other / "report.md").is_file()
+            or run_layout.path(other, "report").is_file()
         )
         rank = (established, len(other_ids), str(other_manifest.get("createdAt") or ""))
         if best is None or rank > best[0]:
@@ -284,21 +288,30 @@ def write_platform(target, run_dir, items, results):
         if item.get("status") not in UNPASSED or not slug(case_id):
             continue
         evidence = target / FAILURES / slug(case_id)
-        written.append(copy(run_dir / "evidence" / "cases" / case_id, evidence))
+        written.append(copy(run_layout.path(run_dir, "caseEvidence", case=case_id), evidence))
         if isinstance(item.get("diagnosisRef"), str):
             written.append(copy(run_dir / item["diagnosisRef"], evidence / Path(item["diagnosisRef"]).name))
     return written
 
 
+def legacy_view_root(project_dir):
+    """旧 run 的快照没有 viewRoot：沿用同项目最新快照记录的位置，都没有时用 projectDir/view。"""
+    snapshots = sorted((path for name in run_layout.FILES["config"]
+                        for path in Path(project_dir).glob(f"suites/*/runs/*/{name}")),
+                       key=lambda path: path.stat().st_mtime, reverse=True)
+    recorded = (load(path).get("sources", {}).get("viewRoot") for path in snapshots)
+    return next((root for root in recorded if root), None) or Path(project_dir) / "view"
+
+
 def publish(run_dir, view_root=None):
-    """view_root 缺省取快照 sources.viewRoot；迁移来的旧 run 没有该字段时用 projectDir/view。"""
+    """view_root 缺省取快照 sources.viewRoot；迁移来的旧 run 没有该字段时见 legacy_view_root。"""
     run_dir = Path(run_dir).resolve()
-    sources = load(run_dir / "argus-model.json").get("sources") or {}
+    sources = load(run_layout.path(run_dir, "config")).get("sources") or {}
     manifest = load(run_dir / "manifest.json")
     in_suite = run_dir.parent.name == "runs" and run_dir.parents[2].name == "suites"
     suite = sources.get("suite") or (run_dir.parents[1].name if in_suite else None)
     view_root = view_root or sources.get("viewRoot") or (in_suite and sources.get("projectDir") and
-                                                         Path(sources["projectDir"]) / "view")
+                                                         legacy_view_root(sources["projectDir"]))
     if not suite or not view_root:
         return None
     view_root = Path(view_root)
@@ -310,7 +323,8 @@ def publish(run_dir, view_root=None):
         (view_root / ".gitignore").write_text("*\n", encoding="utf-8")
 
     cases_doc = load(run_dir / "cases" / "cases.json")
-    results = load(run_dir / "results.json").get("results") or []
+    results = load(run_dir / "results.json")
+    results = (results if isinstance(results, list) else results.get("results")) or []
     partial = is_partial(run_dir, results, manifest, cases_doc)
 
     if not partial:
@@ -323,7 +337,8 @@ def publish(run_dir, view_root=None):
 
     platform = platform_of(manifest, run_dir)
     items = deliverables(run_dir)
-    if platform and (items or results):
+    # 执行结果、报告和失败证据都以 results.json 为准；没有执行事实时只同步用例表。
+    if platform and results:
         platform_dir = suite_dir / platform
         moment = beijing(manifest.get("createdAt"))
         current = {"runId": run_dir.name, "createdAt": moment.isoformat() if moment else "",

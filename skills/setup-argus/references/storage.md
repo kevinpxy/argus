@@ -1,6 +1,6 @@
 # 本机配置与工作区
 
-Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外，用户同意的 [产物视图](#产物视图) 副本除外。被测仓库只读：项目里的 Playwright 配置、fixture、依赖和锁文件保持原样，Argus 的执行配置始终在自己的 harness 中独立创建；项目配置只用于了解页面和业务断言。
+Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外，项目内的 [产物视图](#产物视图) 副本除外。被测仓库只读：项目里的 Playwright 配置、fixture、依赖和锁文件保持原样，Argus 的执行配置始终在自己的 harness 中独立创建；项目配置只用于了解页面和业务断言。
 
 ## 每个 Agent 一份配置
 
@@ -19,24 +19,23 @@ Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外，
   performance-private.json
   security-private.json
   suites/<用例方案>/runs/<runId>/
-    argus-model.json
+    run-config.json      # 运行快照（runConfigPath），只读
     manifest.json
-    capabilities.json
-    doctor.md
-    cases/
-    harness/
-    evidence/
-    results.json
-    bugs.json
-    publish.json
-    report.md
+    results.json         # 执行结果的唯一来源
+    cases/               # 用例与评审原稿
+    scripts/  harness/   # 生成的脚本与独立 harness
+    gates/               # 设计门禁、用例评审、交互评审回执
+    env/                 # probe、设备清单、capabilities.json、doctor.md
+    raw/                 # runner 原始输出、探索计划、页面地图、sessions、appium/wda/network 日志
+    evidence/<caseId>/   # 单条用例的前置记录、各轮截图录屏日志、diagnosis-<n>.md
+    out/                 # report.md、results.<扩展名>、本地交付表、local-publish.json、publish.json
   tables/bugs.csv
   tables/runs.csv
   packages/            # 用户提供的 APK/IPA
-  view/                # 未开启项目内视图时的产物视图
+  view/                # 关闭项目内视图或会话目录不是项目时的产物视图
 ```
 
-projectDir 根目录只放上面这些条目，ensure-run 把其他条目列在 `strayEntries`。旧版平铺的 `runs/<runId>` 仍可按 runId 续接。
+projectDir 根目录只放上面这些条目，ensure-run 把其他条目列在 `strayEntries`。旧版平铺的 `runs/<runId>` 仍可按 runId 续接。run 内各文件的位置以 `scripts/run_layout.py` 为准；快照仍名为 argus-model.json 的旧 run 保持旧的平铺布局，不搬动，因为门禁回执的哈希锁定了其中的相对路径。
 
 只创建实际需要的文件。脚本返回 configPath、projectId、workspacePath 和 runConfigPath，后续一律使用返回值。configPath 是唯一的持久配置，runConfigPath 是只读运行快照；同 ID 异内容的快照保持原样。配置文件权限 0600，工作区按敏感资料管理。
 
@@ -46,7 +45,7 @@ projectDir 根目录只放上面这些条目，ensure-run 把其他条目列在 
 
 ## 产物视图
 
-run 目录面向机器和门禁，给人看的副本由 `publish_view.py <runDir>` 同步到产物视图；design、review、execution、delivery、report 门禁通过时自动同步，视图可删除后重新生成。
+run 目录面向机器和门禁，给人看的副本由 `publish_view.py <runDir>` 同步到产物视图；design、review、execution、delivery、report 门禁通过时自动同步，视图可删除后重新生成。端目录的执行结果、报告和失败证据都以 run 的 results.json 为准，run 还没有执行结果时只同步用例表。
 
 ```text
 <视图根>/
@@ -62,7 +61,7 @@ run 目录面向机器和门禁，给人看的副本由 `publish_view.py <runDir
 
 全量与部分执行的判定、命名和归档以 `publish_view.py` 为准。
 
-项目在 Git 工作区中时，setup 询问是否把视图放在 `<项目>/.argus/`（默认是）。该目录自带内容为 `*` 的 `.gitignore`，不进入远程仓库；选否或项目不在 Git 中时，视图在 `projectDir/view`。日志、page source、原始结果等排查文件只留在 run 目录。
+视图默认放在当前会话项目的 `<项目>/.argus/`，项目是否在 Git 中都一样，方便人直接打开查看。该目录自带内容为 `*` 的 `.gitignore`，在 Git 项目中不进入远程仓库。会话目录是家目录或文件系统根，或在本机配置页关闭 `viewInProject` 时，视图在 `projectDir/view`。快照缺少视图位置的旧 run 沿用同项目最新 run 记录的位置。日志、page source、原始结果等排查文件只留在 run 目录。
 
 ## 布局迁移
 

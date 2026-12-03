@@ -59,7 +59,7 @@ def stray_entries(project_dir):
                   if p.name not in PROJECT_ENTRIES and not p.name.endswith(".lock"))
 
 
-def git_work_tree(project):
-    """项目所在 Git 工作区根；不在 Git 中时返回 None。"""
+def can_hold_view(project):
+    """当前会话目录能否放产物视图 .argus/：家目录和文件系统根不算项目，其余目录（含非 Git）都可以。"""
     project = Path(project).resolve()
-    return next((p for p in [project, *project.parents] if (p / ".git").exists()), None)
+    return project not in {Path.home().resolve(), Path(project.anchor)}

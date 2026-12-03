@@ -26,7 +26,7 @@ def write_case_review(run, evidence_text="1. 无严重遗漏，已核对 PRD。\
         ev_path.parent.mkdir(parents=True, exist_ok=True)
         ev_path.write_text(evidence_text, encoding="utf-8")
     cases_hash = phase_gate.file_hash(run / "cases/cases.json")
-    baseline_target = run / phase_gate.CASE_REVIEW_BASELINE
+    baseline_target = phase_gate.run_layout.path(run, "caseReviewBaseline")
     if write_baseline:
         baseline_target.parent.mkdir(parents=True, exist_ok=True)
         baseline_target.write_text(json.dumps({
@@ -45,7 +45,7 @@ def write_case_review(run, evidence_text="1. 无严重遗漏，已核对 PRD。\
         "agentId": "/root/case_review",
         "isolated": True,
         "forkTurns": "none",
-        "baselineRef": phase_gate.CASE_REVIEW_BASELINE,
+        "baselineRef": phase_gate.run_layout.rel(run, "caseReviewBaseline"),
         "casesHashBeforeReview": cases_hash,
         "casesHashAfterReview": cases_hash,
         "evidenceRef": ev_ref,
@@ -54,7 +54,7 @@ def write_case_review(run, evidence_text="1. 无严重遗漏，已核对 PRD。\
         "disposition": "已处理评审意见并复核通过",
     }
     receipt.update(overrides)
-    target = run / phase_gate.CASE_REVIEW_RECEIPT
+    target = phase_gate.run_layout.path(run, "caseReviewReceipt")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(receipt, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -249,7 +249,7 @@ class DesignGateTest(unittest.TestCase):
         self.assertEqual(gate.gaps, [])
         saved = phase_gate.read_json(self.run / "manifest.json")
         self.assertEqual(phase_gate.verify_design_proof(self.run, saved), [])
-        (self.run / phase_gate.CASE_REVIEW_BASELINE).write_text("tampered", encoding="utf-8")
+        (phase_gate.run_layout.path(self.run, "caseReviewBaseline")).write_text("tampered", encoding="utf-8")
         self.assertTrue(any("gateProof" in g for g in phase_gate.verify_design_proof(self.run, saved)))
 
     def test_sibling_run_copied_cases_block_unless_reused_from_declared(self):

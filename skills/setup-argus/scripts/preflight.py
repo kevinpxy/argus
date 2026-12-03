@@ -72,7 +72,6 @@ def run_preflight(project: Path, host: str, stage: str, platform: str | None = N
     for definition in SETTINGS:
         key = definition["id"]
         if (stage not in definition["stages"]
-                or not definition.get("applies", lambda _: True)(project)
                 or definition["answered"](runtime, project_entry)
                 or (key == "case_format" and case_format is not None)):
             continue
@@ -110,7 +109,7 @@ def run_preflight(project: Path, host: str, stage: str, platform: str | None = N
         project, host, stage, platform, pid if project_exists else None,
         runtime_dir, state_dir, reasons, skills=eff_skills,
     )
-    _, summary_parts = recommended_patches(project, stage, runtime, project_entry, case_format)
+    _, summary_parts = recommended_patches(stage, runtime, project_entry, case_format)
     use_preset = (len(questions) > 3
                   or (stage in BUG_STAGES and "mode" not in project_entry.get("delivery", {}) and len(questions) >= 3)
                   or (bool(incomplete_blocking) and len(questions) >= 2))

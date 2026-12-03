@@ -11,10 +11,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_roles import ROLE_PURPOSES
-from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF, CASE_REVIEW_RECEIPT, CASE_REVIEW_SNAPSHOT,
-                           CASES, load_cases, load_cases_file, require_judgeable)
+from case_contract import (CASES, load_cases, load_cases_file, require_judgeable)
 from case_reuse import evaluate_reuse
-from common import file_hash, safe_path, write_json_atomic
+from common import file_hash, run_layout, safe_path, write_json_atomic
 
 INHERIT = {"inherit-parent", "auto", "host.default"}
 SUFFIX_HOSTS = {"pi"}  # hosts that take the thinking level only as a model suffix
@@ -147,6 +146,9 @@ def resolve_role(snapshot, role, config=None):
 
 def lock_case_review_baseline(run_dir, run_id, refresh=False):
     """Lock the pre-review cases.json SHA-256 before spawning an isolated case_review agent."""
+    baseline_ref = run_layout.rel(run_dir, "caseReviewBaseline")
+    receipt_ref = run_layout.rel(run_dir, "caseReviewReceipt")
+    snapshot_ref_path = run_layout.rel(run_dir, "caseReviewSnapshot")
     cases_path = safe_path(run_dir, CASES)
     if not cases_path.is_file():
         if (run_dir / "manifest.json").is_file():
@@ -154,9 +156,9 @@ def lock_case_review_baseline(run_dir, run_id, refresh=False):
         return None
     require_judgeable(load_cases(run_dir))
     current_hash = file_hash(cases_path)
-    baseline_path = safe_path(run_dir, CASE_REVIEW_BASELINE)
-    receipt_path = safe_path(run_dir, CASE_REVIEW_RECEIPT)
-    snapshot_path = safe_path(run_dir, CASE_REVIEW_SNAPSHOT)
+    baseline_path = safe_path(run_dir, baseline_ref)
+    receipt_path = safe_path(run_dir, receipt_ref)
+    snapshot_path = safe_path(run_dir, snapshot_ref_path)
     existing = None
     if baseline_path.is_file():
         try:
@@ -196,10 +198,12 @@ def lock_case_review_baseline(run_dir, run_id, refresh=False):
 
 
 def case_review_reuse_scope(run_dir, run_id, baseline):
-    """Inspect manifest.source.reusedFrom and persist evidence/case-review-diff.json for delta reviews."""
-    diff_path = safe_path(run_dir, CASE_REVIEW_DIFF)
-    snapshot_path = safe_path(run_dir, CASE_REVIEW_SNAPSHOT)
-    locked_doc = load_cases_file(snapshot_path, CASE_REVIEW_SNAPSHOT) if snapshot_path.is_file() else None
+    """Inspect manifest.source.reusedFrom and persist case-review-diff.json for delta reviews."""
+    diff_ref = run_layout.rel(run_dir, "caseReviewDiff")
+    snapshot_ref_path = run_layout.rel(run_dir, "caseReviewSnapshot")
+    diff_path = safe_path(run_dir, diff_ref)
+    snapshot_path = safe_path(run_dir, snapshot_ref_path)
+    locked_doc = load_cases_file(snapshot_path, snapshot_ref_path) if snapshot_path.is_file() else None
     info = evaluate_reuse(run_dir, current_doc=locked_doc)
     status = info["status"]
     if status == "NOT_REUSED":
@@ -220,7 +224,7 @@ def case_review_reuse_scope(run_dir, run_id, baseline):
         return {
             "reviewScope": "delta",
             "reusedFrom": info["reusedFrom"],
-            "diffRef": CASE_REVIEW_DIFF,
+            "diffRef": diff_ref,
             "changedCaseIds": diff["changedCaseIds"],
             "affectedRuleIds": diff["affectedRuleIds"],
             "unchangedCaseCount": len(diff["unchangedCaseIds"]),
@@ -243,7 +247,7 @@ def case_review_reuse_scope(run_dir, run_id, baseline):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("config", type=Path, help="Frozen run argus-model.json")
+    parser.add_argument("config", type=Path, help="Frozen run snapshot (run-config.json; older runs argus-model.json)")
     parser.add_argument("role", choices=ROLE_PURPOSES)
     parser.add_argument("--refresh-baseline", action="store_true",
                         help="case_review: refresh the pre-review cases.json baseline hash")
@@ -258,7 +262,7 @@ def main():
             baseline = lock_case_review_baseline(
                 run_dir, snapshot.get("runId"), args.refresh_baseline)
             if baseline is not None:
-                card["baselineRef"] = CASE_REVIEW_BASELINE
+                card["baselineRef"] = run_layout.rel(run_dir, "caseReviewBaseline")
                 card["casesHashBeforeReview"] = baseline["casesHashBeforeReview"]
                 card.update(case_review_reuse_scope(run_dir, snapshot.get("runId"), baseline))
     except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:

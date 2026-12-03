@@ -5,7 +5,7 @@ Usage:
   python3 cleanup.py <runDir> [--config <mobile-private.json>] [--device <deviceId>] [--user-consented] [--timeout <s>]
 Stops services in reverse dependency order (iOS network -> device proxy -> mitmdump -> iOS WDA -> Appium Server),
 then removes run-scoped temporary markers/caches (current-case, harness pytest/python caches, stopped tmp/ scratch)
-and the videos of passed attempts that evidence/interaction-review.json does not cite.
+and the videos of passed attempts that interaction-review.json does not cite.
 Preserves all other execution evidence, logs (server.log, wda/*.log, proxy.log, *.jsonl), results, reports, and external caches.
 Idempotent: running again after cleanup returns CLEANED (exit 0); returns BLOCKED (exit 2) if a service or proxy could not be released.
 """
@@ -23,6 +23,7 @@ import appium_server  # noqa: E402
 import devicenet  # noqa: E402
 import netproxy  # noqa: E402
 import wda  # noqa: E402
+from common import run_layout  # noqa: E402
 
 
 def _has_symlink(path: Path) -> bool:
@@ -32,10 +33,10 @@ def _has_symlink(path: Path) -> bool:
 def _clean_runtime_files(run_dir: Path) -> tuple[list[str], list[str]]:
     removed, remaining_tmp = [], []
 
-    marker = run_dir / "evidence/network/current-case"
+    marker = run_layout.path(run_dir, "network") / "current-case"
     if marker.is_file() and not marker.is_symlink():
         marker.unlink(missing_ok=True)
-        removed.append("evidence/network/current-case")
+        removed.append(marker.relative_to(run_dir).as_posix())
     net_dir = marker.parent
     if net_dir.is_dir() and not net_dir.is_symlink() and not any(net_dir.iterdir()):
         net_dir.rmdir()
@@ -112,8 +113,8 @@ def _strings(value):
 
 
 def _drop_passed_videos(run_dir: Path) -> list[str]:
-    raw_path = run_dir / "evidence/appium-results.json"
-    review_path = run_dir / "evidence/interaction-review.json"
+    raw_path = run_layout.path(run_dir, "appiumResults")
+    review_path = run_layout.path(run_dir, "interactionReview")
     try:
         raw = json.loads(raw_path.read_text(encoding="utf-8")) if raw_path.is_file() else {}
         cited = set(_strings(json.loads(review_path.read_text(encoding="utf-8")))) if review_path.is_file() else set()
@@ -126,14 +127,14 @@ def _drop_passed_videos(run_dir: Path) -> list[str]:
             if test.get("outcome") != "passed" or not isinstance(ref, str) or ref in cited:
                 continue
             path = run_dir / ref
-            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(run_dir / "evidence/cases"):
+            if path.is_file() and not path.is_symlink() and path.resolve().is_relative_to(run_layout.path(run_dir, "caseEvidenceRoot")):
                 path.unlink()
                 removed.append(ref)
     return removed
 
 
 def _clear_network_caps(run_dir: Path) -> None:
-    caps_path = run_dir / "capabilities.json"
+    caps_path = run_layout.path(run_dir, "capabilities")
     if not caps_path.is_file():
         return
     try:
@@ -165,7 +166,7 @@ def cleanup_run(
 
     # 1. Bring iOS devices this run took offline back online first; the Wi-Fi proxy page needs Wi-Fi on.
     device_network = {}
-    for state_file in sorted(run_dir.glob(devicenet.IOS_NETWORK.format(device="*"))):
+    for state_file in sorted(run_dir.glob(devicenet.ios_network_ref(run_dir, "*"))):
         target_device = json.loads(state_file.read_text(encoding="utf-8"))["deviceId"]
         target = next((t for t in (private or {}).get("targets", []) if t.get("deviceId") == target_device), None)
         if not user_consented or target is None:
@@ -178,7 +179,7 @@ def cleanup_run(
         blocked = blocked or device_network[target_device]["status"] == "BLOCKED"
 
     # 1b. Restore device network proxy if recorded.
-    device_proxy_path = run_dir / devicenet.RECORD
+    device_proxy_path = run_dir / devicenet.record_ref(run_dir)
     if device_proxy_path.is_file():
         recorded = json.loads(device_proxy_path.read_text(encoding="utf-8"))
         target_device = device or recorded.get("deviceId")
@@ -213,7 +214,7 @@ def cleanup_run(
     proxy_code, proxy_report = netproxy.stop(run_dir, check_tcp=check_tcp)
     if proxy_code != 0:
         blocked = True
-    if not (run_dir / netproxy.STATE).is_file() and not device_proxy_path.is_file():
+    if not (run_dir / netproxy.state_ref(run_dir)).is_file() and not device_proxy_path.is_file():
         _clear_network_caps(run_dir)
 
     # 3. Stop iOS prebuilt WDA (runwda + forward) processes started for this run.

@@ -10,13 +10,13 @@
    python3 <this-skill>/scripts/scaffold.py <runDir>
    ```
 
-   生成与保留的文件以脚本输出为准。恢复旧 run 时，按 `differsFromTemplate` 检查会话建立、超时、取证和真机操作标记。待在途设备任务结束、下次执行开始前合入缺失的修复，保留自定义的发现与绑定逻辑。按 [Python 依赖](appium.md#安装移动测试依赖) 配置 run 的 venv。
-2. 生成的测试文件放 `harness/tests/`，每个测试恰好一个 `@pytest.mark.case("<caseId>")`；依赖请求观测或故障注入时分别加 `@pytest.mark.needs("network-observe")`、`@pytest.mark.needs("network-fault")`，照常编写完整步骤、断言（可用 `network_summary` fixture 读代理汇总）和 `<runDir>/network-rules.json`，独立于执行期 `<runDir>/capabilities.json`。执行时缺少对应能力，用例自动记为 BLOCKED 并写进原始输出。
+   生成与保留的文件以脚本输出为准。恢复旧 run 时，按 `differsFromTemplate` 检查会话建立、超时、取证和真机操作标记。待在途设备任务结束、下次执行开始前合入缺失的修复，保留自定义的发现与绑定逻辑。按 [Python 依赖](appium.md#安装移动测试依赖) 准备共用 venv。
+2. 生成的测试文件放 `harness/tests/`，每个测试恰好一个 `@pytest.mark.case("<caseId>")`；依赖请求观测或故障注入时分别加 `@pytest.mark.needs("network-observe")`、`@pytest.mark.needs("network-fault")`，照常编写完整步骤、断言（可用 `network_summary` fixture 读代理汇总）和 `<runDir>/network-rules.json`，独立于执行期 `<runDir>/env/capabilities.json`。执行时缺少对应能力，用例自动记为 BLOCKED 并写进原始输出。
 3. 需要登录的用例使用 `login_as(role, tenant)` fixture；App 的登录步骤写在 `harness/tests/app_login.py` 的 `login(driver, account)`，账号来自 claim 绑定，只在内存中使用。前置标为 `data` 的用例用 `precondition_ids` fixture 取记录 ID，返回 `{前置序号: [ID, ...]}`。复用只读页面前置用 `mobile_state` fixture（`mobile_state.ensure(...)`），前例失败、会话重建、切号或传 `keep=False` 时自动失效。
 4. 用真实 runner 收集并写出 `cases/discovered.txt`：
 
    ```text
-   python3 <this-skill>/scripts/discover.py <runDir> --python <runDir>/.venv/bin/python
+   python3 <this-skill>/scripts/discover.py <runDir> --python ~/.cache/argus/mobile-venv/bin/python
    ```
 
    BLOCKED 原因以脚本输出为准；是否与批准用例一致由 scripts 门禁判定。
@@ -31,7 +31,7 @@
 python3 <this-skill>/scripts/probe.py <projectDir>/mobile-private.json <runDir> --authorize <deviceId>
 ```
 
-检查项与 BLOCKED 原因以脚本输出为准；用户明确放弃代理时加 `--allow-missing-proxy`，已装系统证书的 root 设备加 `--system-ca`。产物 `evidence/probe.json` 填入 `manifest.target.probeEvidence`，`evidence/mobile-inventory.json` 直接作为 `execution.py --inventory`。默认 `hostSlots` 为 `["local"]`；允许多台设备并行时，按主机能力补充槽位后再冻结。
+检查项与 BLOCKED 原因以脚本输出为准；用户明确放弃代理时加 `--allow-missing-proxy`，已装系统证书的 root 设备加 `--system-ca`。产物 `env/probe.json` 填入 `manifest.target.probeEvidence`，`env/mobile-inventory.json` 直接作为 `execution.py --inventory`。默认 `hostSlots` 为 `["local"]`；允许多台设备并行时，按主机能力补充槽位后再冻结。
 
 模拟器和虚拟设备用于调试脚本，验收结论来自真机。
 
@@ -50,17 +50,17 @@ python3 <this-skill>/scripts/wda.py start <projectDir>/mobile-private.json <runD
 # 存在 <runDir>/network-rules.json 且已配置 proxy 时同启代理与设备指向（见 references/network.md）：
 python3 <this-skill>/scripts/netproxy.py start <projectDir>/mobile-private.json <runDir>
 python3 <this-skill>/scripts/devicenet.py set-proxy <projectDir>/mobile-private.json <runDir> --device <deviceId> --user-consented
-cd <runDir>/harness && <runDir>/.venv/bin/python -m pytest --mobile-private <projectDir>/mobile-private.json \
+cd <runDir>/harness && ~/.cache/argus/mobile-venv/bin/python -m pytest --mobile-private <projectDir>/mobile-private.json \
     --device <deviceId> --binding <binding.json> [--permissions manual]
 # 结束时按逆序停止服务并释放运行临时文件（Android 与 iOS 通用，异常路径同样执行）：
 python3 <this-skill>/scripts/cleanup.py <runDir> [--config <projectDir>/mobile-private.json --user-consented]
 ```
 
-- 清理项与服务停止以 `cleanup.py` 及 `report` 门禁输出为准。通过的 attempt 的录屏在清理时删除，`evidence/interaction-review.json` 引用的录屏保留；失败、出错、阻塞的录屏全部保留。iOS Xcode 模式的外部 `derivedDataPath` 跨 run 保留复用，避免重复编译 WDA。
+- 清理项与服务停止以 `cleanup.py` 及 `report` 门禁输出为准。通过的 attempt 的录屏在清理时删除，`gates/interaction-review.json` 引用的录屏保留；失败、出错、阻塞的录屏全部保留。iOS Xcode 模式的外部 `derivedDataPath` 跨 run 保留复用，避免重复编译 WDA。
 - `wda.py start` 返回 BLOCKED 时按其 `diagnosis`、`hints` 与 `logRef` 排查；会重启设备或改设备设置的步骤（如开启开发者模式）先征得用户同意。
-- 已有 Appium 服务会被复用并保持运行。服务日志在 `evidence/appium/server.log`，代理日志在 `evidence/network/proxy.log`。
-- 每次 pytest 调用在 `evidence/appium-results.json` 追加一轮记录；重跑失败用例即为新 attempt。
-- 汇总为 `results.json`：`python3 <this-skill>/scripts/results.py <runDir>`。失败或出错的 attempt 指向 `evidence/diagnosis/<caseId>-<n>.md`，按 [失败诊断](../../argus/references/page-diagnostics.md) 写好后再跑 execution 门禁。
+- 已有 Appium 服务会被复用并保持运行。服务日志在 `raw/appium/server.log`，代理日志在 `raw/network/proxy.log`。
+- 每次 pytest 调用在 `raw/appium-results.json` 追加一轮记录；重跑失败用例即为新 attempt。
+- 汇总为 `results.json`：`python3 <this-skill>/scripts/results.py <runDir>`。失败或出错的 attempt 指向 `evidence/<caseId>/diagnosis-<n>.md`，按 [失败诊断](../../argus/references/page-diagnostics.md) 写好后再跑 execution 门禁。
 
 ## 生命周期与权限
 
@@ -81,5 +81,5 @@ python3 <this-skill>/scripts/cleanup.py <runDir> [--config <projectDir>/mobile-p
 ## 证据
 
 - Android 的 `screenrecord` 无法写入设备时，按[私有配置字段](private-config.md#字段)启用 `mjpegServerPort`，并让 runner 的 `PATH` 能找到带 `libx264` 的 FFmpeg，以保存无声 MP4。恢复旧 run 时，按 [Mobile 执行规划](../../argus/references/execution-planning.md#mobile-执行)核对录屏端口租约。
-- 每个用例的录屏、失败截图、page source 与设备日志（logcat/syslog）存放在 `evidence/cases/<caseId>/<轮次>/`，路径写进原始输出；失败或跳过记录同时写入 `foregroundApp`（实际与预期应用标识及是否匹配），Session 能力记录在 `evidence/sessions/`。
+- 每个用例的录屏、失败截图、page source 与设备日志（logcat/syslog）存放在 `evidence/<caseId>/<轮次>/`，路径写进原始输出；失败或跳过记录同时写入 `foregroundApp`（实际与预期应用标识及是否匹配），Session 能力记录在 `raw/sessions/`。
 - Toast：Android 先用 `read_toast` 读节点文本；读不到或在 iOS 上，截取出现时刻的截图交给 `vision` 子代理，按 [视觉检查](../../argus/references/agents.md#视觉检查) 判断。

@@ -18,6 +18,7 @@ class DeliveryNamesTest(unittest.TestCase):
                 project = state / "projects" / "app"
                 config = project / "runs" / "run" / "argus-model.json"
                 config.parent.mkdir(parents=True)
+                (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
                 config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
                     "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
                     "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": local_format}}}))
@@ -53,7 +54,7 @@ class DeliveryNamesTest(unittest.TestCase):
                 config.write_text(json.dumps(selected))
                 receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
                 self.assertEqual(receipt["onlineStatus"], "NOT_CONFIRMED")
-                path = Path(receipt["bugDelivery"])
+                path = config.parent / receipt["bugDelivery"]
                 if local_format == "xlsx":
                     original = path.read_bytes()
                     data["bugs"][0]["title"] = "x" * 32768
@@ -99,6 +100,7 @@ class DeliveryNamesTest(unittest.TestCase):
             project = state / "projects" / "app"
             config = project / "runs" / "run" / "argus-model.json"
             config.parent.mkdir(parents=True)
+            (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
             config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
                 "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
                 "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}}))
@@ -116,11 +118,42 @@ class DeliveryNamesTest(unittest.TestCase):
             data["summary"]["executedCount"] = 3
             receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
             self.assertEqual(receipt["status"], "LOCAL_COMPLETED")
-            with Path(receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
+            with (config.parent / receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
                 cell = next(csv.DictReader(stream))["未执行或失败的用例"]
             self.assertEqual(cell, "TC-2（不稳定：同脚本重跑结果不一致）\nTC-3（失败·待复现：接口 200 但画面仍为失败页）\n"
                                    "TC-4（阻塞：测试库缺少已归档品牌数据且无后台造数入口）\n"
                                    "TC-5（执行出错：执行至提交页时真机连接断开，未能完成结果断言）")
+
+    def test_run_without_execution_results_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, config = self.make_run(Path(tmp), "csv")
+            (config.parent / "results.json").unlink()
+            data = {"schemaVersion": 1, "runId": "run", "bugs": [], "summary": {}}
+            with self.assertRaisesRegex(ValueError, "results.json"):
+                publish(config, data, delivery_date="20261105", feature_name="测试")
+            self.assertFalse((config.parent / "delivery").exists())
+
+    def test_receipt_survives_moving_the_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, config = self.make_run(Path(tmp), "csv")
+            receipt = publish(config, self.bug_data([]), delivery_date="20261105", feature_name="测试")
+            self.assertEqual(receipt["bugDelivery"], "delivery/20261105-测试-Bug列表.csv")
+            moved = Path(tmp) / "suites" / "s" / "runs" / "run"
+            moved.parent.mkdir(parents=True)
+            config.parent.rename(moved)
+            stale = {**receipt, "bugDelivery": str(config.parent / receipt["bugDelivery"]),
+                     "summaryDelivery": str(config.parent / receipt["summaryDelivery"])}
+            for item in (receipt, stale):
+                self.assertEqual(validate_receipt(item, moved / config.name, "csv"), item)
+
+    def test_new_layout_run_delivers_into_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, config = self.make_run(Path(tmp), "csv", snapshot="run-config.json")
+            receipt = publish(config, self.bug_data([]), delivery_date="20261105", feature_name="测试")
+            self.assertEqual(receipt["bugDelivery"], "out/20261105-测试-Bug列表.csv")
+            self.assertTrue((config.parent / "out" / "local-publish.json").is_file())
+            self.assertFalse((config.parent / "delivery").exists())
+            self.assertEqual(validate_receipt(receipt, config, "csv"), receipt)
 
     def test_failed_cases_require_attribution(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -141,7 +174,7 @@ class DeliveryNamesTest(unittest.TestCase):
             data["summary"]["executedCount"] = 1
             item.update({"status": "failed", "attribution": "product", "bugId": "BUG-1"})
             receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
-            with Path(receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
+            with (config.parent / receipt["summaryDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
                 self.assertEqual(next(csv.DictReader(stream))["未执行或失败的用例"], "TC-1（失败·产品缺陷：输入未截断）")
 
     def test_incomplete_reasons_reject_raw_tokens_and_vague_stubs(self):
@@ -175,7 +208,7 @@ class DeliveryNamesTest(unittest.TestCase):
                 {"caseId": "TC-69", "status": "skipped", "reason": "仅限 iOS，本次授权范围仅 Android"},
             ]
             receipt = publish(config, data, delivery_date="20261201", feature_name="汇总校验")
-            workbook = load_workbook(Path(receipt["summaryDelivery"]))
+            workbook = load_workbook(config.parent / receipt["summaryDelivery"])
             sheet = workbook["测试汇总表"]
             self.assertEqual(
                 sheet["F2"].value,
@@ -192,6 +225,7 @@ class DeliveryNamesTest(unittest.TestCase):
             project = state / "projects" / "named-project"
             config = project / "runs" / "run" / "argus-model.json"
             config.parent.mkdir(parents=True)
+            (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
             marker = project / ".project-id"
             marker.write_text("project-id\n")
             config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
@@ -203,7 +237,7 @@ class DeliveryNamesTest(unittest.TestCase):
                 "executedCount": 0, "passedCount": 0, "incompleteCases": [], "executor": "",
                 "executedAt": "2026-11-05T12:00:00+08:00"}}
             result = publish(config, data, delivery_date="20261105", feature_name="test")
-            self.assertTrue(Path(result["summaryDelivery"]).is_file())
+            self.assertTrue((config.parent / result["summaryDelivery"]).is_file())
             marker.write_text("wrong-id\n")
             with self.assertRaisesRegex(ValueError, "invalid project scope"):
                 publish(config, data, delivery_date="20261105", feature_name="test")
@@ -215,6 +249,7 @@ class DeliveryNamesTest(unittest.TestCase):
             def run(run_id, date, feature):
                 config = project / "runs" / run_id / "argus-model.json"
                 config.parent.mkdir(parents=True)
+                (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
                 config.write_text(json.dumps({"schemaVersion": 1, "runId": run_id,
                     "sources": {"stateRoot": str(state), "projectId": "app-01", "projectDir": str(project)},
                     "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}}))
@@ -226,8 +261,9 @@ class DeliveryNamesTest(unittest.TestCase):
                 return publish(config, data, delivery_date=date, feature_name=feature)
             run("run1", "20261104", "旧功能")
             result = run("run2", "20261105", "审批意见")
+            run_dir = project / "runs" / "run2"
             self.assertEqual(Path(result["bugDelivery"]).name, "20261105-审批意见-Bug列表.csv")
-            summary = Path(result["summaryDelivery"])
+            summary = run_dir / result["summaryDelivery"]
             self.assertEqual(summary.name, "20261105-审批意见-测试汇总表.csv")
             with summary.open(encoding="utf-8-sig", newline="") as f:
                 rows = list(csv.DictReader(f))
@@ -235,10 +271,11 @@ class DeliveryNamesTest(unittest.TestCase):
             self.assertEqual(rows[0]["测试功能概述"], "审批意见")
             self.assertTrue((project / "tables" / "runs.csv").is_file())
 
-    def make_run(self, state, local_format):
+    def make_run(self, state, local_format, snapshot="argus-model.json"):
         project = state / "projects" / "app"
-        config = project / "runs" / "run" / "argus-model.json"
+        config = project / "runs" / "run" / snapshot
         config.parent.mkdir(parents=True)
+        (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
         config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
             "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
             "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": local_format}}}))
@@ -265,7 +302,7 @@ class DeliveryNamesTest(unittest.TestCase):
             self.make_png(png)
             receipt = publish(config, self.bug_data([str(png), "missing.png", "page.xml"]),
                               delivery_date="20261105", feature_name="测试")
-            path = Path(receipt["bugDelivery"])
+            path = config.parent / receipt["bugDelivery"]
             workbook = load_workbook(path)
             sheet = workbook["Bug列表"]
             self.assertEqual([c.value for c in sheet[1]], ["优先级", "模块", "标题描述", "操作步骤", "证据（截图）", "期望"])
@@ -300,7 +337,7 @@ class DeliveryNamesTest(unittest.TestCase):
             data = self.bug_data([rel_png])
             data["bugs"][0]["reproduction"] = "清除全部已选区域"
             receipt = publish(config, data, delivery_date="20261201", feature_name="拓展区域")
-            xlsx_path = Path(receipt["bugDelivery"])
+            xlsx_path = config.parent / receipt["bugDelivery"]
             workbook = load_workbook(xlsx_path)
             sheet = workbook["Bug列表"]
             self.assertEqual(sheet["D2"].value, "清除全部已选区域")
@@ -313,7 +350,7 @@ class DeliveryNamesTest(unittest.TestCase):
             data["bugs"][0]["reproduction"] = "1. 打开查询页\r\n2. 点击清空"
             data["bugs"][0]["evidence"] = rel_webp
             receipt = publish(config, data, delivery_date="20261201", feature_name="拓展区域")
-            workbook = load_workbook(Path(receipt["bugDelivery"]))
+            workbook = load_workbook(config.parent / receipt["bugDelivery"])
             sheet = workbook["Bug列表"]
             expected_webp = (config.parent / rel_webp).resolve().as_uri()
             self.assertEqual(sheet["D2"].value, "1. 打开查询页\n2. 点击清空")
@@ -334,7 +371,7 @@ class DeliveryNamesTest(unittest.TestCase):
             data = self.bug_data([rel_png, "https://example.com/a.png?k=1"])
             data["bugs"][0]["reproduction"] = "清除全部已选区域"
             receipt = publish(config, data, delivery_date="20261201", feature_name="拓展区域")
-            with Path(receipt["bugDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
+            with (config.parent / receipt["bugDelivery"]).open(encoding="utf-8-sig", newline="") as stream:
                 row = next(csv.DictReader(stream))
             self.assertEqual(row["操作步骤"], "清除全部已选区域")
             self.assertEqual(

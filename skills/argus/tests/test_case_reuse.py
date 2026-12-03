@@ -214,8 +214,8 @@ class CaseReuseAndSnapshotTest(unittest.TestCase):
         self.assertEqual(payload["cases"], 44)
 
         # No independent review baseline or subagent spawned; reused receipt recorded
-        self.assertFalse((ios / phase_gate.CASE_REVIEW_BASELINE).exists())
-        cr_receipt = json.loads((ios / phase_gate.CASE_REVIEW_RECEIPT).read_text(encoding="utf-8"))
+        self.assertFalse((phase_gate.run_layout.path(ios, "caseReviewBaseline")).exists())
+        cr_receipt = json.loads((phase_gate.run_layout.path(ios, "caseReviewReceipt")).read_text(encoding="utf-8"))
         self.assertEqual(cr_receipt["mode"], "reused")
         self.assertEqual(cr_receipt["reusedFrom"], "run-android")
 
@@ -460,7 +460,7 @@ class CaseReuseAndSnapshotTest(unittest.TestCase):
             "--dispositions", "evidence/delta-dispositions.json",
         )
         self.assertEqual(cr.returncode, 0, cr.stdout)
-        receipt = json.loads((ios / phase_gate.CASE_REVIEW_RECEIPT).read_text(encoding="utf-8"))
+        receipt = json.loads((phase_gate.run_layout.path(ios, "caseReviewReceipt")).read_text(encoding="utf-8"))
         self.assertEqual(receipt["reviewScope"], "delta")
         self.assertEqual(receipt["diffRef"], "evidence/case-review-diff.json")
 
@@ -652,7 +652,7 @@ class CaseReuseAndSnapshotTest(unittest.TestCase):
         changed["cases"][0]["expected"] = ["悄悄改了一处"]
         write_cases(forged, doc=changed, reviewed=False)
         parent_manifest = json.loads((android / "manifest.json").read_text(encoding="utf-8"))
-        write_json(forged / phase_gate.CASE_REVIEW_RECEIPT, {
+        write_json(phase_gate.run_layout.path(forged, "caseReviewReceipt"), {
             "schemaVersion": 1, "role": "case_review", "mode": "reused", "status": "completed",
             "reusedFrom": "run-android",
             "parentApprovalRef": parent_manifest["gates"]["humanCaseReview"]["approvalRef"],

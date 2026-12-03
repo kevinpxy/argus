@@ -22,11 +22,17 @@ from urllib.parse import urlparse
 from urllib.request import ProxyHandler, build_opener, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
-from common import write_json_atomic  # noqa: E402
+from common import run_layout, write_json_atomic  # noqa: E402
 
-STATE = "evidence/appium/server.json"
-LOG = "evidence/appium/server.log"
 LOCAL_OPENER = build_opener(ProxyHandler({}))
+
+
+def state_ref(run_dir):
+    return f"{run_layout.rel(run_dir, 'appium')}/server.json"
+
+
+def log_ref(run_dir):
+    return f"{run_layout.rel(run_dir, 'appium')}/server.log"
 
 
 def ready(url):
@@ -106,7 +112,7 @@ def android_sdk_error(config, env=None):
 def start(args):
     config = json.loads(args.config.read_text())
     url = config["appium"]["serverUrl"]
-    state_path = args.run_dir / STATE
+    state_path = args.run_dir / state_ref(args.run_dir)
     if ready(url):
         return 0, {"status": "REUSED", "serverUrl": url}
     sdk_error = android_sdk_error(config)
@@ -120,7 +126,7 @@ def start(args):
     if not binary:
         return 2, {"status": "BLOCKED", "reason": "appium not found; install it with user consent (references/appium.md)"}
     parsed = urlparse(url)
-    log = args.run_dir / LOG
+    log = args.run_dir / log_ref(args.run_dir)
     log.parent.mkdir(parents=True, exist_ok=True)
     process = subprocess.Popen([binary, "--address", parsed.hostname, "--port", str(parsed.port or 4723),
                                 "--log", str(log), "--log-timestamp"],
@@ -131,14 +137,14 @@ def start(args):
     if process.poll() is not None or not ready(url):
         if process.poll() is None:
             terminate_pids([process.pid], timeout=5.0)
-        return 2, {"status": "BLOCKED", "reason": "appium server did not become ready", "logRef": LOG}
-    write_json_atomic(state_path, {"pid": process.pid, "serverUrl": url, "logRef": LOG,
+        return 2, {"status": "BLOCKED", "reason": "appium server did not become ready", "logRef": log_ref(args.run_dir)}
+    write_json_atomic(state_path, {"pid": process.pid, "serverUrl": url, "logRef": log_ref(args.run_dir),
                                    "startedAt": datetime.now(timezone.utc).isoformat()})
-    return 0, {"status": "STARTED", "serverUrl": url, "logRef": LOG}
+    return 0, {"status": "STARTED", "serverUrl": url, "logRef": log_ref(args.run_dir)}
 
 
 def stop_server(run_dir, *, timeout=10.0, check_ready=ready):
-    state_path = Path(run_dir) / STATE
+    state_path = Path(run_dir) / state_ref(run_dir)
     if not state_path.is_file():
         return 0, {"status": "NOT_RUNNING"}
     state = json.loads(state_path.read_text())
@@ -147,12 +153,12 @@ def stop_server(run_dir, *, timeout=10.0, check_ready=ready):
     )
     if alive:
         return 2, {"status": "BLOCKED", "reason": f"appium server pid(s) still running: {alive}",
-                   "logRef": state.get("logRef", LOG)}
+                   "logRef": state.get("logRef", log_ref(run_dir))}
     if still_ready:
         return 2, {"status": "BLOCKED", "reason": f"appium server still responding at {state['serverUrl']}",
-                   "logRef": state.get("logRef", LOG)}
+                   "logRef": state.get("logRef", log_ref(run_dir))}
     state_path.unlink(missing_ok=True)
-    return 0, {"status": "STOPPED", "logRef": state.get("logRef", LOG)}
+    return 0, {"status": "STOPPED", "logRef": state.get("logRef", log_ref(run_dir))}
 
 
 def stop(args):

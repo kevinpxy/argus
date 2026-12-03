@@ -13,7 +13,7 @@
 
 当前可直接应用的字段限定为 `roles` 下已有角色绑定与 `defaultEffort`；包括模型、推理强度及已验证的调用方式。新增 Provider/API 必须验证协议、能力与数据授权，凭据仅保留安全环境引用。执行参数、人工审批开关、决策阈值和目标即使判为 retain_run，也走各自的配置契约，模型调整只改上面两类字段。
 
-唯一协调者在原 workspacePath 的 `model-adjustments.json` 保存 `schemaVersion: 1`、`runId` 和按顺序追加的 `adjustments`。每条字段以 `dispatch.py` 的 `ADJUSTMENT_KEYS` 为准，其中 `baseConfigHash` 是原快照字节哈希，`fieldDiff` 是完整字段差异，`effectiveFrom` 是后续调用起点。仅在用户请求、变更判断和能力核验均通过后追加，原子保存并读回；已有条目和原 argus-model.json 保持不变。未完成验证的候选只留决策证据，不写入生效列表。
+唯一协调者在原 workspacePath 的 `model-adjustments.json` 保存 `schemaVersion: 1`、`runId` 和按顺序追加的 `adjustments`。每条字段以 `dispatch.py` 的 `ADJUSTMENT_KEYS` 为准，其中 `baseConfigHash` 是原快照字节哈希，`fieldDiff` 是完整字段差异，`effectiveFrom` 是后续调用起点。仅在用户请求、变更判断和能力核验均通过后追加，原子保存并读回；已有条目和原运行快照保持不变。未完成验证的候选只留决策证据，不写入生效列表。
 
 恢复和每次角色调用前的核对由 `argus/scripts/dispatch.py` 完成，以脚本输出为准。它以原快照为底按 revision 应用 overrides，角色绑定整体替换，未调整角色保留原值；遇到第一处不通过的条目就停在上一版，并在 card 里给出 `configRevision` 与 `adjustmentRejection`，失败只阻塞该调整。主 Agent 直接使用 card 里的绑定。实际调用回执记录所用 revision、实际模型和强度。已在运行的 worker 保持派发时版本，完成后收回原回执；新调用才采用新版本，不为换模型重复派发。
 

@@ -8,8 +8,9 @@ from pathlib import Path
 
 from config_schema import (ConfigError, agent_settings, initial_config, load_json, merge, model_catalog_entries,
                            project_settings, runtime_overrides, update_sheet, write_json)
-from layout import VIEW_DIR, find_run, git_work_tree, suite_runs
+from layout import VIEW_DIR, can_hold_view, find_run, suite_runs
 from prune_runs import prune_state_root, resolve_state_root
+import run_layout
 
 
 # 宿主 → (Agent 根环境变量, 默认 Agent 根, 宿主模型配置相对 Agent 根的位置)
@@ -140,15 +141,15 @@ def check_catalog(model_catalog, overrides, current, session):
 
 
 def view_root(project, project_dir, settings):
-    """人看的产物根：项目在 Git 中且未关闭 viewInProject 时为 <项目>/.argus，否则留在 projectDir/view。"""
-    if settings.get("viewInProject", True) and git_work_tree(project):
+    """人看的产物根：未关闭 viewInProject 时为当前会话项目的 .argus/（不要求 Git），否则留在 projectDir/view。"""
+    if settings.get("viewInProject", True) and can_hold_view(project):
         return project.resolve() / VIEW_DIR
     return project_dir / "view"
 
 
 def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=None, project_id=None, case_format=None,
                suite=None):
-    """按已保存配置写出不可变的 run 快照，返回 (生效配置, 来源, argus-model.json 路径, 快照路径)。"""
+    """按已保存配置写出不可变的 run 快照，返回 (生效配置, 来源, argus-model.json 路径, 快照路径)；续接旧 run 沿用其快照名。"""
     project_id = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)["projectId"]
     effective, sources, runtime_path = configure(project, host, runtime_dir, state_dir=state_dir, project_id=project_id)
     if case_format is not None:
@@ -160,7 +161,9 @@ def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=
     runs = suite_runs(project_dir, suite)
     sources = {**sources, "suite": runs.parent.name,
                "viewRoot": str(view_root(project, project_dir, project_saved))}
-    snapshot = runs / run_id / "argus-model.json"
+    snapshot = run_layout.path(runs / run_id, "config")
+    if not snapshot.is_file():
+        snapshot = runs / run_id / run_layout.FILES["config"][-1]
     for directory in (runs.parent.parent, runs.parent, runs, snapshot.parent):
         directory.mkdir(exist_ok=True, mode=0o700)
     write_json(snapshot, {"schemaVersion": 1, "runId": run_id, "host": host,
@@ -176,7 +179,7 @@ def check_reused_case_format(data, case_format):
 
 def bound_snapshot(project_dir, run_id):
     run_dir = find_run(project_dir, run_id)
-    return run_dir / "argus-model.json" if run_dir else None
+    return run_layout.path(run_dir, "config") if run_dir else None
 
 
 def configure_session(project, host, runtime_dir, session, state_dir, project_id, session_id, new_task, run_id=None,

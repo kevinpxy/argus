@@ -19,20 +19,20 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
-from common import write_json_atomic  # noqa: E402
+from common import run_layout, write_json_atomic  # noqa: E402
 from appium_server import pid_alive, ready, terminate_pids  # noqa: E402
 
 DEVICE_WDA_PORT = "8100"
 HINTS = [
     "iOS 17+: keep one `ios tunnel start` (or `ios tunnel start --userspace`) running on this host; do not run two tunnels at once",
-    "mount the developer disk image: `ios image auto --udid=<udid>`",
+    "mount the developer disk image: `ios image auto --basedir=$HOME/.cache/argus/ios-ddi --udid=<udid>` (shared cache, keep it out of the run directory)",
     "enable developer mode: `ios devmode enable --udid=<udid>` (device reboots; confirm with the user first)",
     "on the device, trust the enterprise developer under Settings > General > VPN & Device Management",
 ]
 
 
 def state_path(run_dir, device):
-    return Path(run_dir) / f"evidence/wda/{device}.json"
+    return run_layout.path(run_dir, "wda") / f"{device}.json"
 
 
 def _last_log_error(log_text):
@@ -175,7 +175,7 @@ def start(args):
     if not binary:
         return 2, {"status": "BLOCKED", "reason": "go-ios not found; install it with user consent (references/appium.md)"}
     bundle, udid = target["prebuiltWDABundleId"], f"--udid={args.device}"
-    log_ref = f"evidence/wda/{args.device}.log"
+    log_ref = f"{run_layout.rel(args.run_dir, 'wda')}/{args.device}.log"
     log_path = args.run_dir / log_ref
     log_path.parent.mkdir(parents=True, exist_ok=True)
     log_offset = log_path.stat().st_size if log_path.is_file() else 0
@@ -229,7 +229,7 @@ def stop_device(run_dir, device, *, timeout=10.0, check_ready=ready):
 def stop_all(run_dir, *, device=None, timeout=10.0, check_ready=ready):
     if device:
         return stop_device(run_dir, device, timeout=timeout, check_ready=check_ready)
-    wda_dir = Path(run_dir) / "evidence/wda"
+    wda_dir = run_layout.path(run_dir, "wda")
     paths = sorted(wda_dir.glob("*.json")) if wda_dir.is_dir() else []
     if not paths:
         return 0, {"status": "NOT_RUNNING", "devices": []}

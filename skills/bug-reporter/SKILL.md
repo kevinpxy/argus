@@ -7,7 +7,7 @@ description: Publishes test summaries and confirmed bugs to the selected table. 
 
 目标是把确认的产品缺陷和每次测试汇总写进用户选定的在线或本地表格，并读回证明已落表。通用规则在 [共享契约](../argus/references/contracts.md)，文件位置在 [私有工作区](../setup-argus/references/storage.md)，表格列、通道与回退在 [表格通道与回退](references/channels.md)，用到哪条读哪节。
 
-执行后读取本 run 的结果和来源版本。单独登记缺陷时带上相关 attempt 和复现证据。移动端同时读取 `evidence/interaction-review.json` 中的发现与限制。用例全部通过且无附带发现时，从第 3 步开始。配置、表格和恢复记录都在仓库外；本地表格是正式交付选项，与在线同级。
+执行后读取本 run 的结果和来源版本。单独登记缺陷时带上相关 attempt 和复现证据。移动端同时读取 `gates/interaction-review.json` 中的发现与限制。用例全部通过且无附带发现时，从第 3 步开始。配置、表格和恢复记录都在仓库外；本地表格是正式交付选项，与在线同级。
 
 ## 1. 分类并复现失败
 

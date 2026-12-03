@@ -494,7 +494,7 @@ class HarnessTest(unittest.TestCase):
         self.assertTrue(all(records[cid]["uiDriverUsed"] for cid in ("C-CAUGHT", "C-EXACT", "C-UNKNOWN")))
         self.assertIn("page-source", records["C-UNKNOWN"]["evidence"])
         self.assertFalse(records["C-CAUGHT"]["assertionChecks"][0]["passed"])
-        self.assertEqual(results.convert(raw)[0]["status"], "failed")
+        self.assertEqual(results.convert(raw, self.run_dir)[0]["status"], "failed")
         self.assertNotIn("请选择项目", json.dumps(raw, ensure_ascii=False))
 
     def test_failed_ui_case_records_foreground_app_mismatch(self):
@@ -539,7 +539,7 @@ class HarnessTest(unittest.TestCase):
             "expected": "cn.yunfunsuite.sales",
             "matches": False,
         })
-        converted = results.convert(raw)
+        converted = results.convert(raw, self.run_dir)
         self.assertEqual(converted[0]["status"], "failed")
 
     def test_measure_typography_fixture_writes_attempt_evidence_and_raw_results(self):
@@ -605,7 +605,7 @@ class HarnessTest(unittest.TestCase):
         ev_shot = self.run_dir / record["evidence"]["typographyScreenshot"]
         self.assertTrue(ev_file.is_file())
         self.assertTrue(ev_shot.is_file())
-        self.assertEqual(results.convert(raw)[0]["status"], "passed")
+        self.assertEqual(results.convert(raw, self.run_dir)[0]["status"], "passed")
 
     def recording_cases(self, *, start_error=None, stop_error=None, scope="session", fail=False, caps=None,
                         mjpeg=None):
@@ -845,6 +845,11 @@ class MjpegRecordingTest(unittest.TestCase):
 
 
 class ResultsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.run_dir = Path(self.tmp.name)
+
     def raw(self):
         def test(case, outcome, **extra):
             return {"caseId": case, "nodeId": f"tests/t.py::{case}", "outcome": outcome, "durationMs": 5,
@@ -857,7 +862,7 @@ class ResultsTest(unittest.TestCase):
 
     def test_convert_groups_attempts_and_marks_flaky(self):
         raw = self.raw()
-        converted = {item["caseId"]: item for item in results.convert(raw)}
+        converted = {item["caseId"]: item for item in results.convert(raw, self.run_dir)}
         self.assertEqual(converted["C-1"]["status"], "passed")
         self.assertEqual(converted["C-2"]["status"], "flaky")
         self.assertEqual(converted["C-2"]["diagnosisRef"], "evidence/diagnosis/C-2-1.md")
@@ -867,6 +872,11 @@ class ResultsTest(unittest.TestCase):
         self.assertEqual(converted["C-3"]["blockedReason"], "missing capability: x")
         self.assertNotIn("diagnosisRef", converted["C-1"])
 
+    def test_new_layout_run_points_diagnosis_into_case_evidence(self):
+        (self.run_dir / "run-config.json").write_text("{}")
+        converted = {item["caseId"]: item for item in results.convert(self.raw(), self.run_dir)}
+        self.assertEqual(converted["C-2"]["diagnosisRef"], "evidence/C-2/diagnosis-1.md")
+
     def test_failure_fixed_by_script_repair_counts_as_passed(self):
         def test(outcome, script):
             return {"caseId": "C-9", "nodeId": "tests/t.py::C-9", "outcome": outcome, "durationMs": 5,
@@ -874,7 +884,7 @@ class ResultsTest(unittest.TestCase):
         def status(*attempts):
             raw = {"schemaVersion": 1, "runner": "pytest-appium", "runs": [
                 {"startedAt": "t", "finishedAt": "t", "tests": [test(o, h)]} for o, h in attempts]}
-            return results.convert(raw)[0]
+            return results.convert(raw, self.run_dir)[0]
 
         repaired = status(("failed", "a"), ("failed", "b"), ("passed", "c"))
         self.assertEqual(repaired["status"], "passed")
@@ -905,7 +915,7 @@ class ResultsTest(unittest.TestCase):
         for raw in ({}, {"schemaVersion": 1, "runs": []},
                     {"schemaVersion": 1, "runs": [{"tests": [{"caseId": "C-1", "outcome": "ok"}]}]}):
             with self.assertRaises(ValueError):
-                results.convert(raw)
+                results.convert(raw, self.run_dir)
 
 
 if __name__ == "__main__":

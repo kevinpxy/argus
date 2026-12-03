@@ -5,8 +5,8 @@ As mitmproxy addon:  mitmdump -s netproxy.py --listen-port <proxy.port> --set ar
 Lifecycle:           python3 netproxy.py start <mobile-private.json> <runDir> [--mitmdump <bin>] [--timeout <s>]
                      python3 netproxy.py stop  <runDir>
 Summary:             python3 netproxy.py summary <runDir> <caseId>
-Records go to <runDir>/evidence/network/<caseId>.jsonl, redacted before writing. The current case is the
-caseId the harness writes to evidence/network/current-case; traffic outside a case goes to _unassigned.jsonl.
+Records go to <network dir>/<caseId>.jsonl (run_layout key network), redacted before writing. The current case is the
+caseId the harness writes to <network dir>/current-case; traffic outside a case goes to _unassigned.jsonl.
 Timing: startedAt = proxy received the full request, endedAt = proxy received the full response.
 """
 import argparse
@@ -24,17 +24,27 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "argus/scripts"))
-from common import write_json_atomic  # noqa: E402
+from common import run_layout, write_json_atomic  # noqa: E402
 
 EFFECTS = ("delayMs", "status", "timeoutMs", "disconnect")
 DEFAULT_KEYS = ("token", "authorization", "cookie", "password", "secret", "account", "username", "phone", "mobile")
 DEFAULT_PATTERNS = (r"(?<!\d)1\d{10}(?!\d)", r"[\w.+-]+@[\w-]+\.[\w.]+")
 MASK = "[REDACTED]"
-STATE = "evidence/network/proxy.json"
+
 PROBE_HOST = "argus-probe.test"
 CA_PATH = "/mitmproxy-ca-cert.pem"
-PROBES = "evidence/network/probes.jsonl"
-LOG = "evidence/network/proxy.log"
+
+
+def state_ref(run_dir):
+    return f"{run_layout.rel(run_dir, 'network')}/proxy.json"
+
+
+def log_ref(run_dir):
+    return f"{run_layout.rel(run_dir, 'network')}/proxy.log"
+
+
+def probes_ref(run_dir):
+    return f"{run_layout.rel(run_dir, 'network')}/probes.jsonl"
 
 
 def load_rules(path):
@@ -109,7 +119,7 @@ def record(run_dir, rules, case, exchange):
     entry["name"] = next((o["name"] for o in rules["observe"]
                           if matches(o, exchange["method"], exchange["host"], exchange["path"])), None)
     entry["durationMs"] = round((exchange["endedAt"] - exchange["startedAt"]) * 1000)
-    target = Path(run_dir) / "evidence/network" / f"{case or '_unassigned'}.jsonl"
+    target = run_layout.path(run_dir, "network") / f"{case or '_unassigned'}.jsonl"
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("a", encoding="utf-8") as output:
         output.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -118,14 +128,14 @@ def record(run_dir, rules, case, exchange):
 def record_tls_error(run_dir, case, host, error):
     entry = {"event": "tlsError", "host": host, "error": str(error)[:500],
              "recordedAt": datetime.now(timezone.utc).isoformat()}
-    target = Path(run_dir) / "evidence/network" / f"{case or '_unassigned'}.jsonl"
+    target = run_layout.path(run_dir, "network") / f"{case or '_unassigned'}.jsonl"
     target.parent.mkdir(parents=True, exist_ok=True)
     with target.open("a", encoding="utf-8") as output:
         output.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
 def summary(run_dir, case):
-    path = Path(run_dir) / "evidence/network" / f"{case}.jsonl"
+    path = run_layout.path(run_dir, "network") / f"{case}.jsonl"
     result = {}
     tls_errors = []
     for line in path.read_text().splitlines() if path.is_file() else []:
@@ -147,12 +157,12 @@ def summary(run_dir, case):
 
 
 def current_case(run_dir):
-    marker = Path(run_dir) / "evidence/network/current-case"
+    marker = run_layout.path(run_dir, "network") / "current-case"
     return marker.read_text().strip() if marker.is_file() else ""
 
 
 def _case_marker(run_dir):
-    marker = Path(run_dir) / "evidence/network/current-case"
+    marker = run_layout.path(run_dir, "network") / "current-case"
     if not marker.is_file():
         return "", None
     stat = marker.stat()
@@ -219,7 +229,7 @@ def allow_host_patterns(rules):
 
 
 def probe_seen(run_dir, token):
-    path = Path(run_dir) / PROBES
+    path = Path(run_dir) / probes_ref(run_dir)
     return path.is_file() and any(json.loads(line).get("token") == token for line in path.read_text().splitlines())
 
 
@@ -238,14 +248,14 @@ def start(config_path, run_dir, binary="mitmdump", timeout=30.0, check_tcp=tcp_r
         return 2, {"status": "BLOCKED", "reason": "proxy not configured in mobile-private.json"}
     host, port = proxy["host"], int(proxy["port"])
     allow_hosts = rule_hosts(rules)
-    state_path = run_dir / STATE
+    state_path = run_dir / state_ref(run_dir)
     if state_path.is_file():
         state = json.loads(state_path.read_text())
         if (_pid_alive(state.get("pid", -1)) and state.get("host") == host and state.get("port") == port
                 and check_tcp(host, port)):
             if state.get("allowHosts") == allow_hosts:
                 return 0, {"status": "REUSED", "host": host, "port": port, "allowHosts": allow_hosts,
-                           "logRef": state.get("logRef", LOG)}
+                           "logRef": state.get("logRef", log_ref(run_dir))}
             stop(run_dir, check_tcp=check_tcp)
         else:
             state_path.unlink(missing_ok=True)
@@ -254,7 +264,7 @@ def start(config_path, run_dir, binary="mitmdump", timeout=30.0, check_tcp=tcp_r
     resolved = shutil.which(binary) or (binary if Path(binary).is_file() else None)
     if not resolved:
         return 2, {"status": "BLOCKED", "reason": "mitmdump not found; install mitmproxy with user consent (references/appium.md)"}
-    log = run_dir / LOG
+    log = run_dir / log_ref(run_dir)
     log.parent.mkdir(parents=True, exist_ok=True)
     cmd = [resolved, "-s", str(Path(__file__).resolve()), "--listen-host", host, "--listen-port", str(port),
            "--set", f"argus_run={run_dir}"]
@@ -273,17 +283,17 @@ def start(config_path, run_dir, binary="mitmdump", timeout=30.0, check_tcp=tcp_r
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(5)
-        return 2, {"status": "BLOCKED", "reason": "mitmdump did not become ready", "logRef": LOG}
+        return 2, {"status": "BLOCKED", "reason": "mitmdump did not become ready", "logRef": log_ref(run_dir)}
     write_json_atomic(state_path, {
         "pid": process.pid, "host": host, "port": port, "runDir": str(run_dir),
-        "allowHosts": allow_hosts, "logRef": LOG, "startedAt": datetime.now(timezone.utc).isoformat(),
+        "allowHosts": allow_hosts, "logRef": log_ref(run_dir), "startedAt": datetime.now(timezone.utc).isoformat(),
     })
-    return 0, {"status": "STARTED", "host": host, "port": port, "allowHosts": allow_hosts, "logRef": LOG}
+    return 0, {"status": "STARTED", "host": host, "port": port, "allowHosts": allow_hosts, "logRef": log_ref(run_dir)}
 
 
 def stop(run_dir, check_tcp=tcp_reachable):
     run_dir = Path(run_dir).resolve()
-    state_path = run_dir / STATE
+    state_path = run_dir / state_ref(run_dir)
     if not state_path.is_file():
         return 0, {"status": "NOT_RUNNING"}
     state = json.loads(state_path.read_text())
@@ -296,7 +306,7 @@ def stop(run_dir, check_tcp=tcp_reachable):
         _signal_group(pid, signal.SIGKILL)
         _reap(pid)
     state_path.unlink(missing_ok=True)
-    return 0, {"status": "STOPPED", "logRef": state.get("logRef", LOG)}
+    return 0, {"status": "STOPPED", "logRef": state.get("logRef", log_ref(run_dir))}
 
 
 class ArgusNetwork:
@@ -335,7 +345,7 @@ class ArgusNetwork:
                 flow.response = http.Response.make(200, self.ca_cert.read_bytes(),
                                                    {"Content-Type": "application/x-x509-ca-cert"})
                 return
-            with (self.run_dir / PROBES).open("a") as out:
+            with (self.run_dir / probes_ref(self.run_dir)).open("a") as out:
                 out.write(json.dumps({"token": flow.request.path.strip("/"), "at": time.time()}) + "\n")
             flow.response = http.Response.make(200, "argus proxy probe ok")
             return

@@ -542,7 +542,11 @@ class LifecycleTests(unittest.TestCase):
                 ("web test annotation", {"web": {"suites": [{"suites": [{"specs": [{"tests": [
                     {"annotations": [note], "results": [{"status": "passed"}]}]}]}]}]}}, True),
                 ("web result annotation", {"web": {"suites": [{"specs": [{"tests": [
-                    {"results": [{"status": "passed", "annotations": [note]}]}]}]}]}}, True)):
+                    {"results": [{"status": "passed", "annotations": [note]}]}]}]}]}}, True),
+                ("web appended rerun", {"web": {"schemaVersion": 1, "runner": "playwright", "runs": [
+                    {"suites": [{"specs": [{"tests": [{"annotations": [note], "results": [{"status": "failed"}]}]}]}]},
+                    {"suites": [{"specs": [{"tests": [{"annotations": [note], "results": [{"status": "passed"}]}]}]}]}]}},
+                 True)):
             with self.subTest(name):
                 gaps = precondition_consumption_gaps(self.run, tasks, items, consumed_preconditions(raw))
                 self.assertEqual(not gaps, ok, gaps)

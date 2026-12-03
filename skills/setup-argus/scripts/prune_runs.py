@@ -12,7 +12,7 @@ from pathlib import Path
 
 from layout import run_dirs
 
-VALUABLE_ARTIFACTS = ("cases", "scripts", "evidence", "report.md", "bugs.csv", "runs.csv")
+VALUABLE_ARTIFACTS = ("cases", "scripts", "evidence", "gates", "raw", "out", "report.md", "bugs.csv", "runs.csv")
 PRUNABLE_MANIFEST_STATES = {"initialized", "setup", "aborted", "cancelled"}
 PROJECT_SHELL_ITEMS = {".project-id", ".prune.lock", ".DS_Store", "runs", "suites", ".sessions"}
 

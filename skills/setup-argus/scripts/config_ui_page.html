@@ -1684,12 +1684,12 @@
               </div>
             </div>
 
-            <div class="path-box hidden" id="nonGitPathBox" style="margin-top:16px;">
+            <div class="path-box hidden" id="localViewPathBox" style="margin-top:16px;">
               <div class="path-box-info">
-                <span class="path-box-label">产物本机保存绝对路径（非 Git 目录，仅存本机）</span>
-                <span class="path-box-val" id="nonGitPathValue">--</span>
+                <span class="path-box-label">产物本机保存绝对路径（当前目录不是项目目录，仅存本机）</span>
+                <span class="path-box-val" id="localViewPathValue">--</span>
               </div>
-              <button type="button" class="btn btn-sm" id="btnCopyNonGitPath">复制</button>
+              <button type="button" class="btn btn-sm" id="btnCopyLocalViewPath">复制</button>
             </div>
 
             <!-- Sub-group: Model Mapping -->
@@ -2448,7 +2448,7 @@ async function copyPathText(text, btn) {
 }
 
 $("btnCopyLocalPath").onclick = () => copyPathText(STATE && STATE.projectDir, $("btnCopyLocalPath"));
-$("btnCopyNonGitPath").onclick = () => copyPathText(STATE && STATE.projectDir, $("btnCopyNonGitPath"));
+$("btnCopyLocalViewPath").onclick = () => copyPathText(STATE && STATE.projectDir, $("btnCopyLocalViewPath"));
 
 /* ===== Dynamic Rows ===== */
 function renderEmptyIfNeeded(containerId, text) {
@@ -2816,11 +2816,11 @@ function renderState(s) {
     </dl>
   `;
 
-  $("wrapViewInProject").classList.toggle("hidden", !s.isGit);
-  $("nonGitPathBox").classList.toggle("hidden", Boolean(s.isGit));
+  $("wrapViewInProject").classList.toggle("hidden", !s.canHoldView);
+  $("localViewPathBox").classList.toggle("hidden", Boolean(s.canHoldView));
   const localDir = s.projectDir || "";
   $("localPathValue").textContent = localDir || "（未提供本机路径）";
-  $("nonGitPathValue").textContent = localDir || "（未提供本机路径）";
+  $("localViewPathValue").textContent = localDir || "（未提供本机路径）";
   $("viewInProject").value = String(s.prefs.viewInProject !== false);
   $("caseFormat").value = s.prefs.caseFormat || "xmind";
   $("requireHumanCaseReview").value = String(s.prefs.requireHumanCaseReview !== false);

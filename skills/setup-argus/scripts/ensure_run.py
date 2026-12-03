@@ -10,7 +10,7 @@ from pathlib import Path
 from bug_questions import DEFINITIONS as BUG_QUESTIONS, format_choice, format_settled, next_questions as next_bug_questions
 from config_schema import CASE_FORMATS, ConfigError, ROLE_PURPOSES, agent_settings, load_json, merge, write_json
 from discovery import detect_bug_channels, host_agent_slots
-from layout import git_work_tree, stray_entries
+from layout import stray_entries
 from publication_config import publication_configured, resolve_publication
 from workspace import auto_prune, configure, configure_session, workspace_paths
 
@@ -35,19 +35,8 @@ INHERIT_ROLES = {r: {"mode": "delegate", "model": "inherit-parent"} for r in ROL
 INHERIT_ROLES["vision"] = {**INHERIT_ROLES["vision"], "requires": ["image-input"]}
 
 
-# 每项设置：适用阶段、是否已显式保存、问题文本与选项补丁；applies 可按项目路径决定是否需要问。新增按需设置只改这张表。
+# 每项设置：适用阶段、是否已显式保存、问题文本与选项补丁。新增按需设置只改这张表。
 SETTINGS = (
-    {"id": "project_view", "stages": set(STAGES), "scope": "project",
-     "applies": lambda project: git_work_tree(project) is not None,
-     "answered": lambda runtime, project: "viewInProject" in project,
-     "recommended": "yes", "summary": "产物同步到 .argus/",
-     "header": "产物位置", "question": "用例表、测试报告和失败截图是否同步到项目目录 .argus/ 下查看？",
-     "options": [
-         {"value": "yes", "label": "是（推荐）",
-          "description": ".argus/ 自带 .gitignore，不进入远程仓库；日志、录屏等排查文件仍留在本机 Argus 目录。",
-          "patch": {"viewInProject": True}},
-         {"value": "no", "label": "否", "description": "全部产物只保存在本机 Argus 目录。",
-          "patch": {"viewInProject": False}}]},
     {"id": "model_mapping", "stages": {"cases", "explore", "scripts", "execute"}, "scope": "runtime",
      "answered": lambda runtime, project: "roles" in runtime,
      "recommended": "inherit", "summary": "模型继承当前会话",
@@ -264,14 +253,13 @@ def build_config_ui(project, host, stage, platform, project_id, runtime_dir, sta
     }
 
 
-def recommended_patches(project, stage, runtime, project_entry, case_format):
+def recommended_patches(stage, runtime, project_entry, case_format):
     """计算当前阶段尚未配置项的安全推荐默认值（永不关闭人工评审门禁）。"""
     patches = {"runtime": {}, "project": {}}
     summary = []
     for definition in SETTINGS:
         key = definition["id"]
         if (stage not in definition["stages"]
-                or not definition.get("applies", lambda _: True)(project)
                 or definition["answered"](runtime, project_entry)
                 or (key == "case_format" and case_format is not None)):
             continue
@@ -428,7 +416,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
     questions, guides, consumed = [], [], set()
 
     if preset == "recommended":
-        rec_patches, _ = recommended_patches(project, stage, runtime, project_entry, case_format)
+        rec_patches, _ = recommended_patches(stage, runtime, project_entry, case_format)
         patches["runtime"] = merge(patches["runtime"], rec_patches["runtime"])
         patches["project"] = merge(patches["project"], rec_patches["project"])
         consumed.add("setup_preset")
@@ -442,7 +430,6 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
         for definition in SETTINGS:
             key = definition["id"]
             if (stage not in definition["stages"]
-                    or not definition.get("applies", lambda _: True)(project)
                     or definition["answered"](runtime, project_entry)
                     or (key == "case_format" and case_format is not None)):
                 consumed.add(key)
@@ -499,7 +486,7 @@ def ensure_run(project, host, stage, platform, answers, session, records, runtim
                              or (stage in BUG_STAGES and "mode" not in project_entry.get("delivery", {}) and len(questions) >= 3)
                              or (has_incomplete_private and len(questions) >= 2))
         if preset is None and not has_itemized and not guides and needs_multi_round:
-            _, summary_parts = recommended_patches(project, stage, runtime, project_entry, case_format)
+            _, summary_parts = recommended_patches(stage, runtime, project_entry, case_format)
             p_def = preset_question(summary_parts, has_incomplete_private)
             out_questions = [asked(p_def)]
         else:

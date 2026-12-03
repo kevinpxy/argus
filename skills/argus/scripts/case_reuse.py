@@ -7,9 +7,6 @@ from pathlib import Path
 import re
 
 from case_contract import (
-    CASE_REVIEW_BASELINE,
-    CASE_REVIEW_DIFF,
-    CASE_REVIEW_RECEIPT,
     CASES,
     case_format,
     execution_cases,
@@ -17,7 +14,7 @@ from case_contract import (
     review_artifacts,
     source_digest,
 )
-from common import digest, file_hash, publish_bytes, require, safe_path, unique
+from common import digest, file_hash, publish_bytes, require, run_layout, safe_path, unique
 
 APPROVE_DECISION = "approve-cases-and-validate"
 REUSE_DECISION = "reuse-approved-cases"
@@ -119,16 +116,19 @@ def snapshot_ref(review_round: int, rel: str) -> str:
 
 def freeze_approval_snapshot(run_dir: Path, review_round: int, doc: dict, manifest: dict) -> dict:
     """Atomically copy approved cases, review deliverable and receipts into cases/review/<round>/snapshot/."""
+    baseline_ref = run_layout.rel(run_dir, "caseReviewBaseline")
+    diff_ref = run_layout.rel(run_dir, "caseReviewDiff")
+    receipt_ref = run_layout.rel(run_dir, "caseReviewReceipt")
     require(type(review_round) is int and review_round > 0, "invalid review round")
     snap_dir = f"cases/review/{review_round}/snapshot"
     prefix = snap_dir + "/"
     review_rel = review_artifacts(run_dir, doc)[1]
-    design_rel = ((manifest.get("gates") or {}).get("design") or {}).get("receiptRef") or "evidence/design-gate-receipt.json"
+    design_rel = ((manifest.get("gates") or {}).get("design") or {}).get("receiptRef") or run_layout.rel(run_dir, "designReceipt")
 
     candidates: list[str] = [CASES, review_rel]
-    optional: list[str] = [design_rel, CASE_REVIEW_RECEIPT, CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF]
+    optional: list[str] = [design_rel, receipt_ref, baseline_ref, diff_ref]
 
-    receipt_path = safe_path(run_dir, CASE_REVIEW_RECEIPT)
+    receipt_path = safe_path(run_dir, receipt_ref)
     case_review_ev_rel = None
     if receipt_path.is_file():
         try:
@@ -176,8 +176,8 @@ def freeze_approval_snapshot(run_dir: Path, review_round: int, doc: dict, manife
     }
     if snapshot_ref(review_round, design_rel) in hashes:
         snapshot["designReceiptRef"] = snapshot_ref(review_round, design_rel)
-    if snapshot_ref(review_round, CASE_REVIEW_RECEIPT) in hashes:
-        snapshot["caseReviewReceiptRef"] = snapshot_ref(review_round, CASE_REVIEW_RECEIPT)
+    if snapshot_ref(review_round, receipt_ref) in hashes:
+        snapshot["caseReviewReceiptRef"] = snapshot_ref(review_round, receipt_ref)
     if case_review_ev_rel and snapshot_ref(review_round, case_review_ev_rel) in hashes:
         snapshot["caseReviewEvidenceRef"] = snapshot_ref(review_round, case_review_ev_rel)
     return snapshot
@@ -459,6 +459,7 @@ def _try_load_json_doc(path: Path) -> dict | None:
 
 def verify_parent_approval(parent_dir: Path, _seen: set[Path] | None = None) -> dict:
     """Verify a historical run's approval record, frozen snapshot (or legacy artifacts) and case-review receipt."""
+    receipt_ref = run_layout.rel(parent_dir, "caseReviewReceipt")
     seen = set(_seen or set())
     resolved = parent_dir.resolve()
     run_label = parent_dir.name
@@ -487,17 +488,18 @@ def verify_parent_approval(parent_dir: Path, _seen: set[Path] | None = None) -> 
         return fail([f"来源 run {run_label} 缺少 manifest.json"])
 
     run_id = str(manifest.get("runId") or run_label)
-    config_path = safe_path(resolved, "argus-model.json")
+    config_path = run_layout.path(resolved, "config")
+    config_name = config_path.name
     if not config_path.is_file():
-        return fail([f"来源 run {run_id} 缺少 argus-model.json"], manifest=manifest)
+        return fail([f"来源 run {run_id} 缺少 {config_name}"], manifest=manifest)
     try:
         config = _read_json_safe(config_path)
     except ValueError as exc:
-        return fail([f"来源 run {run_id} argus-model.json 无效：{exc}"], manifest=manifest)
+        return fail([f"来源 run {run_id} {config_name} 无效：{exc}"], manifest=manifest)
     if not isinstance(config, dict) or config.get("runId") != run_id:
-        return fail([f"来源 run {run_id} argus-model.json runId 不一致"], manifest=manifest)
+        return fail([f"来源 run {run_id} {config_name} runId 不一致"], manifest=manifest)
     if manifest.get("runConfigHash") != file_hash(config_path):
-        return fail([f"来源 run {run_id} 冻结配置哈希与 argus-model.json 不一致"], manifest=manifest)
+        return fail([f"来源 run {run_id} 冻结配置哈希与 {config_name} 不一致"], manifest=manifest)
 
     gate = (manifest.get("gates") or {}).get("humanCaseReview") or {}
     status = gate.get("status")
@@ -547,7 +549,7 @@ def verify_parent_approval(parent_dir: Path, _seen: set[Path] | None = None) -> 
             )
         approved_cases_ref = snapshot["casesRef"]
         approved_review_ref = snapshot["reviewRef"]
-        case_review_ref = snapshot.get("caseReviewReceiptRef") or CASE_REVIEW_RECEIPT
+        case_review_ref = snapshot.get("caseReviewReceiptRef") or receipt_ref
     else:
         art_gaps: list[str] = []
         for rel, expected in hashes.items():
@@ -564,7 +566,7 @@ def verify_parent_approval(parent_dir: Path, _seen: set[Path] | None = None) -> 
             return fail(art_gaps, manifest=manifest, diag_doc=diag_working)
         approved_cases_ref = CASES
         approved_review_ref = next((k for k in hashes if k != CASES), None)
-        case_review_ref = CASE_REVIEW_RECEIPT
+        case_review_ref = receipt_ref
 
     approved_cases_path = safe_path(resolved, approved_cases_ref)
     try:
@@ -878,47 +880,48 @@ def evaluate_reuse(run_dir: Path, manifest: dict | None = None, current_doc: dic
 
 
 def verify_reused_case_review_receipt(run_dir: Path, manifest: dict | None, receipt: dict) -> list[str]:
-    """Verify an inherited evidence/case-review-receipt.json (mode='reused') against the parent run."""
+    """Verify an inherited case-review-receipt.json (mode='reused') against the parent run."""
+    receipt_ref = run_layout.rel(run_dir, "caseReviewReceipt")
     gaps: list[str] = []
     if receipt.get("schemaVersion") != 1:
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: schemaVersion 必须为 1")
+        gaps.append(f"{receipt_ref}: schemaVersion 必须为 1")
     if receipt.get("role") != "case_review":
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: role 必须为 case_review")
+        gaps.append(f"{receipt_ref}: role 必须为 case_review")
     if receipt.get("status") != "completed":
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: status 必须为 completed")
+        gaps.append(f"{receipt_ref}: status 必须为 completed")
 
     cases_path = safe_path(run_dir, CASES)
     after = str(receipt.get("casesHashAfterReview") or "")
     if not HEX64.fullmatch(after):
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashAfterReview 须为当前 cases.json 的 SHA-256")
+        gaps.append(f"{receipt_ref}: casesHashAfterReview 须为当前 cases.json 的 SHA-256")
     elif cases_path.is_file() and after != file_hash(cases_path):
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashAfterReview 与当前 cases/cases.json 不一致")
+        gaps.append(f"{receipt_ref}: casesHashAfterReview 与当前 cases/cases.json 不一致")
 
     info = evaluate_reuse(run_dir, manifest)
     if info["status"] == "NOT_REUSED":
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: mode=reused 需要 manifest.source.reusedFrom 指向已批准来源 run")
+        gaps.append(f"{receipt_ref}: mode=reused 需要 manifest.source.reusedFrom 指向已批准来源 run")
         return gaps
     if info["status"] == "INVALID_SOURCE":
-        gaps.extend(f"{CASE_REVIEW_RECEIPT}: 无法沿用来源评审：{g}" for g in info["gaps"])
+        gaps.extend(f"{receipt_ref}: 无法沿用来源评审：{g}" for g in info["gaps"])
         return gaps
     if info["status"] == "DELTA_REVIEW_REQUIRED":
         changed = "、".join(info["diff"]["changedCaseIds"]) or "非用例字段"
         rules = "、".join(info["diff"]["affectedRuleIds"]) or "无"
         gaps.append(
-            f"{CASE_REVIEW_RECEIPT}: 用例与来源已批准版本存在差异（变更：{changed}；受影响规则：{rules}），"
+            f"{receipt_ref}: 用例与来源已批准版本存在差异（变更：{changed}；受影响规则：{rules}），"
             "须对差异执行独立评审，不能沿用历史评审回执"
         )
         return gaps
 
     parent = info["parent"]
     if receipt.get("reusedFrom") != info["reusedFrom"]:
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: reusedFrom 与 manifest.source.reusedFrom 不一致")
+        gaps.append(f"{receipt_ref}: reusedFrom 与 manifest.source.reusedFrom 不一致")
     if receipt.get("parentApprovalHash") != parent["approvalHash"]:
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: parentApprovalHash 与来源 run 不一致")
+        gaps.append(f"{receipt_ref}: parentApprovalHash 与来源 run 不一致")
     if receipt.get("parentCaseReviewReceiptHash") != parent["caseReviewReceiptHash"]:
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: parentCaseReviewReceiptHash 与来源 run 不一致")
+        gaps.append(f"{receipt_ref}: parentCaseReviewReceiptHash 与来源 run 不一致")
     if receipt.get("parentCasesHash") != parent["approvedCasesSourceDigest"]:
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: parentCasesHash 与来源已批准用例不一致")
+        gaps.append(f"{receipt_ref}: parentCasesHash 与来源已批准用例不一致")
     return gaps
 
 

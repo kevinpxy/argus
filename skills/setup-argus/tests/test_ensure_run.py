@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -158,6 +159,7 @@ class EnsureRunTests(unittest.TestCase):
             "executedAt": "2026-11-27T12:00:00+08:00"}}
         inputs = self.root / "publication.json"
         inputs.write_text(json.dumps(data))
+        (snapshot.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
         scripts = Path(__file__).resolve().parents[2]
         published = subprocess.run([sys.executable, str(scripts / "bug-reporter/scripts/local_table.py"),
             "--run-config", str(snapshot), "--input", str(inputs), "--delivery-date", "20261127",
@@ -363,7 +365,7 @@ class EnsureRunTests(unittest.TestCase):
         _, other = self.run_ensure("--stage", "cases", session="c", suite="支付")
         self.assertEqual([r["runId"] for r in second["suiteRuns"]], [first["runId"]])
         self.assertEqual(other["suiteRuns"], [])
-        self.assertEqual(second["viewRoot"], str(self.project_dir.resolve() / "view"))
+        self.assertEqual(second["viewRoot"], str(self.project.resolve() / ".argus"))
 
     def test_reports_entries_outside_the_project_layout_without_touching_them(self):
         _, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
@@ -382,14 +384,17 @@ class EnsureRunTests(unittest.TestCase):
         code, again = self.run_ensure("--stage", "cases", "--run-id", first["runId"], session=None, suite=None)
         self.assertEqual((code, again["status"], again["workspacePath"]), (0, "READY", str(legacy.resolve())), again)
 
-    def test_git_project_asks_whether_to_mirror_deliverables_into_dot_argus(self):
-        (self.project / ".git").mkdir()
-        code, report = self.run_ensure("--stage", "cases")
-        self.assertEqual(self.ids(report), ["project_view", "model_mapping", "case_format"])
-        _, report = self.run_ensure("--stage", "cases", "--answers",
-                                    '{"project_view": "yes", "model_mapping": "inherit", "case_format": "xlsx"}')
-        self.assertEqual(report["viewRoot"], str(self.project.resolve() / ".argus"))
-        self.assertTrue(json.loads(self.config.read_text())["projects"]["app"]["viewInProject"])
+    def test_view_defaults_to_session_project_dot_argus_without_git_or_question(self):
+        code, report = self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+        self.assertEqual((report["status"], report["viewRoot"]), ("READY", str(self.project.resolve() / ".argus")), report)
+
+    def test_home_directory_keeps_view_in_private_workspace(self):
+        command = [sys.executable, SCRIPT, "ensure-run", "--host", "claude", "--project", str(self.project),
+                   "--runtime-dir", str(self.root / "runtime"), "--state-dir", str(self.root / "state"),
+                   "--session-id", "s1", "--suite", "demo", "--stage", "cases",
+                   "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}']
+        result = subprocess.run(command, capture_output=True, text=True, env={**os.environ, "HOME": str(self.project)})
+        self.assertEqual(Path(json.loads(result.stdout)["viewRoot"]), self.project_dir.resolve() / "view")
 
     def test_run_id_must_name_an_existing_run(self):
         self.run_ensure("--stage", "cases", "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')

@@ -89,7 +89,7 @@ class NextStepAndProofTest(unittest.TestCase):
         self.assertIn("dispatch.py", report["nextCommand"])
         self.assertIn("forkTurns=none", report["nextCommand"])
 
-        write(self.run_dir / phase_gate.CASE_REVIEW_BASELINE, {
+        write(phase_gate.run_layout.path(self.run_dir, "caseReviewBaseline"), {
             "schemaVersion": 1, "runId": "r1", "role": "case_review",
             "casesRef": "cases/cases.json",
             "casesHashBeforeReview": phase_gate.file_hash(self.run_dir / "cases/cases.json"),

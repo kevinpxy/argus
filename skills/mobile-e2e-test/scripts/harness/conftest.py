@@ -19,8 +19,6 @@ import pytest
 
 HARNESS = Path(__file__).resolve().parent
 RUN = HARNESS.parent
-RAW = RUN / "evidence/appium-results.json"
-CURRENT_CASE = RUN / "evidence/network/current-case"
 sys.path.insert(0, str(HARNESS))
 import mobile_kit  # noqa: E402
 
@@ -32,6 +30,13 @@ def now():
 def argus_scripts():
     settings = json.loads((HARNESS / "harness.json").read_text())
     sys.path.insert(0, settings["argusScripts"])
+
+
+def run_path(key, **fields):
+    """run 内文件位置取自 setup-argus 的路径表，经 argus common 导入。"""
+    argus_scripts()
+    from common import run_layout
+    return run_layout.path(RUN, key, **fields)
 
 
 def mobile_scripts():
@@ -103,7 +108,7 @@ def pytest_collection_modifyitems(session, config, items):
 
 
 def available_capabilities():
-    path = RUN / "capabilities.json"
+    path = run_path("capabilities")
     return set(json.loads(path.read_text()).get("available", [])) if path.is_file() else set()
 
 
@@ -139,7 +144,7 @@ def driver(pytestconfig, private, target):
             session._argus_wda_bundle_id = mobile_kit.wda_bundle_id(target)
             session._argus_target_virtual = bool(target.get("virtualDevice"))
         record = {"sessionId": session.session_id, "capabilities": session.capabilities, "startedAt": now()}
-        write_json(RUN / f"evidence/sessions/{session.session_id}.json", record)
+        write_json(run_path("sessions") / f"{session.session_id}.json", record)
         yield session
 
 
@@ -207,9 +212,9 @@ def measure_typography(request, driver, target):
 
 @pytest.fixture
 def precondition_ids(request):
-    """Record IDs per fixture index from evidence/preconditions/<caseId>.json; a missing receipt blocks the case."""
+    """Record IDs per fixture index from the case's precondition record; a missing receipt blocks the case."""
     case = request.node.get_closest_marker("case").args[0]
-    path = RUN / "evidence/preconditions" / f"{case}.json"
+    path = run_path("precondition", case=case)
     if not path.is_file():
         request.node.argus_blocked = f"missing precondition evidence: {path.relative_to(RUN)}"
         pytest.skip(request.node.argus_blocked)
@@ -231,9 +236,10 @@ def network_summary(request):
 def case_evidence(request):
     """Mark the current case for the network proxy and record video when the case drives the app."""
     case = request.node.get_closest_marker("case").args[0]
-    CURRENT_CASE.parent.mkdir(parents=True, exist_ok=True)
-    CURRENT_CASE.write_text(case)
-    request.node.argus_dir = RUN / "evidence/cases" / case / request.config.argus_started.replace(":", "")
+    current_case = run_path("network") / "current-case"
+    current_case.parent.mkdir(parents=True, exist_ok=True)
+    current_case.write_text(case)
+    request.node.argus_dir = run_path("caseEvidence", case=case) / request.config.argus_started.replace(":", "")
     request.node.argus_ui_driver_used = False
     session, recording, mjpeg = None, False, None
     try:
@@ -271,7 +277,7 @@ def case_evidence(request):
         finally:
             request.node.argus_recording_error = (getattr(request.node, "argus_recording_error", None)
                                                   or getattr(session, "_argus_recording_error", None))
-            CURRENT_CASE.write_text("")
+            current_case.write_text("")
 
 
 def start_mjpeg_recording(port, directory):
@@ -424,12 +430,13 @@ def pytest_sessionfinish(session):
     tests = list(session.config.argus_tests.values())
     if not tests:
         return
-    raw = json.loads(RAW.read_text()) if RAW.is_file() else {"schemaVersion": 1, "runner": "pytest-appium", "runs": []}
+    raw_path = run_path("appiumResults")
+    raw = json.loads(raw_path.read_text()) if raw_path.is_file() else {"schemaVersion": 1, "runner": "pytest-appium", "runs": []}
     run = {"startedAt": session.config.argus_started, "finishedAt": now(), "tests": tests}
     if session.config.getoption("device"):
         run["device"] = session.config.getoption("device")
     raw["runs"].append(run)
-    write_json(RAW, raw)
+    write_json(raw_path, raw)
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):

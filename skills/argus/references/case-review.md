@@ -36,7 +36,7 @@ ensure-run 初始化时把 `runConfigHash` 写入 manifest。旧 run 缺此值�
 | --- | --- |
 | `REUSABLE_EXACT` | 保存本次执行请求原文到 `cases/review/1/raw.json`，运行 `lifecycle.py <runDir> reuse-approval`（参数同 `approve`），通过后直接进第 4 阶段 |
 | `REUSABLE_SCOPE_EXPANSION` | 只请人员确认新增平台范围并保存回复，带 `--confirm-scope-expansion` 运行 `reuse-approval` |
-| `DELTA_REVIEW_REQUIRED` | 运行 `dispatch.py <runConfigPath> case_review` 生成 `evidence/case-review-diff.json`，独立评审与人工确认只审变更用例及受影响规则，通过后走 `approve` |
+| `DELTA_REVIEW_REQUIRED` | 运行 `dispatch.py <runConfigPath> case_review` 生成 `gates/case-review-diff.json`，独立评审与人工确认只审变更用例及受影响规则，通过后走 `approve` |
 | `INVALID_SOURCE` | 按脚本报出的缺失/篡改文件与差异如实反馈并保持阻断，待找回一致原件或建立完整新审批快照后再复用 |
 
 完成条件：`review` 门禁 PASSED 进入本平台准备，或对 `INVALID_SOURCE` 明确报告缺口并保持阻断。

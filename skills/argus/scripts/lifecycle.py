@@ -12,9 +12,9 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import (digest, file_hash, path_names, publish_bytes, require, safe_path, unique,
+from common import (digest, run_layout, file_hash, path_names, publish_bytes, require, safe_path, unique,
                     write_bytes_atomic, write_json_atomic)
-from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF, CASE_REVIEW_RECEIPT, CASE_REVIEW_SNAPSHOT, CASES,
+from case_contract import (CASES,
                            execution_cases as convert, load_cases, render_review_artifact, require_judgeable,
                            review_artifact_matches, review_artifacts)
 from case_reuse import (APPROVE_DECISION, REUSE_DECISION, approval_scope, evaluate_reuse, expected_input_hash,
@@ -40,9 +40,9 @@ def approved_cases(run, manifest):
     doc = load_cases(run)
     cases = convert(doc)
     gate = manifest.get("gates", {}).get("humanCaseReview", {})
-    config = read(run, "argus-model.json")
+    config = read(run, run_layout.rel(run, "config"))
     require(config.get("runId") == manifest.get("runId"), "stale frozen configuration")
-    require(manifest.get("runConfigHash") == file_hash(safe_path(run, "argus-model.json")),
+    require(manifest.get("runConfigHash") == file_hash(run_layout.path(run, "config")),
             "missing or changed frozen configuration hash")
     enabled = config["config"].get("execution", {}).get("requireHumanCaseReview", True)
     require(type(enabled) is bool, "invalid review configuration")
@@ -125,20 +125,21 @@ def _validate_review_import(run, manifest):
 
 def approve(run, raw_ref, actor, recorded_at, source_ref, review_round):
     """Record an explicit human approval and freeze immutable snapshots of the approved artifacts."""
+    receipt_ref = run_layout.rel(run, "caseReviewReceipt")
     from phase_gate import verify_design_proof
     from scheduler import save
     with locked(run):
         manifest = read(run, "manifest.json")
-        config = read(run, "argus-model.json")
+        config = read(run, run_layout.rel(run, "config"))
         require(config.get("runId") == manifest.get("runId"), "stale frozen configuration")
-        require(manifest.get("runConfigHash") == file_hash(safe_path(run, "argus-model.json")),
+        require(manifest.get("runConfigHash") == file_hash(run_layout.path(run, "config")),
                 "missing or changed frozen configuration hash")
         require(config["config"].get("execution", {}).get("requireHumanCaseReview", True) is True,
                 "human review is disabled in frozen configuration")
         require(manifest.get("gates", {}).get("design", {}).get("status") == "PASSED", "design gate is not PASSED")
         gaps = verify_design_proof(run, manifest)
         require(not gaps, "; ".join(gaps))
-        cr_path = safe_path(run, CASE_REVIEW_RECEIPT)
+        cr_path = safe_path(run, receipt_ref)
         if cr_path.is_file():
             cr = json.loads(cr_path.read_text(encoding="utf-8"))
             require(not (isinstance(cr, dict) and cr.get("mode") == "reused"),
@@ -205,13 +206,14 @@ def _format_invalid_reuse(info):
 
 def reuse_approval(run, raw_ref, actor, recorded_at, source_ref, review_round=1, confirm_scope_expansion=False):
     """Inherit verified independent review and human case approval from manifest.source.reusedFrom."""
+    receipt_ref = run_layout.rel(run, "caseReviewReceipt")
     from phase_gate import complete_design, verify_design_proof
     from scheduler import save
     with locked(run):
         manifest = read(run, "manifest.json")
-        config = read(run, "argus-model.json")
+        config = read(run, run_layout.rel(run, "config"))
         require(config.get("runId") == manifest.get("runId"), "stale frozen configuration")
-        require(manifest.get("runConfigHash") == file_hash(safe_path(run, "argus-model.json")),
+        require(manifest.get("runConfigHash") == file_hash(run_layout.path(run, "config")),
                 "missing or changed frozen configuration hash")
         require(config["config"].get("execution", {}).get("requireHumanCaseReview", True) is True,
                 "human review is disabled in frozen configuration")
@@ -268,7 +270,7 @@ def reuse_approval(run, raw_ref, actor, recorded_at, source_ref, review_round=1,
             "casesHashAfterReview": file_hash(cases_target),
             "recordedAt": recorded_at,
         }
-        cr_path = safe_path(run, CASE_REVIEW_RECEIPT)
+        cr_path = safe_path(run, receipt_ref)
         existing_cr = json.loads(cr_path.read_text(encoding="utf-8")) if cr_path.is_file() else None
         if existing_cr != reused_cr:
             write_json_atomic(cr_path, reused_cr)
@@ -546,6 +548,7 @@ def _json_file(run, ref, field):
 
 def check_dispositions(run, findings_doc, dispositions_doc):
     """逐条核对评审意见都有处置：fixed 须真改了用例，rejected 须写理由，question 须落进 questions。"""
+    snapshot_ref_path = run_layout.rel(run, "caseReviewSnapshot")
     findings = findings_doc.get("findings") if isinstance(findings_doc, dict) else None
     require(isinstance(findings, list),
             'review evidence must be JSON {"findings": [{"id","type","cases","issue","suggestion"}]}; no issue = []')
@@ -565,7 +568,7 @@ def check_dispositions(run, findings_doc, dispositions_doc):
         by_id[d["finding"]] = d
     missing = [i for i in ids if i not in by_id]
     require(not missing, f"findings without disposition: {', '.join(missing)}")
-    snapshot = json.loads(safe_path(run, CASE_REVIEW_SNAPSHOT).read_text(encoding="utf-8"))
+    snapshot = json.loads(safe_path(run, snapshot_ref_path).read_text(encoding="utf-8"))
     current = json.loads(safe_path(run, CASES).read_text(encoding="utf-8"))
     before = {c.get("id"): c for c in snapshot.get("cases", [])}
     after = {c.get("id"): c for c in current.get("cases", [])}
@@ -588,31 +591,35 @@ def check_dispositions(run, findings_doc, dispositions_doc):
 
 
 def record_case_review(run, agent_id, evidence_ref, dispositions_ref, review_model=None):
-    """Record evidence/case-review-receipt.json from the locked pre-review baseline and current files."""
+    """Record case-review-receipt.json from the locked pre-review baseline and current files."""
+    baseline_ref = run_layout.rel(run, "caseReviewBaseline")
+    diff_ref = run_layout.rel(run, "caseReviewDiff")
+    receipt_ref = run_layout.rel(run, "caseReviewReceipt")
+    snapshot_ref_path = run_layout.rel(run, "caseReviewSnapshot")
     with locked(run):
         manifest = read(run, "manifest.json")
         cases_path = safe_path(run, CASES)
         require(cases_path.is_file(), f"missing {CASES}")
         require_judgeable(load_cases(run))
-        baseline_path = safe_path(run, CASE_REVIEW_BASELINE)
+        baseline_path = safe_path(run, baseline_ref)
         require(baseline_path.is_file(),
-                f"missing {CASE_REVIEW_BASELINE} (run dispatch.py <runConfigPath> case_review before spawning review)")
+                f"missing {baseline_ref} (run dispatch.py <runConfigPath> case_review before spawning review)")
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
         require(isinstance(baseline, dict) and baseline.get("schemaVersion") == 1
-                and baseline.get("role") == "case_review", f"invalid {CASE_REVIEW_BASELINE}")
+                and baseline.get("role") == "case_review", f"invalid {baseline_ref}")
         before_hash = str(baseline.get("casesHashBeforeReview") or "")
-        require(bool(re.fullmatch(r"[0-9a-f]{64}", before_hash)), f"invalid casesHashBeforeReview in {CASE_REVIEW_BASELINE}")
+        require(bool(re.fullmatch(r"[0-9a-f]{64}", before_hash)), f"invalid casesHashBeforeReview in {baseline_ref}")
         if manifest.get("runId") and baseline.get("runId"):
-            require(baseline["runId"] == manifest["runId"], f"{CASE_REVIEW_BASELINE} runId mismatch")
-        snapshot_path = safe_path(run, CASE_REVIEW_SNAPSHOT)
+            require(baseline["runId"] == manifest["runId"], f"{baseline_ref} runId mismatch")
+        snapshot_path = safe_path(run, snapshot_ref_path)
         require(snapshot_path.is_file() and file_hash(snapshot_path) == before_hash,
-                f"missing or stale {CASE_REVIEW_SNAPSHOT} (rerun dispatch.py <runConfigPath> case_review --refresh-baseline)")
+                f"missing or stale {snapshot_ref_path} (rerun dispatch.py <runConfigPath> case_review --refresh-baseline)")
         clean_agent = str(agent_id or "").strip()
         require(bool(clean_agent) and clean_agent.lower() not in {"self", "main", "parent"},
                 "agent_id must name an isolated case_review subagent")
         ev_rel = normalize_run_rel(run, evidence_ref, "evidence")
         ev_path = safe_path(run, ev_rel)
-        receipt_path = safe_path(run, CASE_REVIEW_RECEIPT)
+        receipt_path = safe_path(run, receipt_ref)
         forbidden = {cases_path.resolve(), receipt_path.resolve(), baseline_path.resolve()}
         require(ev_path.is_file() and ev_path.resolve() not in forbidden,
                 f"invalid or missing review evidence file: {ev_rel}")
@@ -632,7 +639,7 @@ def record_case_review(run, agent_id, evidence_ref, dispositions_ref, review_mod
             "agentId": clean_agent,
             "isolated": True,
             "forkTurns": "none",
-            "baselineRef": CASE_REVIEW_BASELINE,
+            "baselineRef": baseline_ref,
             "casesHashBeforeReview": before_hash,
             "casesHashAfterReview": after_hash,
             "evidenceRef": ev_rel,
@@ -643,7 +650,7 @@ def record_case_review(run, agent_id, evidence_ref, dispositions_ref, review_mod
         }
         if review_model and str(review_model).strip():
             receipt["reviewModel"] = str(review_model).strip()
-        diff_path = safe_path(run, CASE_REVIEW_DIFF)
+        diff_path = safe_path(run, diff_ref)
         if diff_path.is_file():
             try:
                 diff_doc = json.loads(diff_path.read_text(encoding="utf-8"))
@@ -651,12 +658,12 @@ def record_case_review(run, agent_id, evidence_ref, dispositions_ref, review_mod
                 diff_doc = None
             if isinstance(diff_doc, dict) and diff_doc.get("casesHashBeforeReview") == before_hash:
                 receipt["reviewScope"] = "delta"
-                receipt["diffRef"] = CASE_REVIEW_DIFF
+                receipt["diffRef"] = diff_ref
         write_json_atomic(receipt_path, receipt)
         return {
             "status": "PASSED",
-            "receiptRef": CASE_REVIEW_RECEIPT,
-            "baselineRef": CASE_REVIEW_BASELINE,
+            "receiptRef": receipt_ref,
+            "baselineRef": baseline_ref,
             "casesHashBeforeReview": before_hash,
             "casesHashAfterReview": after_hash,
             "evidenceRef": ev_rel,

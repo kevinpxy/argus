@@ -22,10 +22,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus/scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bug-reporter" / "scripts"))
 from publication_config import resolve_publication
-from common import digest, file_hash, safe_path
+from common import digest, file_hash, run_layout, safe_path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mobile-e2e-test/scripts/harness"))
 from mobile_kit import mobile_check_gaps
-from case_contract import (CASE_REVIEW_BASELINE, CASE_REVIEW_DIFF, CASE_REVIEW_RECEIPT, case_format, load_cases,
+from case_contract import (case_format, load_cases,
                            norm_text, review_artifact_matches, review_artifacts, summary, verify_survey)
 from publish_view import DISPLAY_REGRESSION_SKIP, publish
 from case_reuse import evaluate_reuse, verify_reused_case_review_receipt
@@ -37,13 +37,13 @@ NO_SOURCE_SKIP = re.compile(r"无源码|没有源码|读不到源码|无法读�
 HEX64 = re.compile(r"^[0-9a-f]{64}$")
 STAGES = ("targetProbe", "exploration", "generation", "caseReview", "execution", "diagnosis", "publish")
 FORMAL_ARTIFACTS = ("formal/results.json", "cases/formal/findings.json")
-RAW_OUTPUTS = {"web": "evidence/playwright-results.json", "mobile": "evidence/appium-results.json"}
+RAW_OUTPUTS = {"web": "playwrightResults", "mobile": "appiumResults"}  # 平台 → 路径表 key
 PLATFORMS = set(RAW_OUTPUTS)
 APPIUM_OUTCOMES = {"passed", "failed", "error", "skipped", "blocked"}
 
 
 def appium_raw_gaps(raw) -> list[str]:
-    """evidence/appium-results.json 结构：{schemaVersion:1, runs:[{startedAt, tests:[{caseId,nodeId,outcome}]}]}。"""
+    """appium-results.json 结构：{schemaVersion:1, runs:[{startedAt, tests:[{caseId,nodeId,outcome}]}]}。"""
     if not isinstance(raw, dict) or raw.get("schemaVersion") != 1:
         return ["appium-results.json 需要 schemaVersion 1"]
     runs = raw.get("runs")
@@ -75,7 +75,7 @@ def interaction_review_gaps(run_dir, raw, *, bug_fingerprints=None, report_text=
     expected = set(attempts)
     if not expected:
         return []
-    ref = "evidence/interaction-review.json"
+    ref = run_layout.rel(run_dir, "interactionReview")
     receipt = read_json(run_dir / ref)
     if not (isinstance(receipt, dict) and receipt.get("schemaVersion") == 1
             and isinstance(receipt.get("reviews"), list)):
@@ -242,7 +242,7 @@ def precondition_kind_gaps(cases, tasks) -> list[str]:
                 must_be_data = bool(STRONG_DATA_PRECONDITION.search(s)) or (has_data and not has_state)
                 if must_be_data:
                     gaps.append(f"{cid}: 前置 {index}「{text}」依赖特定业务记录，须标 data（不能用 stateReasons 改标 state）；"
-                                f"请造数或只读查库写 evidence/preconditions/{cid}.json，缺数据记 blocked")
+                                f"请造数或只读查库写该用例的前置记录，缺数据记 blocked")
                     continue
                 reason = reasons.get(str(index)) if isinstance(reasons, dict) else None
                 plain_state = has_state and not has_data
@@ -297,7 +297,7 @@ def precondition_evidence_gaps(run_dir, tasks, items) -> list[str]:
         cid = item.get("caseId") or "<no-id>"
         if item.get("status") not in ("passed", "flaky") or not data.get(cid):
             continue
-        receipt = read_json(safe_path(Path(run_dir), f"evidence/preconditions/{cid}.json"))
+        receipt = read_json(safe_path(Path(run_dir), run_layout.rel(run_dir, "precondition", case=cid)))
         entries = receipt.get("items") if isinstance(receipt, dict) and receipt.get("caseId") == cid else None
         proven, reasons = set(), {}
         for entry in entries if isinstance(entries, list) else []:
@@ -330,7 +330,7 @@ def precondition_evidence_gaps(run_dir, tasks, items) -> list[str]:
                 missing.append(i)
         if missing:
             gaps.append(f"{cid}: 通过结论缺少前置数据证据（前置序号 {missing}），"
-                        f"补 evidence/preconditions/{cid}.json 或改判 blocked")
+                        f"补 {run_layout.rel(run_dir, 'precondition', case=cid)} 或改判 blocked")
     return gaps
 
 
@@ -369,11 +369,36 @@ def precondition_consumption_gaps(run_dir, tasks, items, consumed) -> list[str]:
     gaps = []
     for item in items:
         cid = item.get("caseId")
-        receipt = Path(run_dir) / f"evidence/preconditions/{cid}.json"
+        receipt = run_layout.path(run_dir, "precondition", case=cid)
         if cid in data and item.get("status") in ("passed", "flaky") and receipt.is_file():
             if file_hash(receipt) not in consumed.get(cid, set()):
                 gaps.append(f"{cid}: 通过的执行未读取当前前置记录 ID（脚本用 precondition_ids 取 ID 比对后重跑）")
     return gaps
+
+
+def web_failure_evidence_gaps(run_dir, items) -> list[str]:
+    """新布局下 Web 未通过的用例要在 evidence/<caseId>/ 留截图或 trace，产物视图只从这里取失败证据。
+    旧 run 的 Playwright 输出还在 harness/test-results，不回头追查。"""
+    if run_layout.version(run_dir) < 2:
+        return []
+    gaps = []
+    for item in items:
+        if item.get("status") not in {"failed", "error"}:
+            continue
+        case_id = item.get("caseId") or "<no-id>"
+        folder = run_layout.path(run_dir, "caseEvidence", case=case_id)
+        own = {run_layout.path(run_dir, "precondition", case=case_id)}
+        if folder.is_dir() and any(p.is_file() and p not in own and not p.name.startswith("diagnosis-")
+                                   for p in folder.rglob("*")):
+            continue
+        diagnosis = run_dir / (item.get("diagnosisRef") or "")
+        if diagnosis.is_file() and "evidence_missing" in diagnosis.read_text(encoding="utf-8", errors="replace"):
+            continue
+        gaps.append(f"{case_id}: {run_layout.rel(run_dir, 'caseEvidence', case=case_id)}/ 没有截图或 trace")
+    if not gaps:
+        return []
+    return ["Web 失败证据缺口（用 argus-evidence reporter 归档，确实无法留存时在诊断中标 evidence_missing）："
+            + "; ".join(gaps[:10])]
 
 
 def appium_result_gaps(raw, items, required_checks=None) -> list[str]:
@@ -407,103 +432,106 @@ def appium_result_gaps(raw, items, required_checks=None) -> list[str]:
 
 def case_review_baseline_gaps(run_dir: Path, manifest: dict | None = None) -> tuple[dict | None, list[str]]:
     """核对 dispatch.py 派发 case_review 时锁存的评审前用例基线。"""
-    baseline_path = safe_path(run_dir, CASE_REVIEW_BASELINE)
+    baseline_ref = run_layout.rel(run_dir, "caseReviewBaseline")
+    baseline_path = safe_path(run_dir, baseline_ref)
     if not baseline_path.is_file():
         return None, [
-            f"缺少 {CASE_REVIEW_BASELINE}（派发 case_review 前先运行 "
-            "dispatch.py <runDir>/argus-model.json case_review 锁存评审前用例哈希）"
+            f"缺少 {baseline_ref}（派发 case_review 前先运行 "
+            f"dispatch.py <runDir>/{run_layout.rel(run_dir, 'config')} case_review 锁存评审前用例哈希）"
         ]
     try:
         baseline = read_json(baseline_path)
     except ValueError as exc:
-        return None, [f"{CASE_REVIEW_BASELINE} 格式无效：{exc}"]
+        return None, [f"{baseline_ref} 格式无效：{exc}"]
     if not isinstance(baseline, dict):
-        return None, [f"{CASE_REVIEW_BASELINE} 必须是 JSON 对象"]
+        return None, [f"{baseline_ref} 必须是 JSON 对象"]
     gaps = []
     if baseline.get("schemaVersion") != 1:
-        gaps.append(f"{CASE_REVIEW_BASELINE}: schemaVersion 必须为 1")
+        gaps.append(f"{baseline_ref}: schemaVersion 必须为 1")
     if baseline.get("role") != "case_review":
-        gaps.append(f"{CASE_REVIEW_BASELINE}: role 必须为 case_review")
+        gaps.append(f"{baseline_ref}: role 必须为 case_review")
     before = str(baseline.get("casesHashBeforeReview") or "")
     if not HEX64.fullmatch(before):
-        gaps.append(f"{CASE_REVIEW_BASELINE}: casesHashBeforeReview 须为评审前 cases.json 的 SHA-256")
+        gaps.append(f"{baseline_ref}: casesHashBeforeReview 须为评审前 cases.json 的 SHA-256")
     run_id = (manifest or {}).get("runId")
     if run_id and baseline.get("runId") and baseline.get("runId") != run_id:
-        gaps.append(f"{CASE_REVIEW_BASELINE}: runId 与 manifest 不一致")
+        gaps.append(f"{baseline_ref}: runId 与 manifest 不一致")
     return (baseline if not gaps else None), gaps
 
 
 def case_review_gaps(run_dir: Path, manifest: dict | None = None) -> list[str]:
     """核对设计阶段的独立用例评审基线、回执与评审意见文件（含已核验的复用回执）。"""
-    receipt_path = safe_path(run_dir, CASE_REVIEW_RECEIPT)
+    baseline_ref = run_layout.rel(run_dir, "caseReviewBaseline")
+    receipt_ref = run_layout.rel(run_dir, "caseReviewReceipt")
+    receipt_path = safe_path(run_dir, receipt_ref)
     if receipt_path.is_file():
         try:
             existing_receipt = read_json(receipt_path)
         except ValueError as exc:
-            return [f"{CASE_REVIEW_RECEIPT} 格式无效：{exc}"]
+            return [f"{receipt_ref} 格式无效：{exc}"]
         if isinstance(existing_receipt, dict) and existing_receipt.get("mode") == "reused":
             return verify_reused_case_review_receipt(run_dir, manifest, existing_receipt)
 
     baseline, gaps = case_review_baseline_gaps(run_dir, manifest)
     if not receipt_path.is_file():
         gaps.append(
-            f"缺少 {CASE_REVIEW_RECEIPT}（修订后运行 lifecycle.py <runDir> case-review "
+            f"缺少 {receipt_ref}（修订后运行 lifecycle.py <runDir> case-review "
             "--agent-id <子代理ID> --evidence <评审意见路径> --dispositions <处置台账路径> 生成回执）"
         )
         return gaps
     try:
         receipt = read_json(receipt_path)
     except ValueError as exc:
-        gaps.append(f"{CASE_REVIEW_RECEIPT} 格式无效：{exc}")
+        gaps.append(f"{receipt_ref} 格式无效：{exc}")
         return gaps
     if not isinstance(receipt, dict):
-        gaps.append(f"{CASE_REVIEW_RECEIPT} 必须是 JSON 对象")
+        gaps.append(f"{receipt_ref} 必须是 JSON 对象")
         return gaps
     if receipt.get("schemaVersion") != 1:
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: schemaVersion 必须为 1")
+        gaps.append(f"{receipt_ref}: schemaVersion 必须为 1")
     if receipt.get("role") != "case_review":
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: role 必须为 case_review")
+        gaps.append(f"{receipt_ref}: role 必须为 case_review")
     if receipt.get("status") != "completed":
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: status 必须为 completed")
+        gaps.append(f"{receipt_ref}: status 必须为 completed")
     agent_id = str(receipt.get("agentId") or "").strip()
     if not agent_id or agent_id.lower() in {"self", "main", "parent"}:
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: agentId 必须记录独立评审子代理标识")
+        gaps.append(f"{receipt_ref}: agentId 必须记录独立评审子代理标识")
     if receipt.get("isolated") is not True or receipt.get("forkTurns") not in (None, "none"):
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: 独立评审须以 isolated=true 且 forkTurns=none 启动")
+        gaps.append(f"{receipt_ref}: 独立评审须以 isolated=true 且 forkTurns=none 启动")
     before = str(receipt.get("casesHashBeforeReview") or "")
     after = str(receipt.get("casesHashAfterReview") or "")
     if not HEX64.fullmatch(before):
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashBeforeReview 须为评审前 cases.json 的 SHA-256")
+        gaps.append(f"{receipt_ref}: casesHashBeforeReview 须为评审前 cases.json 的 SHA-256")
     elif baseline is not None and before != baseline["casesHashBeforeReview"]:
         gaps.append(
-            f"{CASE_REVIEW_RECEIPT}: casesHashBeforeReview 与 {CASE_REVIEW_BASELINE} 不一致"
+            f"{receipt_ref}: casesHashBeforeReview 与 {baseline_ref} 不一致"
             "（请用 lifecycle.py case-review 重新生成回执）"
         )
     cases_path = safe_path(run_dir, "cases/cases.json")
     if not HEX64.fullmatch(after):
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashAfterReview 须为修订后 cases.json 的 SHA-256")
+        gaps.append(f"{receipt_ref}: casesHashAfterReview 须为修订后 cases.json 的 SHA-256")
     elif cases_path.is_file() and after != file_hash(cases_path):
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: casesHashAfterReview 与当前 cases/cases.json 不一致（修改用例后请同步评审回执）")
+        gaps.append(f"{receipt_ref}: casesHashAfterReview 与当前 cases/cases.json 不一致（修改用例后请同步评审回执）")
     ev_ref = receipt.get("evidenceRef")
     if not isinstance(ev_ref, str) or not ev_ref.strip():
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: 缺少 evidenceRef（独立评审意见文件路径）")
+        gaps.append(f"{receipt_ref}: 缺少 evidenceRef（独立评审意见文件路径）")
     else:
         try:
             ev_path = safe_path(run_dir, ev_ref)
         except ValueError as exc:
-            gaps.append(f"{CASE_REVIEW_RECEIPT}: evidenceRef 非法（{exc}）")
+            gaps.append(f"{receipt_ref}: evidenceRef 非法（{exc}）")
         else:
-            baseline_resolved = safe_path(run_dir, CASE_REVIEW_BASELINE).resolve()
+            baseline_resolved = safe_path(run_dir, baseline_ref).resolve()
             if ev_path in {cases_path.resolve(), receipt_path.resolve(), baseline_resolved} or not ev_path.is_file():
-                gaps.append(f"{CASE_REVIEW_RECEIPT}: 评审意见文件不存在或路径无效 {ev_ref}")
+                gaps.append(f"{receipt_ref}: 评审意见文件不存在或路径无效 {ev_ref}")
             elif not ev_path.read_text(encoding="utf-8", errors="ignore").strip():
-                gaps.append(f"{CASE_REVIEW_RECEIPT}: 评审意见文件为空 {ev_ref}")
+                gaps.append(f"{receipt_ref}: 评审意见文件为空 {ev_ref}")
             elif receipt.get("evidenceHash") != file_hash(ev_path):
-                gaps.append(f"{CASE_REVIEW_RECEIPT}: evidenceHash 与 {ev_ref} 当前内容不一致")
+                gaps.append(f"{receipt_ref}: evidenceHash 与 {ev_ref} 当前内容不一致")
     disp = receipt.get("disposition")
     has_disp = (isinstance(disp, str) and bool(disp.strip())) or (isinstance(disp, (list, dict)) and bool(disp))
     if not has_disp:
-        gaps.append(f"{CASE_REVIEW_RECEIPT}: disposition 不能为空（记录评审意见处置结论）")
+        gaps.append(f"{receipt_ref}: disposition 不能为空（记录评审意见处置结论）")
     return gaps
 
 
@@ -601,13 +629,16 @@ def sibling_copy_gaps(run_dir: Path, manifest: dict, doc: dict) -> list[str]:
 
 
 def compute_design_proof(run_dir: Path, manifest: dict) -> tuple[dict[str, str], str]:
+    baseline_ref = run_layout.rel(run_dir, "caseReviewBaseline")
+    diff_ref = run_layout.rel(run_dir, "caseReviewDiff")
+    receipt_ref = run_layout.rel(run_dir, "caseReviewReceipt")
     try:
         refs = review_artifacts(run_dir, load_cases(run_dir)) + list(FORMAL_ARTIFACTS)
     except (OSError, ValueError):
         refs = list(FORMAL_ARTIFACTS)
-    refs.extend([CASE_REVIEW_BASELINE, CASE_REVIEW_RECEIPT, CASE_REVIEW_DIFF])
+    refs.extend([baseline_ref, receipt_ref, diff_ref])
     try:
-        receipt = read_json(safe_path(run_dir, CASE_REVIEW_RECEIPT))
+        receipt = read_json(safe_path(run_dir, receipt_ref))
         ev_ref = receipt.get("evidenceRef") if isinstance(receipt, dict) else None
         if isinstance(ev_ref, str) and ev_ref.strip():
             safe_path(run_dir, ev_ref.strip())
@@ -635,7 +666,7 @@ def verify_design_proof(run_dir: Path, manifest: dict | None) -> list[str]:
     if manifest.get("state") != "design_completed" and design_gate.get("status") != "PASSED":
         return []
     proof = design_gate.get("gateProof")
-    receipt_ref = design_gate.get("receiptRef") or "evidence/design-gate-receipt.json"
+    receipt_ref = design_gate.get("receiptRef") or run_layout.rel(run_dir, "designReceipt")
     if not isinstance(proof, str) or not proof.strip():
         return ["design_completed 缺少有效的 phase_gate 签名（禁止手改 manifest.json 绕过门禁）"]
     receipt = read_json(safe_path(run_dir, receipt_ref))
@@ -794,10 +825,10 @@ class Gate:
         """UI 执行前按全部批准用例重算 exploration check（scope=all），不信任单独保存的回执。"""
         from exploration import check_map
         from lifecycle import approved_cases
-        plan = read_json(self.run_dir / "evidence/exploration-plan.json")
-        page_map = read_json(self.run_dir / "evidence/page-map.json")
+        plan = read_json(run_layout.path(self.run_dir, "explorationPlan"))
+        page_map = read_json(run_layout.path(self.run_dir, "pageMap"))
         if not self.need(isinstance(plan, dict) and isinstance(page_map, dict),
-                         "UI 用例缺少 evidence/exploration-plan.json 或 evidence/page-map.json"):
+                         f"UI 用例缺少 {run_layout.rel(self.run_dir, 'explorationPlan')} 或 {run_layout.rel(self.run_dir, 'pageMap')}"):
             return
         result = check_map(plan, approved_cases(self.run_dir, self.manifest), page_map)
         missing = [f"{m['taskId']}:{m['element']}" for m in result["missing"]]
@@ -971,8 +1002,11 @@ class Gate:
         self._unpublished_scripts()
         raw_outputs = {}
         for platform in sorted(platforms):
-            if self.need_file(RAW_OUTPUTS[platform], f"缺少 {platform} runner 原始输出"):
-                raw_outputs[platform] = read_json(self.run_dir / RAW_OUTPUTS[platform])
+            raw_ref = run_layout.rel(self.run_dir, RAW_OUTPUTS[platform])
+            if self.need_file(raw_ref, f"缺少 {platform} runner 原始输出"):
+                raw_outputs[platform] = read_json(self.run_dir / raw_ref)
+            if platform == "web":
+                self.gaps.extend(web_failure_evidence_gaps(self.run_dir, items))
             if platform == "mobile" and platform in raw_outputs:
                 from lifecycle import validate_published_scripts
                 try:
@@ -992,10 +1026,10 @@ class Gate:
     # --- 所选交付与读回 ---
     def delivery(self) -> None:
         self._interaction_review()
-        if any((self.run_dir / ref).is_file() for ref in RAW_OUTPUTS.values()):
+        if any(run_layout.path(self.run_dir, key).is_file() for key in RAW_OUTPUTS.values()):
             self.need_file("results.json", "存在执行原始输出但缺少执行汇总，请先生成 results.json 并通过 execution 门禁")
         try:
-            snapshot = read_json(self.run_dir / "argus-model.json")
+            snapshot = read_json(run_layout.path(self.run_dir, "config"))
             if snapshot["runId"] != (self.manifest or {}).get("runId"):
                 raise ValueError("交付快照与 manifest.runId 不符")
             config = resolve_publication(snapshot, self.manifest or {})
@@ -1011,11 +1045,11 @@ class Gate:
                         and (delivery.get("onFailure") == "local" or publication.get("userChoice"))):
                     raise ValueError("交付方式变更缺少原方式、原因或用户回退选择")
             if accepted in {"local", "both"}:
-                receipt = read_json(self.run_dir / "local-publish.json")
+                receipt = read_json(run_layout.path(self.run_dir, "localReceipt"))
                 if not isinstance(receipt, dict):
                     raise ValueError("缺少本地交付回执 local-publish.json")
                 from local_table import validate_receipt
-                validate_receipt(receipt, self.run_dir / "argus-model.json")
+                validate_receipt(receipt, run_layout.path(self.run_dir, "config"))
                 self._delivery_bug_count(receipt["deliveryBugRows"])
                 self._interaction_review(bug_fingerprints=set(receipt.get("bugFingerprints", [])))
             if accepted in {"online", "both"}:
@@ -1024,8 +1058,8 @@ class Gate:
             self.need(False, "交付未完成：" + str(exc))
 
     def _interaction_review(self, *, bug_fingerprints=None, report_text=None) -> None:
-        raw = read_json(self.run_dir / RAW_OUTPUTS["mobile"])
-        if raw is None and not (self.run_dir / "evidence/interaction-review.json").exists():
+        raw = read_json(run_layout.path(self.run_dir, RAW_OUTPUTS["mobile"]))
+        if raw is None and not run_layout.path(self.run_dir, "interactionReview").exists():
             return
         self.gaps.extend(appium_raw_gaps(raw) or interaction_review_gaps(
             self.run_dir, raw, bug_fingerprints=bug_fingerprints, report_text=report_text))
@@ -1041,7 +1075,7 @@ class Gate:
                 raise ValueError("交付缺陷数与本 run 确认缺陷指纹数不一致")
 
     def _online_delivery(self, snapshot) -> None:
-        receipt = read_json(self.run_dir / "publish.json")
+        receipt = read_json(run_layout.path(self.run_dir, "onlineReceipt"))
         if not (isinstance(receipt, dict) and receipt.get("schemaVersion") == 1
                 and receipt.get("runId") == snapshot["runId"]
                 and receipt.get("status") == "ONLINE_COMPLETED"
@@ -1077,7 +1111,7 @@ class Gate:
         if not self.need(self.manifest is not None, "缺少 manifest.json"):
             return
         self.delivery()
-        report = self.run_dir / "report.md"
+        report = run_layout.path(self.run_dir, "report")
         if self.need(report.is_file(), "缺少 report.md"):
             text = report.read_text(encoding="utf-8", errors="ignore")
             self._interaction_review(report_text=text)
@@ -1091,18 +1125,19 @@ class Gate:
 
     def _runtime_cleanup(self) -> None:
         leftovers = []
+        appium, network = run_layout.rel(self.run_dir, "appium"), run_layout.rel(self.run_dir, "network")
         for rel, label in (
-            ("evidence/appium/server.json", "Appium Server 未停止"),
-            ("evidence/network/proxy.json", "网络代理 mitmdump 未停止"),
-            ("evidence/network/device-proxy.json", "设备网络代理未恢复"),
-            ("evidence/network/current-case", "运行临时标记未清理"),
+            (f"{appium}/server.json", "Appium Server 未停止"),
+            (f"{network}/proxy.json", "网络代理 mitmdump 未停止"),
+            (f"{network}/device-proxy.json", "设备网络代理未恢复"),
+            (f"{network}/current-case", "运行临时标记未清理"),
         ):
             if (self.run_dir / rel).exists():
                 leftovers.append(f"{label}（{rel}）")
-        wda_dir = self.run_dir / "evidence/wda"
+        wda_dir = run_layout.path(self.run_dir, "wda")
         if wda_dir.is_dir():
             for path in sorted(wda_dir.glob("*.json")):
-                leftovers.append(f"iOS WDA 未停止（evidence/wda/{path.name}）")
+                leftovers.append(f"iOS WDA 未停止（{path.relative_to(self.run_dir).as_posix()}）")
         self.need(
             not leftovers,
             "移动端运行服务或临时文件尚未释放：" + "；".join(leftovers)
@@ -1158,7 +1193,7 @@ def complete_design(run_dir):
             else:
                 hashes, proof = compute_design_proof(run_dir, current)
                 completed_at = datetime.now(timezone.utc).isoformat()
-                receipt_rel = "evidence/design-gate-receipt.json"
+                receipt_rel = run_layout.rel(run_dir, "designReceipt")
                 skills = skill_hashes()
                 (run_dir / receipt_rel).parent.mkdir(parents=True, exist_ok=True)
                 save(run_dir / receipt_rel, {

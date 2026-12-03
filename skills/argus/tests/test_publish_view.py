@@ -70,6 +70,31 @@ class PublishViewTests(unittest.TestCase):
         self.assertIn("失败证据 1 条", readme)
         self.assertNotIn("历史", readme)
 
+    def test_new_layout_run_publishes_from_out_and_per_case_evidence(self):
+        run = self.run.parent / "5678abcd-run"
+        write(run / "run-config.json", {"sources": {"viewRoot": str(self.view), "suite": "登录"}})
+        write(run / "manifest.json", {"createdAt": "2026-12-02T08:00:00+00:00", "scope": {"workflow": {"device": "ios"}}})
+        write(run / "cases" / "登录 用例(V1).xlsx", "cases")
+        write(run / "cases" / "cases.json", {"cases": [{"id": f"TC-{n}"} for n in (1, 2, 3)]})
+        write(run / "env" / "doctor.md", "doctor")
+        write(run / "out" / "results.xlsx", "results")
+        write(run / "out" / "report.md", "report")
+        write(run / "out" / "20261202-登录-测试报告.xlsx", "summary")
+        write(run / "results.json", {"results": [
+            {"caseId": "TC-1", "status": "passed"},
+            {"caseId": "TC-2", "status": "failed", "diagnosisRef": "evidence/TC-2/diagnosis-1.md"},
+            {"caseId": "TC-3", "status": "passed"}]})
+        write(run / "evidence" / "TC-1" / "1" / "shot.png", "ok")
+        write(run / "evidence" / "TC-2" / "1" / "shot.png", "bad")
+        write(run / "evidence" / "TC-2" / "diagnosis-1.md", "why")
+
+        publish(run)
+        ios = self.view / "登录" / "ios"
+        self.assertEqual({p.name for p in ios.iterdir()}, {"report.md", "执行结果.xlsx", "测试报告.xlsx", "失败证据", ".run.json"})
+        self.assertEqual((ios / "执行结果.xlsx").read_text(), "results")
+        self.assertEqual((ios / "失败证据" / "TC-2" / "1" / "shot.png").read_text(), "bad")
+        self.assertEqual((ios / "失败证据" / "TC-2" / "diagnosis-1.md").read_text(), "why")
+
     def test_internal_results_table_is_used_only_without_named_copy(self):
         self.executed(self.run, "2026-12-01T08:54:01+00:00", "failed")
         (self.run / "20261201-登录-执行结果.xlsx").unlink()
@@ -91,6 +116,21 @@ class PublishViewTests(unittest.TestCase):
         self.assertTrue((old / "失败证据" / "TC-2").is_dir())
         self.assertIn("最近全量执行 2026-12-02 09:27（9999ffff）", (self.view / "README.md").read_text())
         self.assertIn("历史 1 次", (self.view / "README.md").read_text())
+
+    def test_reports_without_execution_results_stay_out_of_view(self):
+        self.executed(self.run, "2026-12-01T08:54:01+00:00", "failed")
+        (self.run / "results.json").unlink()
+        publish(self.run)
+        self.assertEqual({p.name for p in (self.view / "登录").iterdir()}, {"用例-评审版(V1).xlsx"})
+
+    def test_legacy_run_without_view_root_follows_newest_project_snapshot(self):
+        project_dir = self.run.parents[3]
+        legacy = self.run.parent / "0000aaaa-run"
+        self.executed(legacy, "2026-11-01T08:54:01+00:00", "failed")
+        write(legacy / "argus-model.json", {"sources": {"projectDir": str(project_dir)}})
+        publish(legacy)
+        self.assertTrue((self.view / "登录" / "ios" / "执行结果.xlsx").is_file())
+        self.assertFalse((project_dir / "view").exists())
 
     def test_run_without_view_settings_is_left_alone(self):
         write(self.run / "argus-model.json", {"sources": {}})
