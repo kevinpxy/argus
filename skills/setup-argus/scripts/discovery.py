@@ -186,36 +186,39 @@ def mapping_markdown(report, verbose=False):
         if conflicts or is_override:
             flagged.append((row, conflicts, is_override))
 
-    session_note = f"当前会话：模型 `{s_model}`，强度 `{s_effort}`"
-    models_note = ", ".join(detected) if detected else "宿主未提供"
+    effort_desc = "跟随当前对话" if default_effort == "session" else f"`{default_effort}`"
+    session_note = ("当前工具未提供模型信息，记为 `unknown`"
+                    if s_model == "unknown" and s_effort == "unknown"
+                    else f"当前对话：模型 `{s_model}`，思考深度 `{s_effort}`")
+    models_note = ", ".join(detected) if detected else "当前工具未提供"
     if not flagged:
         return "\n".join([
-            f"- **子 Agent 模型（{len(rows)}/{len(rows)} 默认继承）**：全部跟随当前会话，默认强度 `{default_effort}`（{session_note}）",
-            f"- **可用模型**：{models_note}；完整逐角色明细可运行 `--format markdown --verbose`",
+            f"- **辅助模型（全部默认，共 {len(rows)} 项）**：跟随当前对话模型，思考深度{effort_desc}（{session_note}）",
+            f"- **可选模型**：{models_note}（回复「查看详情」或加 `--verbose` 可看逐项明细）",
         ])
 
     lines = [
-        f"默认强度 `{default_effort}` · {session_note} · 可用模型：{models_note}",
+        f"默认思考深度：{effort_desc} · {session_note} · 可选模型：{models_note}",
         "",
-        "| 角色 | 模型 / 强度 | 状态 |",
+        "| 分工 | 使用模型 / 思考深度 | 状态 |",
         "| --- | --- | --- |",
     ]
     for row, conflicts, is_override in flagged:
-        model_label = (f"继承({row['resolvedModel']})" if row["resolvedModel"] != "unknown" else "继承会话") \
+        model_label = (f"跟随当前对话（{row['resolvedModel']}）" if row["resolvedModel"] != "unknown" else "跟随当前对话") \
             if row["configuredModel"] == "inherit-parent" else row["configuredModel"]
-        effort_label = (f"session→{row['resolvedEffort']}" if row["resolvedEffort"] != "unknown" else "session") \
+        effort_label = (f"跟随对话（{row['resolvedEffort']}）" if row["resolvedEffort"] != "unknown" else "跟随当前对话") \
             if row["requestedEffort"] == "session" else row["requestedEffort"]
         if conflicts:
             status = "⚠️ " + "；".join(conflicts)
         elif "session-effort-unavailable" in row["issues"]:
-            status = "自定义覆盖（会话强度未知）" if is_override else "会话强度未知"
+            status = "已单独指定（当前思考深度未知）" if is_override else "当前思考深度未知"
         else:
-            status = "自定义覆盖"
-        values = [f"{row['purpose']}（{row['role']}）", f"{model_label} / {effort_label}", status]
+            status = "已单独指定"
+        values = [row["purpose"], f"{model_label} / {effort_label}", status]
         lines.append("| " + " | ".join(_format_cell(v) for v in values) + " |")
     rest = len(rows) - len(flagged)
     if rest:
-        lines.append(f"\n其余 {rest} 个角色默认继承当前会话（强度 `{default_effort}`）；完整明细可加 `--verbose`。")
+        lines.append(f"\n其余 {rest} 项分工默认跟随当前对话；完整明细可加 `--verbose` 查看。")
     else:
-        lines.append("\n完整 8 列明细可加 `--verbose` 查看。")
+        lines.append("\n完整技术明细可加 `--verbose` 查看。")
     return "\n".join(lines)

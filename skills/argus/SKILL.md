@@ -12,7 +12,7 @@ description: Runs PRD acceptance testing end to end or stage by stage, from revi
 - **选入口。** 按 [工作流组合](references/workflows.md) 确定入口和终点。只要用例、只执行已有用例、只探索或只写脚本，就停在对应终点。验证 Bug 修复走 [缺陷修复回归](references/regression.md)。恢复或继续旧任务先走 [引导式恢复](references/resume.md)，用户无需记住 runId。
 - **单步推进。** 创建或恢复 `runDir` 后，每完成一步运行 `python3 <本目录>/scripts/next_step.py <runDir>`，照它的 `nextCommand` 和 `readDoc` 做下一步。命令以它的输出为准，用例统一经 prd-to-cases 生成。
 - **门禁不放行就停。** 每阶段结束运行 `phase_gate.py <runDir> --phase <阶段>`，BLOCKED 时按 gaps 返工产物后重跑。同一阶段连续 3 轮仍 BLOCKED 才向用户报告缺口。返工只改产物，门禁脚本和判定规则保持原样。规则见 [阶段门禁](references/gates.md)。
-- **共享约束。** 各阶段共用的规则在 [共享契约](references/contracts.md)，用到哪条读哪节；只读边界、用户供包与缺项询问见 [文件与状态](references/contracts.md#文件与状态)。子 Agent 的任务、模型角色和提示词统一见 [角色绑定](references/agents.md)，按 [派发规则](references/scheduling.md#所有子-agent-的派发规则) 和 `dispatch.py` 派发卡调用。每阶段结束或等待用户前按 [恢复材料落盘](references/resume.md#恢复材料落盘) 存检查点。
+- **共享约束。** 各阶段共用的规则在 [共享契约](references/contracts.md)，用到哪条读哪节；只读边界、用户供包与缺项询问见 [文件与状态](references/contracts.md#文件与状态)。面向用户汇报进度、提问或交付结果时，遵循 [面向用户的表述](../setup-argus/references/interaction.md#面向用户的表述)。子 Agent 的任务、模型角色和提示词统一见 [角色绑定](references/agents.md)，按 [派发规则](references/scheduling.md#所有子-agent-的派发规则) 和 `dispatch.py` 派发卡调用。每阶段结束或等待用户前按 [恢复材料落盘](references/resume.md#恢复材料落盘) 存检查点。
 
 ## 1. 登记 run
 

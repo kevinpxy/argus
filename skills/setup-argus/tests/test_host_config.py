@@ -543,7 +543,7 @@ class MappingMarkdownTests(unittest.TestCase):
             root = Path(directory)
             code, out = self.run_markdown(root, "doctor")
             self.assertEqual(code, 0, out)
-            self.assertIn("5/5 默认继承", out)
+            self.assertIn("辅助模型（全部默认，共 5 项）", out)
             self.assertIn("`unknown`", out)
             self.assertIn("--verbose", out)
             self.assertNotIn("| --- |", out)
@@ -559,7 +559,7 @@ class MappingMarkdownTests(unittest.TestCase):
             }))
             code, out = self.run_markdown(root, "doctor", "--model-catalog", str(catalog))
             self.assertEqual(code, 0, out)
-            self.assertIn("5/5 默认继承", out)
+            self.assertIn("辅助模型（全部默认，共 5 项）", out)
             self.assertIn("gpt-5", out)
             self.assertNotIn("| --- |", out)
 
@@ -585,12 +585,12 @@ class MappingMarkdownTests(unittest.TestCase):
                 "--session-model", "gpt-5", "--session-effort", "high",
             )
             self.assertEqual(code, 0, out)
-            self.assertIn("| 角色 | 模型 / 强度 | 状态 |", out)
-            self.assertIn("script_generation", out)
-            self.assertIn("自定义覆盖", out)
-            self.assertIn("vision", out)
+            self.assertIn("| 分工 | 使用模型 / 思考深度 | 状态 |", out)
+            self.assertIn("自动化脚本生成", out)
+            self.assertIn("已单独指定", out)
+            self.assertIn("截图视觉检查", out)
             self.assertIn("不支持图片", out)
-            self.assertIn("其余 3 个角色默认继承当前会话", out)
+            self.assertIn("其余 3 项分工默认跟随当前对话", out)
 
     def test_unsupported_model_and_effort_render_reselect_warning(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -620,7 +620,7 @@ class MappingMarkdownTests(unittest.TestCase):
             self.assertEqual(code, 0, out)
             self.assertIn("需重选（模型不可用）", out)
             self.assertIn("需重选（强度不支持）", out)
-            self.assertIn("其余 3 个角色默认继承当前会话", out)
+            self.assertIn("其余 3 项分工默认跟随当前对话", out)
 
     def test_verbose_flag_renders_full_eight_column_table(self):
         with tempfile.TemporaryDirectory() as directory:
