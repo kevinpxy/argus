@@ -34,6 +34,7 @@ def main():
     p.add_argument("--session-effort", default="unknown", help="Observed current-turn effort; do not substitute a config default")
     p.add_argument("--model-catalog", type=Path, help="Nonsecret model IDs, per-model efforts/modes/capabilities discovered from this host")
     p.add_argument("--format", choices=["json", "markdown"], default="json")
+    p.add_argument("--verbose", action="store_true", help="doctor/save --format markdown: show full 8-column role table")
     p.add_argument("--project", type=Path, default=Path.cwd())
     p.add_argument("--project-id", help="Reuse an existing private project ID when the source path is unavailable")
     p.add_argument("--runtime-dir", type=Path, help="Native agent home; setup settings go in argus-model.json")
@@ -123,7 +124,7 @@ def main():
                                overrides or {}).get("roles", {})
         report.update({"defaultEffort": config["defaultEffort"], "modelMapping": model_mapping(config, session, catalog, explicit_roles),
                        "detectedModels": list(model_catalog_entries(catalog)) if catalog is not None else []})
-        print(mapping_markdown(report) if args.format == "markdown" else json.dumps(report, ensure_ascii=False, indent=2))
+        print(mapping_markdown(report, verbose=args.verbose) if args.format == "markdown" else json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     except (ValueError, TypeError, OSError) as exc:
         # Parser exception text may embed secret input; only ConfigError text is fixed and safe to show.

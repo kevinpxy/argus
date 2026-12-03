@@ -133,17 +133,89 @@ def model_mapping(config, session, catalog=None, explicit_roles=()):
     return rows
 
 
-def mapping_markdown(report):
-    lines = [f"当前宿主：{report['host']}；默认推理强度：{report['defaultEffort']}",
-             f"配置文件：{report['configPath']}",
-             f"会话最后记录：模型 {report.get('sessionEffective', {}).get('model', 'unknown')}，强度 {report.get('sessionEffective', {}).get('effort', 'unknown')}（来源：{report.get('sessionEffective', {}).get('source', 'unknown')}）",
-             "", "| 角色 | 职责 | 配置模型 | 解析后的目标模型 | 推理强度（配置 → 解析） | 执行方式 | 来源 | 待处理 |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- |"]
-    for row in report["modelMapping"]:
-        values = [row["role"], row["purpose"], row["configuredModel"], row["resolvedModel"],
-                  row["requestedEffort"] + " → " + row["resolvedEffort"], row["mode"], row["source"],
-                  ", ".join(row["issues"]) or "配置已解析；未执行验证"]
-        lines.append("| " + " | ".join(str(v).replace("|", "\\|").replace("\n", " ") for v in values) + " |")
-    lines.extend(["", "可用模型：" + (", ".join(report["detectedModels"]) or "尚未由宿主提供，不能猜测"),
-                  "推理强度按各模型已发现能力提供选项；session 无法解析时先明确选择，不假装已切换。"])
+_CONFLICT_ISSUES = {
+    "model-not-in-catalog": "需重选（模型不可用）",
+    "effort-unsupported": "需重选（强度不支持）",
+}
+_CATALOG_ISSUES = {
+    "execution-mode-unverified": "执行方式不支持",
+    "image-input-unverified": "不支持图片",
+}
+
+
+def _row_conflicts(row, has_catalog):
+    notes = [_CONFLICT_ISSUES[i] for i in row["issues"] if i in _CONFLICT_ISSUES]
+    if has_catalog and row["resolvedModel"] != "unknown":
+        notes.extend(_CATALOG_ISSUES[i] for i in row["issues"] if i in _CATALOG_ISSUES)
+    return notes
+
+
+def _format_cell(value):
+    return str(value).replace("|", "\\|").replace("\n", " ")
+
+
+def mapping_markdown(report, verbose=False):
+    session = report.get("sessionEffective", {})
+    s_model = session.get("model", "unknown")
+    s_effort = session.get("effort", "unknown")
+    detected = report.get("detectedModels") or []
+    rows = report["modelMapping"]
+    if verbose:
+        lines = [f"当前宿主：{report['host']}；默认推理强度：{report['defaultEffort']}",
+                 f"配置文件：{report['configPath']}",
+                 f"会话最后记录：模型 {s_model}，强度 {s_effort}（来源：{session.get('source', 'unknown')}）",
+                 "", "| 角色 | 职责 | 配置模型 | 解析后的目标模型 | 推理强度（配置 → 解析） | 执行方式 | 来源 | 待处理 |",
+                 "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+        for row in rows:
+            values = [row["role"], row["purpose"], row["configuredModel"], row["resolvedModel"],
+                      row["requestedEffort"] + " → " + row["resolvedEffort"], row["mode"], row["source"],
+                      ", ".join(row["issues"]) or "配置已解析；未执行验证"]
+            lines.append("| " + " | ".join(_format_cell(v) for v in values) + " |")
+        lines.extend(["", "可用模型：" + (", ".join(detected) or "尚未由宿主提供，保持 unknown"),
+                      "推理强度按各模型已发现能力提供选项；session 无法解析时先明确选择。"])
+        return "\n".join(lines)
+
+    has_catalog = bool(detected)
+    default_effort = report["defaultEffort"]
+    flagged = []
+    for row in rows:
+        conflicts = _row_conflicts(row, has_catalog)
+        is_override = (row["source"] != "skill-default"
+                       or row["configuredModel"] != "inherit-parent"
+                       or row["requestedEffort"] != default_effort)
+        if conflicts or is_override:
+            flagged.append((row, conflicts, is_override))
+
+    session_note = f"当前会话：模型 `{s_model}`，强度 `{s_effort}`"
+    models_note = ", ".join(detected) if detected else "宿主未提供"
+    if not flagged:
+        return "\n".join([
+            f"- **子 Agent 模型（{len(rows)}/{len(rows)} 默认继承）**：全部跟随当前会话，默认强度 `{default_effort}`（{session_note}）",
+            f"- **可用模型**：{models_note}；完整逐角色明细可运行 `--format markdown --verbose`",
+        ])
+
+    lines = [
+        f"默认强度 `{default_effort}` · {session_note} · 可用模型：{models_note}",
+        "",
+        "| 角色 | 模型 / 强度 | 状态 |",
+        "| --- | --- | --- |",
+    ]
+    for row, conflicts, is_override in flagged:
+        model_label = (f"继承({row['resolvedModel']})" if row["resolvedModel"] != "unknown" else "继承会话") \
+            if row["configuredModel"] == "inherit-parent" else row["configuredModel"]
+        effort_label = (f"session→{row['resolvedEffort']}" if row["resolvedEffort"] != "unknown" else "session") \
+            if row["requestedEffort"] == "session" else row["requestedEffort"]
+        if conflicts:
+            status = "⚠️ " + "；".join(conflicts)
+        elif "session-effort-unavailable" in row["issues"]:
+            status = "自定义覆盖（会话强度未知）" if is_override else "会话强度未知"
+        else:
+            status = "自定义覆盖"
+        values = [f"{row['purpose']}（{row['role']}）", f"{model_label} / {effort_label}", status]
+        lines.append("| " + " | ".join(_format_cell(v) for v in values) + " |")
+    rest = len(rows) - len(flagged)
+    if rest:
+        lines.append(f"\n其余 {rest} 个角色默认继承当前会话（强度 `{default_effort}`）；完整明细可加 `--verbose`。")
+    else:
+        lines.append("\n完整 8 列明细可加 `--verbose` 查看。")
     return "\n".join(lines)

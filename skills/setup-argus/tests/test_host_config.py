@@ -528,5 +528,109 @@ class CodexSessionTests(unittest.TestCase):
             self.assertEqual((report["sessionEffective"]["model"], report["sessionEffective"]["sources"]), ("unknown", {}))
 
 
+class MappingMarkdownTests(unittest.TestCase):
+    def run_markdown(self, root, command, *extra, host="cursor"):
+        result = subprocess.run(
+            [sys.executable, "-B", SCRIPT, command, "--host", host,
+             "--project", str(root / "project"), "--runtime-dir", str(root / "runtime"),
+             "--state-dir", str(root / "state"), "--format", "markdown", *extra],
+            capture_output=True, text=True,
+        )
+        return result.returncode, result.stdout
+
+    def test_all_default_roles_collapse_to_summary_without_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, out = self.run_markdown(root, "doctor")
+            self.assertEqual(code, 0, out)
+            self.assertIn("5/5 默认继承", out)
+            self.assertIn("`unknown`", out)
+            self.assertIn("--verbose", out)
+            self.assertNotIn("| --- |", out)
+
+    def test_unknown_session_with_catalog_stays_collapsed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({
+                "schemaVersion": 1,
+                "models": [{"id": "gpt-5", "provider": "openai", "efforts": ["low", "high"],
+                            "modes": ["delegate"], "capabilities": ["image-input"]}],
+            }))
+            code, out = self.run_markdown(root, "doctor", "--model-catalog", str(catalog))
+            self.assertEqual(code, 0, out)
+            self.assertIn("5/5 默认继承", out)
+            self.assertIn("gpt-5", out)
+            self.assertNotIn("| --- |", out)
+
+    def test_role_override_and_conflict_render_three_column_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({
+                "schemaVersion": 1,
+                "models": [
+                    {"id": "gpt-5", "provider": "openai", "efforts": ["low", "high"],
+                     "modes": ["delegate"], "capabilities": []},
+                ],
+            }))
+            overrides = json.dumps({
+                "schemaVersion": 1,
+                "roles": {
+                    "script_generation": {"mode": "delegate", "model": "gpt-5", "effort": "high"},
+                },
+            })
+            code, out = self.run_markdown(
+                root, "save", "--overrides", overrides, "--model-catalog", str(catalog),
+                "--session-model", "gpt-5", "--session-effort", "high",
+            )
+            self.assertEqual(code, 0, out)
+            self.assertIn("| 角色 | 模型 / 强度 | 状态 |", out)
+            self.assertIn("script_generation", out)
+            self.assertIn("自定义覆盖", out)
+            self.assertIn("vision", out)
+            self.assertIn("不支持图片", out)
+            self.assertIn("其余 3 个角色默认继承当前会话", out)
+
+    def test_unsupported_model_and_effort_render_reselect_warning(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            runtime = root / "runtime"
+            runtime.mkdir(parents=True)
+            (runtime / "argus-model.json").write_text(json.dumps({
+                "schemaVersion": 1,
+                "defaultEffort": "high",
+                "roles": {
+                    "case_review": {"mode": "delegate", "model": "retired-model", "effort": "high"},
+                    "db_assertion": {"mode": "delegate", "model": "gpt-5", "effort": "xhigh"},
+                },
+            }))
+            catalog = root / "catalog.json"
+            catalog.write_text(json.dumps({
+                "schemaVersion": 1,
+                "models": [
+                    {"id": "gpt-5", "provider": "openai", "efforts": ["low", "high"],
+                     "modes": ["delegate"], "capabilities": ["image-input"]},
+                ],
+            }))
+            code, out = self.run_markdown(
+                root, "doctor", "--model-catalog", str(catalog),
+                "--session-model", "gpt-5", "--session-effort", "high",
+            )
+            self.assertEqual(code, 0, out)
+            self.assertIn("需重选（模型不可用）", out)
+            self.assertIn("需重选（强度不支持）", out)
+            self.assertIn("其余 3 个角色默认继承当前会话", out)
+
+    def test_verbose_flag_renders_full_eight_column_table(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            code, out = self.run_markdown(root, "doctor", "--verbose")
+            self.assertEqual(code, 0, out)
+            self.assertIn("| 角色 | 职责 | 配置模型 | 解析后的目标模型 | 推理强度（配置 → 解析） | 执行方式 | 来源 | 待处理 |", out)
+            for role in ("case_review", "page_exploration", "script_generation", "db_assertion", "vision"):
+                self.assertIn(f"| {role} |", out)
+
+
 if __name__ == "__main__":
     unittest.main()

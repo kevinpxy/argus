@@ -15,7 +15,7 @@
 }
 ```
 
-当前映射用 `host_config.py doctor --format markdown` 生成，表中无法观察的值写 unknown，已不受支持的旧选择标「需重选」。会话的实际模型与强度只来自本轮元信息：Codex 由脚本读取会话记录的最后值并标明，显式传入的 `--session-model`/`--session-effort` 优先。
+当前映射以 `host_config.py doctor --format markdown` 为准（加 `--verbose` 看完整明细），无法观察的值为 unknown、不受支持项标「需重选」。会话的实际模型与强度只来自本轮元信息：Codex 由脚本读取会话记录的最后值并标明，显式传入的 `--session-model`/`--session-effort` 优先。
 
 ## 自定义映射
 
