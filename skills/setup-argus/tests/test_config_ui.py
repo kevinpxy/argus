@@ -200,6 +200,51 @@ class ConfigUiTests(unittest.TestCase):
         for retired in ("secPrefs", "secPerf", "secSec", "caseFormat\"", "parallel"):
             self.assertNotIn(retired, html)
 
+    def test_config_ui_page_clears_device_hint_when_target_removed(self):
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn("function clearDeviceHint()", html)
+        self.assertRegex(html, r"div\.remove\(\);\s*clearDeviceHint\(\);")
+        self.assertIn("if (!div.isConnected) return;", html)
+
+    def test_probe_devices_filters_network_ios_and_deduplicates_entries(self):
+        adb_out = (
+            "List of devices attached\n"
+            "LNVKPNTWTG6TBMJJ       device usb:2-1 model:PKB110\n"
+            "LNVKPNTWTG6TBMJJ       device usb:2-1 model:PKB110\n"
+            "OFFLINE123             offline\n"
+        )
+        ios_out = json.dumps({
+            "deviceList": [
+                {"Udid": "00008120-00025C520247C01E", "ConnectionType": "Network"},
+                {"Udid": "00008120-USB-CONNECTED", "ConnectionType": "USB"},
+                {"Udid": "00008120-USB-CONNECTED", "ConnectionType": "USB"},
+                {"Udid": "  ", "ConnectionType": "USB"},
+            ]
+        })
+
+        seen_cmds = []
+
+        def fake_run(cmd, **_kwargs):
+            seen_cmds.append(cmd)
+            stdout = adb_out if cmd[0] == "adb" else ios_out
+            return mock.Mock(stdout=stdout, stderr="", returncode=0)
+
+        with mock.patch.object(config_ui.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+            with mock.patch.object(config_ui.subprocess, "run", side_effect=fake_run):
+                devices = config_ui.probe_devices()
+
+        self.assertIn(["ios", "list", "--details"], seen_cmds)
+        self.assertEqual(devices, [
+            {"platform": "android", "deviceId": "LNVKPNTWTG6TBMJJ"},
+            {"platform": "ios", "deviceId": "00008120-USB-CONNECTED"},
+        ])
+
+    def test_config_ui_page_auto_fills_all_detected_devices(self):
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn("function applyDetectedDevices(triggerRow, devices)", html)
+        self.assertIn("已全部填入", html)
+        self.assertNotIn("已填第一台", html)
+
     def test_state_exposes_local_project_dir_xmind_default_and_pick_file_endpoint(self):
         app = config_ui.WebFormApp(
             self.project, "claude", "execute", "mobile",

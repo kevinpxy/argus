@@ -1140,6 +1140,47 @@ function addRole(role, acc) {
   $("webRoles").appendChild(div);
 }
 
+function clearDeviceHint() {
+  const hint = $("deviceHint");
+  hint.className = "hint hint-inline";
+  hint.textContent = "";
+}
+
+function applyDetectedDevices(triggerRow, devices) {
+  const rows = [...$("mobileTargets").children];
+  const existingKeys = new Set();
+  for (const row of rows) {
+    const id = row.querySelector('[data-k=deviceId]').value.trim();
+    if (id) existingKeys.add(`${row.querySelector('[data-k=platform]').value}:${id}`);
+  }
+  const missing = [];
+  for (const d of devices) {
+    const key = `${d.platform}:${d.deviceId}`;
+    if (!existingKeys.has(key)) {
+      existingKeys.add(key);
+      missing.push(d);
+    }
+  }
+  const emptyRows = rows.filter((row) => !row.querySelector('[data-k=deviceId]').value.trim());
+  const triggerIdx = emptyRows.indexOf(triggerRow);
+  if (triggerIdx > 0) {
+    emptyRows.splice(triggerIdx, 1);
+    emptyRows.unshift(triggerRow);
+  }
+  let filled = 0;
+  for (const d of missing) {
+    const slot = emptyRows.shift();
+    if (slot) {
+      slot.querySelector('[data-k=platform]').value = d.platform;
+      slot.querySelector('[data-k=deviceId]').value = d.deviceId;
+    } else {
+      addTarget(d);
+    }
+    filled++;
+  }
+  return filled;
+}
+
 function addTarget(t) {
   t = t || { platform: "android" };
   const div = document.createElement("div");
@@ -1163,7 +1204,10 @@ function addTarget(t) {
     div.querySelector(`[data-k=${k}]`).value = t[k] || (k === "platform" ? "android" : "");
   }
   div.querySelector('[data-act=pick]').onclick = (e) => pickFile("app", div.querySelector('[data-k=appPath]'), e.currentTarget);
-  div.querySelector('[data-act=remove]').onclick = () => div.remove();
+  div.querySelector('[data-act=remove]').onclick = () => {
+    div.remove();
+    clearDeviceHint();
+  };
   div.querySelector('[data-act=detect]').onclick = async (e) => {
     const btn = e.currentTarget;
     const prev = btn.textContent;
@@ -1171,12 +1215,20 @@ function addTarget(t) {
     btn.textContent = "识别中…";
     try {
       const { devices } = await api("/api/probe", { kind: "devices" });
+      if (!div.isConnected) return;
       const hint = $("deviceHint");
       if (devices.length) {
-        div.querySelector('[data-k=platform]').value = devices[0].platform;
-        div.querySelector('[data-k=deviceId]').value = devices[0].deviceId;
+        const filled = applyDetectedDevices(div, devices);
         hint.className = "hint hint-inline ok";
-        hint.textContent = devices.length > 1 ? `发现 ${devices.length} 台设备，已填第一台` : `已填入设备 ${devices[0].deviceId}`;
+        if (devices.length === 1) {
+          hint.textContent = filled ? `已填入设备 ${devices[0].deviceId}` : `设备 ${devices[0].deviceId} 已在列表中`;
+        } else if (filled === devices.length) {
+          hint.textContent = `发现 ${devices.length} 台设备，已全部填入`;
+        } else if (filled > 0) {
+          hint.textContent = `发现 ${devices.length} 台设备，已补充填入 ${filled} 台`;
+        } else {
+          hint.textContent = `发现 ${devices.length} 台设备，均已在列表中`;
+        }
       } else {
         hint.className = "hint hint-inline warn";
         hint.textContent = "未发现已连接设备，请检查 adb / go-ios";

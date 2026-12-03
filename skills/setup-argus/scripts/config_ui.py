@@ -271,23 +271,38 @@ def probe_url(url: str) -> dict:
 
 def probe_devices() -> list[dict]:
     devices: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(platform: str, device_id: str) -> None:
+        device_id = device_id.strip()
+        key = (platform, device_id)
+        if device_id and key not in seen:
+            seen.add(key)
+            devices.append({"platform": platform, "deviceId": device_id})
+
     if shutil.which("adb"):
         try:
             out = subprocess.run(["adb", "devices", "-l"], capture_output=True, text=True, timeout=5)
             for line in out.stdout.splitlines()[1:]:
                 parts = line.split()
                 if len(parts) >= 2 and parts[1] == "device":
-                    devices.append({"platform": "android", "deviceId": parts[0]})
+                    add("android", parts[0])
         except (OSError, subprocess.SubprocessError):
             pass
     if shutil.which("ios"):
         try:
-            out = subprocess.run(["ios", "list"], capture_output=True, text=True, timeout=5)
+            out = subprocess.run(["ios", "list", "--details"], capture_output=True, text=True, timeout=5)
             try:
                 parsed = json.loads(out.stdout)
-                for udid in (parsed.get("deviceList") or []):
-                    if isinstance(udid, str) and udid.strip():
-                        devices.append({"platform": "ios", "deviceId": udid.strip()})
+                for item in (parsed.get("deviceList") or []):
+                    if isinstance(item, dict):
+                        conn = str(item.get("ConnectionType") or "").strip().lower()
+                        if conn and conn != "usb":
+                            continue
+                        udid = str(item.get("Udid") or item.get("udid") or "")
+                        add("ios", udid)
+                    elif isinstance(item, str):
+                        add("ios", item)
             except ValueError:
                 pass
         except (OSError, subprocess.SubprocessError):
