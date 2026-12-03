@@ -308,31 +308,6 @@ class InteractionReviewGateTest(unittest.TestCase):
         self.review["evidenceRefs"][0] = str(screenshot.relative_to(self.run))
         self.assertEqual(self.review_gaps(), [])
 
-    def test_online_delivery_matches_confirmed_finding_to_its_readback_row(self):
-        fingerprint = "c" * 64
-        self.review.update(status="findings", findings=[{
-            "status": "confirmed", "observation": "取消修改仍保存内容",
-            "evidenceRefs": self.media[:1], "bugFingerprint": fingerprint}])
-        self.assertEqual(self.review_gaps(), [])
-        write(self.run / "manifest.json", {"runId": "r1"})
-        write(self.run / "results.json", [{"caseId": t["caseId"], "status": t["outcome"],
-                                          "attempts": [{"resultHash": phase_gate.digest(t)}]} for t in self.tests])
-        write(self.run / "argus-model.json", {"runId": "r1", "config": {"delivery": {"mode": "online"}}})
-        for stored in ("d" * 64, fingerprint):
-            receipt = {"schemaVersion": 1, "runId": "r1", "status": "ONLINE_COMPLETED", "bugCount": 1}
-            for table, row in (("bugTable", {"recordId": "bug1", "fingerprint": stored, "values": {"标题": "取消"}}),
-                               ("runTable", {"recordId": "run1", "runId": "r1", "values": {"测试bug数": 1}})):
-                ref = f"evidence/{table}.json"
-                write(self.run / ref, {"runId": "r1", "rows": [row]})
-                receipt[table] = {"url": "https://example.test/table", "readbackRef": ref,
-                                  "readbackHash": phase_gate.file_hash(self.run / ref)}
-            write(self.run / "publish.json", receipt)
-            result = gaps(self.run, "delivery")
-            if stored == fingerprint:
-                self.assertEqual(result, [])
-            else:
-                self.assertIn("未纳入本 run 缺陷交付", " ".join(result))
-
     def test_confirmed_findings_reach_delivery_and_pending_remains_visible(self):
         confirmed = {"status": "confirmed", "observation": "操作后内容丢失",
                      "evidenceRefs": self.media[:1], "bugFingerprint": "b" * 64}

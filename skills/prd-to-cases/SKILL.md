@@ -82,17 +82,17 @@ description: "Turns a PRD into human-review test cases (Excel, XMind or CSV) in 
 格式按顺序取第一个可用的：
 
 1. 用户本次请求点名的格式。
-2. 由 argus 调用时取 ensure-run 报告的 `effective.caseFormat`（项目级保存，见 [问答顺序](../setup-argus/references/interaction.md#问答顺序)）。
+2. 由 argus 调用时取 ensure-run 报告的 `effective.caseFormat`（项目级保存，见 [结构与保存](../setup-argus/references/config.md#结构与保存)）。
 3. 修订、重新评审或补充用例时，同一功能已交付过评审表：省略 `--format`，render 沿用出表目录已有的格式。原文件不在当前出表目录时，沿用对话里上次交付的格式，或把 `--out` 指回原出表目录。
-4. 首次单独使用：优先经 `host_config.py preflight --stage cases` 复用当前项目已保存的 `caseFormat`；仍未设置时，出表前按 [工具选择](../setup-argus/references/interaction.md#工具选择) 用宿主的选择工具问一次并经 `ensure-run --stage cases --config-only --answers '{"case_format": "..."}'` 持久化，三选一：
+4. 首次单独使用：取 `host_config.py ensure-run --stage cases --config-only` 报告的 `effective.caseFormat`，未保存时为默认 `xmind`，不提问。可选格式：
 
 | 选项 | `--format` | 产出「功能名称用例(V版本).<扩展名>」 |
 | --- | --- | --- |
-| Excel（推荐） | `xlsx` | 用例主表、待确认事项与本轮不测，隐藏编号与条款列供回表追溯 |
-| XMind | `xmind` | 场景 → 用例 → 前置/步骤/预期（附待确认与本轮不测），编号与条款为标签；本轮不测展示条款、不测内容与原因 |
+| XMind（默认） | `xmind` | 场景 → 用例 → 前置/步骤/预期（附待确认与本轮不测），编号与条款为标签；本轮不测展示条款、不测内容与原因 |
+| Excel | `xlsx` | 用例主表、待确认事项与本轮不测，隐藏编号与条款列供回表追溯 |
 | CSV | `csv` | 与 Excel 用例主表同列，便于导入用例管理平台 |
 
-用户不在或要求直接生成时用 `xlsx`。
+用户不在或要求直接生成时用 `xmind`。
 
 ```bash
 python3 <本目录>/scripts/cases_tool.py render <cases.json> [--format <xlsx|xmind|csv>]

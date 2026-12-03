@@ -8,18 +8,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from config_schema import ConfigError, ROLE_PURPOSES, agent_settings, initial_config, runtime_overrides
 from discovery import model_mapping
-from ensure_run import INHERIT_ROLES, SETTINGS
 from workspace import configure
 
 
 class AgentRoleTests(unittest.TestCase):
-    def test_defaults_discovery_and_single_question_share_task_roles(self):
+    def test_defaults_and_discovery_share_task_roles(self):
         expected = {"case_review": "独立用例评审", "page_exploration": "页面探针与地图",
                     "script_generation": "自动化脚本生成", "db_assertion": "数据库断言核验",
                     "vision": "截图视觉检查"}
         self.assertEqual(list(ROLE_PURPOSES.items()), list(expected.items()))
         config = initial_config()
-        self.assertEqual(config["roles"], INHERIT_ROLES)
         self.assertEqual(list(config["roles"]), list(expected))
         for role, binding in config["roles"].items():
             self.assertEqual(binding["mode"], "delegate")
@@ -28,12 +26,6 @@ class AgentRoleTests(unittest.TestCase):
         rows = model_mapping(config, {"model": "host-model", "effort": "high"})
         self.assertEqual([(row["role"], row["purpose"]) for row in rows], list(expected.items()))
         self.assertTrue(all(row["resolvedModel"] == "host-model" for row in rows))
-        questions = [setting for setting in SETTINGS if setting["id"] == "model_mapping"]
-        self.assertEqual(len(questions), 1)
-        inherit = questions[0]["options"][0]
-        self.assertEqual(inherit["patch"]["roles"], config["roles"])
-        for purpose in expected.values():
-            self.assertIn(purpose, inherit["description"])
 
     def test_saved_legacy_roles_migrate_without_overwriting_explicit_roles(self):
         binding = lambda model: {"mode": "delegate", "model": model, "effort": "high"}
@@ -42,7 +34,7 @@ class AgentRoleTests(unittest.TestCase):
             "exploration": binding("explored"), "bug_analysis": {"mode": "api"},
             "case_generation": binding("removed-writer"), "code_exploration": binding("removed-explorer"),
             "script_generation": binding("explicit"), "vision": binding("visual")},
-            "execution": {"workers": 2},
+            "execution": {"generationConcurrency": 2},
             "projects": {"app": {"schemaVersion": 1, "caseFormat": "csv"}}}
         original = copy.deepcopy(saved)
         migrated = agent_settings(saved)

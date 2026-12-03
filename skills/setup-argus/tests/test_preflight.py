@@ -26,24 +26,22 @@ class PreflightTests(unittest.TestCase):
         res = subprocess.run(cmd, capture_output=True, text=True)
         return res.returncode, json.loads(res.stdout)
 
-    def test_preflight_is_read_only_and_prefers_ask_user_for_lightweight_cases_stage(self):
+    def test_preflight_is_read_only_and_cases_stage_needs_no_input(self):
         code, report = self.run_cli("preflight", "--stage", "cases")
         self.assertEqual(code, 0, report)
-        self.assertEqual(report["status"], "NEEDS_INPUT")
-        self.assertEqual(report["recommendedAction"]["mode"], "ask-user")
-        self.assertEqual(report["settings"]["allMissingIds"], ["model_mapping", "case_format"])
+        self.assertEqual(report["status"], "READY")
+        self.assertEqual(report["recommendedAction"]["mode"], "ready")
+        self.assertNotIn("settings", report)
         self.assertFalse(self.runtime_dir.exists())
         self.assertFalse(self.state_dir.exists())
 
     def test_preflight_recommends_web_form_for_execute_web_with_missing_private_file(self):
-        code, report = self.run_cli("preflight", "--stage", "execute", "--platform", "web",
-                                    "--detected-channels", "")
+        code, report = self.run_cli("preflight", "--stage", "execute", "--platform", "web")
         self.assertEqual(code, 0, report)
         self.assertEqual(report["status"], "NEEDS_INPUT")
         self.assertEqual(report["recommendedAction"]["mode"], "web-form")
-        self.assertGreaterEqual(report["summary"]["missingSettingsCount"], 3)
         self.assertEqual(report["summary"]["incompletePrivateFilesCount"], 1)
-        self.assertEqual(report["detectedCapabilities"]["onlineBugChannels"], [])
+        self.assertNotIn("detectedCapabilities", report)
         self.assertIn("web-form", report["recommendedAction"]["webFormCommand"])
         self.assertIn("wizard", report["recommendedAction"]["wizardCommand"])
         self.assertNotIn("--project-id", report["recommendedAction"]["webFormCommand"])
@@ -55,8 +53,7 @@ class PreflightTests(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
         import config_ui
 
-        code, report = self.run_cli("preflight", "--stage", "execute", "--platform", "web",
-                                    "--detected-channels", "")
+        code, report = self.run_cli("preflight", "--stage", "execute", "--platform", "web")
         self.assertEqual(code, 0, report)
         self.assertFalse(self.state_dir.exists())
 
@@ -71,13 +68,11 @@ class PreflightTests(unittest.TestCase):
         p.add_argument("--project-id")
         p.add_argument("--runtime-dir", type=Path)
         p.add_argument("--state-dir", type=Path)
-        p.add_argument("--skills", default="")
         parsed = p.parse_args(cli_args)
-        skills = tuple(s.strip() for s in parsed.skills.split(",") if s.strip())
 
         app = config_ui.WebFormApp(
             parsed.project, parsed.host, parsed.stage, parsed.platform,
-            parsed.runtime_dir, parsed.state_dir, parsed.project_id, skills,
+            parsed.runtime_dir, parsed.state_dir, parsed.project_id,
         )
         status, _, body, _ = app.handle("GET", f"/api/state?token={app.token}", {})
         self.assertEqual(status, 200, body.decode("utf-8"))
@@ -85,20 +80,8 @@ class PreflightTests(unittest.TestCase):
         self.assertEqual(state["projectId"], report["projectId"])
         self.assertTrue(state["sections"]["web"])
 
-    def test_preflight_reports_performance_and_security_private_authorizations(self):
-        code, report = self.run_cli("preflight", "--stage", "execute", "--platform", "api",
-                                    "--skills", "performance,security")
-        self.assertEqual(code, 0, report)
-        files = {f["file"]: f for f in report["privateFiles"]}
-        self.assertIn("performance-private.json", files)
-        self.assertIn("nonProductionConfirmed", files["performance-private.json"]["missingFields"])
-        self.assertIn("security-private.json", files)
-        self.assertIn("allowedHosts", files["security-private.json"]["missingFields"])
-        self.assertEqual(report["recommendedAction"]["mode"], "web-form")
-
-    def test_preflight_returns_ready_when_settings_and_private_files_are_complete(self):
-        code, _ = self.run_cli("ensure-run", "--stage", "cases", "--config-only",
-                               "--answers", '{"model_mapping": "inherit", "case_format": "xlsx"}')
+    def test_preflight_points_web_form_at_existing_project(self):
+        code, _ = self.run_cli("ensure-run", "--stage", "cases", "--config-only")
         self.assertEqual(code, 0)
         code, report = self.run_cli("preflight", "--stage", "cases")
         self.assertEqual((code, report["status"]), (0, "READY"))

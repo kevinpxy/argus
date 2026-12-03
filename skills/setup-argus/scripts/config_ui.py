@@ -20,15 +20,21 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bug_questions import format_choice, is_url
-from config_schema import CASE_FORMATS, ConfigError, ROLE_PURPOSES, agent_settings, load_json
-from discovery import detect_bug_channels
-from ensure_run import (INHERIT_ROLES, STAGES, build_config_ui, private_files)
-from layout import can_hold_view
+from config_schema import ConfigError
+from ensure_run import STAGES, build_config_ui, private_files
 from workspace import HOSTS, configure, workspace_paths
 
 PAGE_FILE = Path(__file__).resolve().with_name("config_ui_page.html")
-SKILLS_ALLOWED = ("web", "mobile", "mysql", "performance", "security", "bug", "cases")
+
+
+def is_url(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        parsed = urlsplit(value)
+        return parsed.scheme in {"https", "http"} and bool(parsed.hostname) and not parsed.username and not parsed.password
+    except ValueError:
+        return False
 
 
 def _write_private_atomic(path: Path, data: dict) -> None:
@@ -93,32 +99,23 @@ def _merge_accounts(submitted: dict, existing: dict) -> dict:
     return result
 
 
-def sections_for(stage: str, platform: str | None, skills: tuple[str, ...]) -> dict[str, bool]:
-    skill_set = set(skills)
+def sections_for(stage: str, platform: str | None) -> dict[str, bool]:
     return {
-        "web": platform in {"web", "both"} or "web" in skill_set,
-        "mobile": platform in {"mobile", "both"} or "mobile" in skill_set,
-        "mysql": stage == "execute" or "mysql" in skill_set,
-        "performance": "performance" in skill_set,
-        "security": "security" in skill_set,
+        "web": platform in {"web", "both"},
+        "mobile": platform in {"mobile", "both"},
+        "mysql": stage == "execute",
     }
 
 
 def load_form_state(project: Path, host: str, stage: str, platform: str | None,
                     runtime_dir: Path | None = None, state_dir: Path | None = None,
-                    project_id: str | None = None, skills: tuple[str, ...] = (),
-                    available_channels=None) -> dict:
+                    project_id: str | None = None) -> dict:
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)
     if paths["configPath"] is None:
         raise ConfigError("select a runtime before initializing")
     pid = paths["projectId"]
-    saved = agent_settings(load_json(paths["configPath"]))
-    runtime = {k: v for k, v in saved.items() if k != "projects"}
-    proj = saved["projects"].get(pid, {})
-    execution = {**runtime.get("execution", {}), **proj.get("execution", {})}
-    delivery = proj.get("delivery", {})
-    pub = proj.get("bugPublisher", {})
-    secs = sections_for(stage, platform, skills)
+    config = configure(project, host, runtime_dir, state_dir=state_dir, project_id=pid)[0]
+    secs = sections_for(stage, platform)
     pdir = paths["projectDir"]
 
     priv: dict = {}
@@ -150,13 +147,6 @@ def load_form_state(project: Path, host: str, stage: str, platform: str | None,
             "hasPassword": bool(raw.get("password")),
             "tls": raw.get("tls") if isinstance(raw.get("tls"), dict) else {"enabled": True, "caFile": ""},
         }
-    if secs["performance"]:
-        exists, raw = _read_private_raw(pdir / "performance-private.json")
-        priv["performance"] = {"_exists": exists, **raw}
-    if secs["security"]:
-        exists, raw = _read_private_raw(pdir / "security-private.json")
-        priv["security"] = {"_exists": exists, **raw}
-
     return {
         "schemaVersion": 1,
         "host": host,
@@ -164,28 +154,10 @@ def load_form_state(project: Path, host: str, stage: str, platform: str | None,
         "platform": platform,
         "projectId": pid,
         "projectDir": str(pdir),
-        "projectViewDir": str(project / ".argus"),
-        "canHoldView": can_hold_view(project),
-        "rolePurposes": ROLE_PURPOSES,
-        "detectedChannels": detect_bug_channels(available_channels),
         "sections": secs,
-        "prefs": {
-            "viewInProject": proj.get("viewInProject", True),
-            "caseFormat": proj.get("caseFormat", "xmind"),
-            "requireHumanCaseReview": execution.get("requireHumanCaseReview", True),
-            "parallelEnabled": execution.get("parallelEnabled", False),
-            "defaultEffort": runtime.get("defaultEffort", "session"),
-            "roles": runtime.get("roles", INHERIT_ROLES),
-            "deliveryMode": delivery.get("mode"),
-            "onFailure": delivery.get("onFailure", "ask"),
-            "localFormat": pub.get("localFormat", "xlsx"),
-            "onlineProvider": pub.get("provider") if pub.get("provider") in {"feishu", "wecom"} else None,
-            "tableAction": pub.get("tableAction", "create"),
-            "targetUrl": pub.get("targetUrl", ""),
-            "tableName": pub.get("tableName", ""),
-            "summaryLocation": pub.get("summaryLocation", "same_document"),
-            "summaryUrl": pub.get("summaryUrl", ""),
-            "evidencePolicy": pub.get("evidencePolicy", "attachments"),
+        "defaults": {
+            "caseFormat": config["caseFormat"],
+            "requireHumanCaseReview": config["execution"].get("requireHumanCaseReview", True),
         },
         "privateData": priv,
     }
@@ -193,8 +165,8 @@ def load_form_state(project: Path, host: str, stage: str, platform: str | None,
 
 def apply_submission(project: Path, host: str, stage: str, platform: str | None, payload: dict,
                      runtime_dir: Path | None = None, state_dir: Path | None = None,
-                     project_id: str | None = None, skills: tuple[str, ...] = ()) -> dict:
-    """Validate and atomically save preferences + private files; returns sanitized receipt."""
+                     project_id: str | None = None) -> dict:
+    """Validate and atomically save private test-target files; returns sanitized receipt."""
     if not isinstance(payload, dict):
         raise ConfigError("invalid submission payload")
     paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)
@@ -202,91 +174,7 @@ def apply_submission(project: Path, host: str, stage: str, platform: str | None,
         raise ConfigError("select a runtime before initializing")
     pid = paths["projectId"]
     pdir = paths["projectDir"]
-    updated_config = False
     updated_private: list[str] = []
-
-    prefs = payload.get("prefs")
-    if isinstance(prefs, dict):
-        runtime_patch: dict = {"schemaVersion": 1}
-        project_patch: dict = {"schemaVersion": 1, "execution": {}}
-        if can_hold_view(project) and "viewInProject" in prefs:
-            project_patch["viewInProject"] = bool(prefs["viewInProject"])
-        if "caseFormat" in prefs:
-            fmt = prefs["caseFormat"]
-            if fmt not in CASE_FORMATS:
-                raise ConfigError("caseFormat must be one of xlsx, xmind, csv")
-            project_patch["caseFormat"] = fmt
-        if "requireHumanCaseReview" in prefs:
-            project_patch["execution"]["requireHumanCaseReview"] = bool(prefs["requireHumanCaseReview"])
-        if "parallelEnabled" in prefs:
-            project_patch["execution"]["parallelEnabled"] = bool(prefs["parallelEnabled"])
-        if not project_patch["execution"]:
-            project_patch.pop("execution")
-
-        model_mode = prefs.get("modelMode", "inherit")
-        if model_mode == "inherit":
-            runtime_patch["defaultEffort"] = "session"
-            runtime_patch["roles"] = INHERIT_ROLES
-        elif model_mode == "custom":
-            runtime_patch["defaultEffort"] = str(prefs.get("defaultEffort") or "session").strip()
-            raw_roles = prefs.get("roles") or {}
-            built_roles = {}
-            for role in ROLE_PURPOSES:
-                entry = raw_roles.get(role) if isinstance(raw_roles.get(role), dict) else {}
-                binding = {"mode": "delegate", "model": str(entry.get("model") or "inherit-parent").strip() or "inherit-parent"}
-                if entry.get("effort"):
-                    binding["effort"] = str(entry["effort"]).strip()
-                if role == "vision":
-                    binding["requires"] = ["image-input"]
-                built_roles[role] = binding
-            runtime_patch["roles"] = built_roles
-
-        d_mode = prefs.get("deliveryMode")
-        if d_mode in {"local", "online", "both"}:
-            on_fail = prefs.get("onFailure") or "ask"
-            project_patch["delivery"] = {"mode": d_mode, "requiresReadback": True, "onFailure": on_fail}
-            if d_mode == "local":
-                lfmt = prefs.get("localFormat") or "xlsx"
-                if lfmt not in ("xlsx", "csv"):
-                    raise ConfigError("bugPublisher.localFormat must be one of xlsx, csv")
-                project_patch["bugPublisher"] = {
-                    "provider": "local", "method": "local", "tableAction": "create",
-                    "enabled": True, **format_choice(lfmt),
-                }
-            else:
-                provider = prefs.get("onlineProvider") or "feishu"
-                if provider not in {"feishu", "wecom"}:
-                    raise ConfigError("invalid onlineProvider")
-                action = prefs.get("tableAction") or "create"
-                if action not in {"create", "existing", "import"}:
-                    raise ConfigError("invalid tableAction")
-                pub: dict = {"provider": provider, "method": "cli", "enabled": True, "tableAction": action}
-                if action == "existing":
-                    turl = str(prefs.get("targetUrl") or "").strip()
-                    if not is_url(turl):
-                        raise ConfigError("现有表格链接无效或包含凭据")
-                    pub["targetUrl"] = turl
-                else:
-                    pub["tableName"] = str(prefs.get("tableName") or "").strip() or f"{pid} Bug 记录"
-                sum_loc = prefs.get("summaryLocation") or "same_document"
-                pub["summaryLocation"] = sum_loc
-                if sum_loc == "separate":
-                    surl = str(prefs.get("summaryUrl") or "").strip()
-                    if not is_url(surl):
-                        raise ConfigError("独立汇总表链接无效或包含凭据")
-                    pub["summaryUrl"] = surl
-                pub["evidencePolicy"] = prefs.get("evidencePolicy") or "attachments"
-                if d_mode == "both" or action == "import" or on_fail == "local":
-                    lfmt = prefs.get("localFormat") or "xlsx"
-                    if lfmt not in ("xlsx", "csv"):
-                        raise ConfigError("bugPublisher.localFormat must be one of xlsx, csv")
-                    pub.update(format_choice(lfmt))
-                project_patch["bugPublisher"] = pub
-
-        configure(project, host, runtime_dir, runtime_patch, save=True,
-                  state_dir=state_dir, project_overrides=project_patch, project_id=pid)
-        (pdir / "setup-answers.json").unlink(missing_ok=True)
-        updated_config = True
 
     priv = payload.get("privateData") or {}
     if isinstance(priv, dict):
@@ -357,48 +245,12 @@ def apply_submission(project: Path, host: str, stage: str, platform: str | None,
             _write_private_atomic(pdir / "mysql-private.json", merged)
             updated_private.append("mysql-private.json")
 
-        if "performance" in priv and isinstance(priv["performance"], dict):
-            pf = priv["performance"]
-            host_url = str(pf.get("targetHost") or "").strip()
-            if host_url and not is_url(host_url):
-                raise ConfigError("性能测试 targetHost 无效或包含凭据")
-            slo = pf.get("slo") if isinstance(pf.get("slo"), dict) else {}
-            data = {
-                "schemaVersion": 1,
-                "targetHost": host_url,
-                "nonProductionConfirmed": bool(pf.get("nonProductionConfirmed")),
-                "maxVUs": int(pf.get("maxVUs") or 0),
-                "maxDuration": str(pf.get("maxDuration") or "").strip(),
-                "window": str(pf.get("window") or "").strip(),
-                "slo": {"p95Ms": slo.get("p95Ms"), "errorRateMax": slo.get("errorRateMax")},
-            }
-            _write_private_atomic(pdir / "performance-private.json", data)
-            updated_private.append("performance-private.json")
-
-        if "security" in priv and isinstance(priv["security"], dict):
-            sc = priv["security"]
-            scan_mode = sc.get("scanMode") or "passive"
-            if scan_mode not in {"passive", "active"}:
-                raise ConfigError("安全扫描模式必须为 passive 或 active")
-            data = {
-                "schemaVersion": 1,
-                "allowedHosts": [str(h).strip() for h in (sc.get("allowedHosts") or []) if str(h).strip()],
-                "excludePaths": [str(p).strip() for p in (sc.get("excludePaths") or []) if str(p).strip()],
-                "scanMode": scan_mode,
-                "activeScanAuthorized": bool(sc.get("activeScanAuthorized")),
-                "validWindow": str(sc.get("validWindow") or "").strip(),
-                "maxRequestsPerSecond": max(1, int(sc.get("maxRequestsPerSecond") or 5)),
-            }
-            _write_private_atomic(pdir / "security-private.json", data)
-            updated_private.append("security-private.json")
-
-    status_files = private_files(pdir, stage, platform, create_templates=False, skills=skills)
+    status_files = private_files(pdir, stage, platform, create_templates=False)
     return {
         "schemaVersion": 1,
         "status": "SAVED",
         "projectId": pid,
         "projectDir": str(pdir),
-        "updatedConfig": updated_config,
         "updatedPrivateFiles": updated_private,
         "privateFiles": status_files,
     }
@@ -527,8 +379,7 @@ class WebFormApp:
 
     def __init__(self, project: Path, host: str, stage: str, platform: str | None,
                  runtime_dir: Path | None = None, state_dir: Path | None = None,
-                 project_id: str | None = None, skills: tuple[str, ...] = (),
-                 available_channels=None, port: int = 0):
+                 project_id: str | None = None, port: int = 0):
         self.project = project
         self.host = host
         self.stage = stage
@@ -536,8 +387,6 @@ class WebFormApp:
         self.runtime_dir = runtime_dir
         self.state_dir = state_dir
         self.project_id = project_id
-        self.skills = skills
-        self.available_channels = available_channels
         self.port = port
         self.token = secrets.token_urlsafe(32)
         self.html_bytes = PAGE_FILE.read_bytes()
@@ -583,8 +432,7 @@ class WebFormApp:
             if parsed.path == "/api/state":
                 try:
                     state = load_form_state(self.project, self.host, self.stage, self.platform,
-                                            self.runtime_dir, self.state_dir, self.project_id,
-                                            self.skills, self.available_channels)
+                                            self.runtime_dir, self.state_dir, self.project_id)
                     return (*self._json_response(200, state), False)
                 except ConfigError as exc:
                     return (*self._json_response(400, {"error": str(exc)}), False)
@@ -615,7 +463,7 @@ class WebFormApp:
             if parsed.path == "/api/save":
                 try:
                     receipt = apply_submission(self.project, self.host, self.stage, self.platform, body,
-                                               self.runtime_dir, self.state_dir, self.project_id, self.skills)
+                                               self.runtime_dir, self.state_dir, self.project_id)
                     receipt["mode"] = "web-form"
                     self.receipt = receipt
                     self.done.set()
@@ -634,10 +482,9 @@ class WebFormApp:
 
 def create_web_server(project: Path, host: str, stage: str, platform: str | None,
                       runtime_dir: Path | None = None, state_dir: Path | None = None,
-                      project_id: str | None = None, skills: tuple[str, ...] = (),
-                      port: int = 0, available_channels=None):
+                      project_id: str | None = None, port: int = 0):
     """Create a one-shot loopback-only HTTP server with CSRF token. Caller starts serve_forever()."""
-    app = WebFormApp(project, host, stage, platform, runtime_dir, state_dir, project_id, skills, available_channels)
+    app = WebFormApp(project, host, stage, platform, runtime_dir, state_dir, project_id)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format, *args):
@@ -675,11 +522,10 @@ def _can_open_browser() -> bool:
 
 def run_wizard(project: Path, host: str, stage: str, platform: str | None,
                runtime_dir: Path | None = None, state_dir: Path | None = None,
-               project_id: str | None = None, skills: tuple[str, ...] = (),
+               project_id: str | None = None,
                input_fn=input, getpass_fn=getpass.getpass, out_stream=sys.stderr) -> dict:
     """Interactive terminal wizard using getpass for passwords; prints zero secrets to stdout."""
-    state = load_form_state(project, host, stage, platform, runtime_dir, state_dir, project_id, skills)
-    prefs = state["prefs"]
+    state = load_form_state(project, host, stage, platform, runtime_dir, state_dir, project_id)
     secs = state["sections"]
 
     def ask(prompt: str, default: str = "") -> str:
@@ -703,40 +549,6 @@ def run_wizard(project: Path, host: str, stage: str, platform: str | None,
         return val, False
 
     print(f"\n=== Argus 终端配置向导（项目：{state['projectId']}，阶段：{stage}）===", file=out_stream)
-    use_defaults = ask_bool("是否直接采用安全推荐默认偏好？（选 N 则逐项设置）", True)
-    new_prefs = {
-        "viewInProject": True,
-        "caseFormat": prefs.get("caseFormat") or "xmind",
-        "requireHumanCaseReview": True,
-        "parallelEnabled": False,
-        "modelMode": "inherit",
-        "deliveryMode": prefs.get("deliveryMode") or "local",
-        "localFormat": prefs.get("localFormat") or "xlsx",
-        "onFailure": prefs.get("onFailure") or "ask",
-    }
-    if not use_defaults:
-        if state["canHoldView"]:
-            new_prefs["viewInProject"] = ask_bool("产物视图同步到项目 .argus/ 目录", bool(prefs.get("viewInProject", True)))
-        new_prefs["caseFormat"] = ask("用例评审格式 (xmind/xlsx/csv)", prefs.get("caseFormat") or "xmind")
-        new_prefs["requireHumanCaseReview"] = ask_bool("开启人工用例评审门禁", bool(prefs.get("requireHumanCaseReview", True)))
-        new_prefs["parallelEnabled"] = ask_bool("启用测试并行执行", bool(prefs.get("parallelEnabled", False)))
-        d_mode = ask("Bug 记录位置 (local/online)", prefs.get("deliveryMode") or "local")
-        new_prefs["deliveryMode"] = d_mode
-        if d_mode in {"local", "both"}:
-            new_prefs["localFormat"] = ask("本地表格格式 (xlsx/csv)", prefs.get("localFormat") or "xlsx")
-        if d_mode in {"online", "both"}:
-            new_prefs["onlineProvider"] = ask("在线平台 (feishu/wecom)", prefs.get("onlineProvider") or "feishu")
-            new_prefs["tableAction"] = ask("表格操作 (create/existing/import)", prefs.get("tableAction") or "create")
-            if new_prefs["tableAction"] == "existing":
-                new_prefs["targetUrl"] = ask("现有表格完整链接 (https://...)", prefs.get("targetUrl") or "")
-            else:
-                new_prefs["tableName"] = ask("新建表格名称", prefs.get("tableName") or f"{state['projectId']} Bug 记录")
-            new_prefs["onFailure"] = ask("无权限时策略 (ask/local/stop)", prefs.get("onFailure") or "ask")
-            new_prefs["summaryLocation"] = ask("测试汇总位置 (same_document/separate)", prefs.get("summaryLocation") or "same_document")
-            if new_prefs["summaryLocation"] == "separate":
-                new_prefs["summaryUrl"] = ask("独立汇总表链接 (https://...)", prefs.get("summaryUrl") or "")
-            new_prefs["evidencePolicy"] = ask("证据方式 (attachments/links)", prefs.get("evidencePolicy") or "attachments")
-
     priv_payload: dict = {}
     if secs["web"]:
         w = state["privateData"].get("web") or {}
@@ -785,66 +597,39 @@ def run_wizard(project: Path, host: str, stage: str, platform: str | None,
             "tls": db.get("tls") or {"enabled": True, "caFile": ""},
         }
 
-    if secs["performance"]:
-        pf = state["privateData"].get("performance") or {}
-        print("\n--- 性能测试授权边界 (performance-private.json) ---", file=out_stream)
-        priv_payload["performance"] = {
-            "targetHost": ask("授权压测目标 targetHost (https://...)", pf.get("targetHost") or ""),
-            "nonProductionConfirmed": ask_bool("确认上述目标为非生产隔离环境", bool(pf.get("nonProductionConfirmed"))),
-            "maxVUs": int(ask("最大并发 VU", str(pf.get("maxVUs") or 10))),
-            "maxDuration": ask("最大持续时长", pf.get("maxDuration") or "60s"),
-            "window": ask("授权测试窗口", pf.get("window") or ""),
-            "slo": pf.get("slo") or {"p95Ms": None, "errorRateMax": None},
-        }
-
-    if secs["security"]:
-        sc = state["privateData"].get("security") or {}
-        print("\n--- 安全测试授权边界 (security-private.json) ---", file=out_stream)
-        hosts_str = ask("授权扫描主机（逗号分隔）", ", ".join(sc.get("allowedHosts") or []))
-        mode = ask("扫描模式 (passive/active)", sc.get("scanMode") or "passive")
-        active_auth = ask_bool("已取得明确的主动扫描授权", bool(sc.get("activeScanAuthorized"))) if mode == "active" else False
-        priv_payload["security"] = {
-            "allowedHosts": [h.strip() for h in hosts_str.split(",") if h.strip()],
-            "excludePaths": sc.get("excludePaths") or [],
-            "scanMode": mode,
-            "activeScanAuthorized": active_auth,
-            "validWindow": ask("有效授权窗口", sc.get("validWindow") or ""),
-            "maxRequestsPerSecond": int(ask("请求速率上限 req/s", str(sc.get("maxRequestsPerSecond") or 5))),
-        }
-
-    receipt = apply_submission(project, host, stage, platform, {"prefs": new_prefs, "privateData": priv_payload},
-                               runtime_dir, state_dir, project_id, skills)
+    receipt = apply_submission(project, host, stage, platform, {"privateData": priv_payload},
+                               runtime_dir, state_dir, project_id)
     receipt["mode"] = "wizard"
     return receipt
 
 
 def run_web_form(project: Path, host: str, stage: str, platform: str | None,
                  runtime_dir: Path | None = None, state_dir: Path | None = None,
-                 project_id: str | None = None, skills: tuple[str, ...] = (),
+                 project_id: str | None = None,
                  port: int = 0, timeout: int = 600, open_browser: bool = True,
                  allow_fallback: bool = True) -> tuple[int, dict]:
-    load_form_state(project, host, stage, platform, runtime_dir, state_dir, project_id, skills)
+    load_form_state(project, host, stage, platform, runtime_dir, state_dir, project_id)
     if open_browser and not _can_open_browser():
         reason = "headless-environment-no-display"
         if allow_fallback and sys.stdin.isatty():
-            return 0, run_wizard(project, host, stage, platform, runtime_dir, state_dir, project_id, skills)
+            return 0, run_wizard(project, host, stage, platform, runtime_dir, state_dir, project_id)
         paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)
-        ui = build_config_ui(project, host, stage, platform, paths["projectId"], runtime_dir, state_dir, [reason], skills)
+        ui = build_config_ui(project, host, stage, platform, paths["projectId"], runtime_dir, state_dir, [reason])
         return 3, {"schemaVersion": 1, "status": "FALLBACK_REQUIRED", "reason": reason,
                    "projectId": paths["projectId"], "configUi": ui,
-                   "privateFiles": private_files(paths["projectDir"], stage, platform, create_templates=False, skills=skills)}
+                   "privateFiles": private_files(paths["projectDir"], stage, platform, create_templates=False)}
     try:
         server, app, url = create_web_server(
-            project, host, stage, platform, runtime_dir, state_dir, project_id, skills, port=port)
+            project, host, stage, platform, runtime_dir, state_dir, project_id, port=port)
     except OSError as exc:
         reason = f"localhost-bind-failed:{type(exc).__name__}"
         if allow_fallback and sys.stdin.isatty():
-            return 0, run_wizard(project, host, stage, platform, runtime_dir, state_dir, project_id, skills)
+            return 0, run_wizard(project, host, stage, platform, runtime_dir, state_dir, project_id)
         paths = workspace_paths(project, host, runtime_dir, state_dir, project_id, allocate=True)
-        ui = build_config_ui(project, host, stage, platform, paths["projectId"], runtime_dir, state_dir, [reason], skills)
+        ui = build_config_ui(project, host, stage, platform, paths["projectId"], runtime_dir, state_dir, [reason])
         return 3, {"schemaVersion": 1, "status": "FALLBACK_REQUIRED", "reason": reason,
                    "projectId": paths["projectId"], "configUi": ui,
-                   "privateFiles": private_files(paths["projectDir"], stage, platform, create_templates=False, skills=skills)}
+                   "privateFiles": private_files(paths["projectDir"], stage, platform, create_templates=False)}
 
     print(f"Argus 本地配置页已启动（仅限本机访问）：{url}", file=sys.stderr, flush=True)
     if open_browser:
@@ -872,29 +657,27 @@ def main(argv=None):
     p.add_argument("--project-id")
     p.add_argument("--runtime-dir", type=Path)
     p.add_argument("--state-dir", type=Path)
-    p.add_argument("--skills", default="", help="Comma-separated skills: web,mobile,mysql,performance,security")
     p.add_argument("--port", type=int, default=0)
     p.add_argument("--timeout", type=int, default=600)
     p.add_argument("--no-browser", action="store_true")
     args = p.parse_args(argv)
-    skills = tuple(s.strip() for s in args.skills.split(",") if s.strip())
     try:
         if args.mode == "wizard":
             if not sys.stdin.isatty():
                 paths = workspace_paths(args.project, args.host, args.runtime_dir, args.state_dir, args.project_id, allocate=True)
                 ui = build_config_ui(args.project, args.host, args.stage, args.platform, paths["projectId"],
-                                     args.runtime_dir, args.state_dir, ["non-interactive-shell"], skills)
+                                     args.runtime_dir, args.state_dir, ["non-interactive-shell"])
                 print(json.dumps({"schemaVersion": 1, "status": "FALLBACK_REQUIRED",
                                   "reason": "wizard-requires-tty", "projectId": paths["projectId"],
                                   "configUi": ui}, ensure_ascii=False, indent=2))
                 return 3
             receipt = run_wizard(args.project, args.host, args.stage, args.platform,
-                                 args.runtime_dir, args.state_dir, args.project_id, skills)
+                                 args.runtime_dir, args.state_dir, args.project_id)
             print(json.dumps(receipt, ensure_ascii=False, indent=2))
             return 0
         code, receipt = run_web_form(
             args.project, args.host, args.stage, args.platform,
-            args.runtime_dir, args.state_dir, args.project_id, skills,
+            args.runtime_dir, args.state_dir, args.project_id,
             port=args.port, timeout=args.timeout, open_browser=not args.no_browser,
             allow_fallback=True,
         )

@@ -16,11 +16,12 @@ class ConfigError(ValueError):
 
 
 RUNTIME_KEYS = {"roles", "execution", "defaultEffort"}
-PROJECT_KEYS = {"execution", "bugPublisher", "delivery", "caseFormat", "viewInProject"}
+PROJECT_KEYS = {"execution", "caseFormat", "viewInProject"}
 CASE_FORMATS = ("xlsx", "xmind", "csv")
-# 已停用：旧配置读取时丢弃，下次保存即清除。测试目标与白名单只来自 web-private.json。
-RETIRED_KEYS = {"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts"}
-RETIRED_EXECUTION_KEYS = {"webAssistant"}
+DEFAULT_CASE_FORMAT = "xmind"
+# 已停用：旧配置读取时丢弃，下次保存即清除。测试目标与白名单只来自 web-private.json；Bug 只交付本地表；执行固定串行。
+RETIRED_KEYS = {"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts", "delivery", "bugPublisher"}
+RETIRED_EXECUTION_KEYS = {"webAssistant", "parallelEnabled", "maxConcurrency", "executionConcurrency", "workers"}
 LEGACY_ROLES = {"generation": ("script_generation",),
                 "reasoning": ("case_review", "db_assertion"),
                 "exploration": ("page_exploration",),
@@ -37,11 +38,9 @@ def without_retired(settings):
 def execution_settings(execution):
     if type(execution.get("requireHumanCaseReview", True)) is not bool:
         raise ConfigError("execution.requireHumanCaseReview must be a boolean")
-    for key in ("generationConcurrency", "executionConcurrency", "maxConcurrency", "workers"):
-        if key in execution and (type(execution[key]) is not int or execution[key] < 1):
-            raise ConfigError("execution." + key + " must be a positive integer")
-    if type(execution.get("parallelEnabled", False)) is not bool:
-        raise ConfigError("execution.parallelEnabled must be a boolean")
+    if "generationConcurrency" in execution and (type(execution["generationConcurrency"]) is not int
+                                                 or execution["generationConcurrency"] < 1):
+        raise ConfigError("execution.generationConcurrency must be a positive integer")
 
 
 def project_settings(data):
@@ -52,25 +51,8 @@ def project_settings(data):
     execution_settings(data.get("execution", {}))
     if type(data.get("viewInProject", True)) is not bool:
         raise ConfigError("viewInProject must be a boolean")
-    if data.get("caseFormat", "xlsx") not in CASE_FORMATS:
+    if data.get("caseFormat", DEFAULT_CASE_FORMAT) not in CASE_FORMATS:
         raise ConfigError("caseFormat must be one of xlsx, xmind, csv")
-    delivery = data.get("delivery", {})
-    if (not isinstance(delivery, dict) or set(delivery) - {"mode", "requiresReadback", "onFailure"}
-            or delivery.get("mode", "online") not in {"online", "local", "both"}
-            or delivery.get("requiresReadback", True) is not True
-            or delivery.get("onFailure", "ask") not in {"ask", "local", "stop"}):
-        raise ConfigError("delivery requires readback and a valid fallback policy")
-    publisher = data.get("bugPublisher", {})
-    if (not isinstance(publisher, dict)
-            or publisher.get("method", "auto") not in {"auto", "mcp", "api", "cli", "browser", "webhook", "local"}
-            or publisher.get("tableAction", "existing") not in {"create", "existing", "import"}):
-        raise ConfigError("invalid bug table method or action")
-    if "localFormat" in publisher and publisher["localFormat"] not in ("xlsx", "csv"):
-        raise ConfigError("bugPublisher.localFormat must be one of xlsx, csv")
-    if publisher.get("csvConfirmed", True) is not True:
-        raise ConfigError("bugPublisher.csvConfirmed must be true when present")
-    if publisher.get("method") == "local" and delivery.get("mode", "online") in {"online", "both"}:
-        raise ConfigError("local-only publisher cannot complete online delivery")
     return data
 
 
@@ -201,8 +183,7 @@ def initial_config():
               "defaultEffort": "session",
               "roles": {r: {"mode": "delegate", "model": "inherit-parent"} for r in ROLE_PURPOSES},
               "execution": {"retries": 1, "requireHumanCaseReview": True},
-              "delivery": {"mode": "online", "requiresReadback": True},
-              "bugPublisher": {"provider": "none", "enabled": False}}
+              "caseFormat": DEFAULT_CASE_FORMAT}
     config["roles"]["vision"]["requires"] = ["image-input"]
     return config
 

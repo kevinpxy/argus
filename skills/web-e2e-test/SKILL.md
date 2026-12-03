@@ -59,7 +59,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 ## 5. 冻结执行清单并分片
 
-按 [资源规划契约](../argus/references/execution-planning.md#新-run-执行规划必需) 冻结新 run 并领取 binding。每个执行任务用 workers=1，可在单个用例内创建多个角色 Context，完整预约角色/租户账号组合；runner 在内存解析凭据并核对组内角色实例身份互异，退出且确认全部会话停止后才释放租约。角色增加不增加任务或 worker，外层独立用例仍按冻结并发与资源限制并行。
+按 [资源规划契约](../argus/references/execution-planning.md#新-run-执行规划必需) 冻结新 run 并领取 binding。每个执行任务用 workers=1，可在单个用例内创建多个角色 Context，完整预约角色/租户账号组合；runner 在内存解析凭据并核对组内角色实例身份互异，退出且确认全部会话停止后才释放租约。角色增加不增加任务或 worker，外层用例按冻结的串行计划逐个执行。
 
 - 从 runner 真实发现数据生成 caseId+matrixId+automationRef 清单。
 - 冻结用例、矩阵、预期分片、输入哈希，再按 suite/ID/标签/目录分片。资源无法隔离时串行。

@@ -21,7 +21,7 @@ class DeliveryNamesTest(unittest.TestCase):
                 (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
                 config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
                     "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
-                    "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": local_format}}}))
+                    "config": {"bugPublisher": {"localFormat": local_format}}}))
                 data = {"schemaVersion": 1, "runId": "run", "bugs": [], "summary": {
                     "status": "passed", "scope": "full", "coverage": {}, "p0": {}, "counts": {},
                     "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 0,
@@ -31,13 +31,6 @@ class DeliveryNamesTest(unittest.TestCase):
                     "runId": "run", "caseIds": ["TC-1"], "title": "=danger", "severity": "high",
                     "status": "open", "reproduction": ["打开页面"], "expected": "正常", "actual": "失败",
                     "evidence": ["screen.png"], "analysis": "待查", "priority": "P1"}]
-                selected = json.loads(config.read_text())
-                selected["config"].pop("bugPublisher")
-                config.write_text(json.dumps(selected))
-                with self.assertRaisesRegex(ValueError, "unsupported local format"):
-                    publish(config, data, delivery_date="20261105", feature_name="测试")
-                selected["config"]["bugPublisher"] = {"localFormat": local_format}
-                config.write_text(json.dumps(selected))
                 receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
                 self.assertEqual(receipt["status"], "LOCAL_COMPLETED")
                 self.assertEqual(receipt["bugFingerprints"], [data["bugs"][0]["fingerprint"]])
@@ -49,11 +42,6 @@ class DeliveryNamesTest(unittest.TestCase):
                 publish(config, data, delivery_date="20261105", feature_name="测试")
                 data["bugs"][0]["title"] = "updated title"
                 receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
-                selected["config"]["delivery"]["mode"] = "online"
-                selected["config"]["bugPublisher"]["tableAction"] = "import"
-                config.write_text(json.dumps(selected))
-                receipt = publish(config, data, delivery_date="20261105", feature_name="测试")
-                self.assertEqual(receipt["onlineStatus"], "NOT_CONFIRMED")
                 path = config.parent / receipt["bugDelivery"]
                 if local_format == "xlsx":
                     original = path.read_bytes()
@@ -103,7 +91,7 @@ class DeliveryNamesTest(unittest.TestCase):
             (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
             config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
                 "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
-                "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}}))
+                "config": {"bugPublisher": {"localFormat": "csv"}}}))
             incomplete = [{"caseId": "TC-2", "status": "flaky", "reason": "同脚本重跑结果不一致"},
                           {"caseId": "TC-3", "status": "failed", "attribution": "unknown", "reason": "接口 200 但画面仍为失败页"},
                           {"caseId": "TC-4", "status": "blocked", "reason": "测试库缺少已归档品牌数据且无后台造数入口"},
@@ -230,7 +218,7 @@ class DeliveryNamesTest(unittest.TestCase):
             marker.write_text("project-id\n")
             config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
                 "sources": {"stateRoot": str(state), "projectId": "project-id", "projectDir": str(project)},
-                "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}}))
+                "config": {"bugPublisher": {"localFormat": "csv"}}}))
             data = {"schemaVersion": 1, "runId": "run", "bugs": [], "summary": {
                 "status": "passed", "scope": "full", "coverage": {}, "p0": {}, "counts": {},
                 "cleanup": {}, "limitations": [], "featureOverview": "test", "caseCount": 0,
@@ -252,7 +240,7 @@ class DeliveryNamesTest(unittest.TestCase):
                 (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
                 config.write_text(json.dumps({"schemaVersion": 1, "runId": run_id,
                     "sources": {"stateRoot": str(state), "projectId": "app-01", "projectDir": str(project)},
-                    "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}}))
+                    "config": {"bugPublisher": {"localFormat": "csv"}}}))
                 data = {"schemaVersion": 1, "runId": run_id, "bugs": [], "summary": {
                     "status": "passed", "scope": "full", "coverage": {}, "p0": {}, "counts": {},
                     "cleanup": {}, "limitations": [], "featureOverview": feature, "caseCount": 0,
@@ -278,7 +266,7 @@ class DeliveryNamesTest(unittest.TestCase):
         (config.parent / "results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
         config.write_text(json.dumps({"schemaVersion": 1, "runId": "run",
             "sources": {"stateRoot": str(state), "projectId": "app", "projectDir": str(project)},
-            "config": {"delivery": {"mode": "local"}, "bugPublisher": {"localFormat": local_format}}}))
+            "config": {"bugPublisher": {"localFormat": local_format}}}))
         return project, config
 
     def bug_data(self, evidence):

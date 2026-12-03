@@ -222,10 +222,10 @@ class NextStepAndProofTest(unittest.TestCase):
                 path.unlink()
         self.assertEqual(self.report_gaps(), [])
 
-    def local_delivery(self, mode="local", bugs=None):
+    def local_delivery(self, bugs=None):
         write(self.run_dir / "manifest.json", {"runId": "r1", "bugs": bugs or []})
         write(self.run_dir / "argus-model.json", {"schemaVersion": 1, "runId": "r1",
-              "config": {"delivery": {"mode": mode}, "bugPublisher": {"localFormat": "csv"}}})
+              "config": {"bugPublisher": {"localFormat": "csv"}}})
         receipt = {"schemaVersion": 1, "runId": "r1", "status": "LOCAL_COMPLETED", "format": "csv",
                    "deliveryBugRows": 0, "deliveryRunRows": 1, "deliveryHashes": {}}
         for key, title, headers, rows in (
@@ -248,16 +248,6 @@ class NextStepAndProofTest(unittest.TestCase):
         gate.delivery()
         return gate.gaps
 
-    def online_delivery(self):
-        receipt = {"schemaVersion": 1, "runId": "r1", "status": "ONLINE_COMPLETED", "bugCount": 0}
-        for key, rows in (("bugTable", []), ("runTable", [{"runId": "r1", "recordId": "record-1", "values": {"测试bug数": 0}}])):
-            ref = f"evidence/{key}-readback.json"
-            write(self.run_dir / ref, {"runId": "r1", "rows": rows})
-            receipt[key] = {"url": "https://example.test/table", "readbackRef": ref,
-                            "readbackHash": phase_gate.file_hash(self.run_dir / ref)}
-        write(self.run_dir / "publish.json", receipt)
-        return receipt
-
     def test_delivery_gate_checks_files_format_hash_and_current_bug_count(self):
         receipt = self.local_delivery()
         self.assertEqual(self.delivery_gaps(), [])
@@ -271,39 +261,6 @@ class NextStepAndProofTest(unittest.TestCase):
         write(self.run_dir / "argus-model.json", snapshot)
         self.assertTrue(self.delivery_gaps(), "CSV 不能冒充所选 Excel")
 
-    def test_delivery_gate_online_both_and_authorized_fallback(self):
-        self.local_delivery(mode="both")
-        self.assertTrue(self.delivery_gaps(), "both 只完成本地不能结束")
-        self.online_delivery()
-        self.assertEqual(self.delivery_gaps(), [])
-        (self.run_dir / "evidence/runTable-readback.json").write_text("tampered")
-        self.assertTrue(self.delivery_gaps())
-        manifest = {"runId": "r1", "bugs": [], "publication": {
-            "requestedDelivery": "both", "acceptedDelivery": "local", "reason": "无在线权限"}}
-        write(self.run_dir / "manifest.json", manifest)
-        self.assertTrue(self.delivery_gaps(), "缺少用户选择不能改成交付本地")
-        manifest["publication"]["userChoice"] = "本次选择本地正式交付"
-        write(self.run_dir / "manifest.json", manifest)
-        self.assertEqual(self.delivery_gaps(), [])
-        del manifest["publication"]["userChoice"]
-        write(self.run_dir / "manifest.json", manifest)
-        snapshot = phase_gate.read_json(self.run_dir / "argus-model.json")
-        snapshot["config"]["delivery"]["onFailure"] = "local"
-        write(self.run_dir / "argus-model.json", snapshot)
-        self.assertEqual(self.delivery_gaps(), [], "保存的回退策略已授权")
-
-    def test_first_publication_choice_uses_overlay_without_mutating_snapshot(self):
-        self.local_delivery()
-        snapshot = phase_gate.read_json(self.run_dir / "argus-model.json")
-        snapshot["deliveryConfiguredAtFreeze"] = False
-        snapshot["config"] = {"delivery": {"mode": "online", "requiresReadback": True},
-                              "bugPublisher": {"provider": "none", "enabled": False}}
-        write(self.run_dir / "argus-model.json", snapshot)
-        write(self.run_dir / "manifest.json", {"runId": "r1", "bugs": [], "publication": {
-            "delivery": {"mode": "local"}, "bugPublisher": {"localFormat": "csv"}}})
-        self.assertEqual(self.delivery_gaps(), [])
-        self.assertEqual(phase_gate.read_json(self.run_dir / "argus-model.json"), snapshot)
-
     def test_frozen_local_format_cannot_be_replaced_by_manifest(self):
         self.local_delivery()
         snapshot = phase_gate.read_json(self.run_dir / "argus-model.json")
@@ -312,17 +269,6 @@ class NextStepAndProofTest(unittest.TestCase):
         write(self.run_dir / "manifest.json", {"runId": "r1", "bugs": [],
               "publication": {"localFormat": "csv"}})
         self.assertTrue(self.delivery_gaps())
-
-    def test_online_receipt_requires_actual_record_readback(self):
-        self.local_delivery(mode="online")
-        self.assertTrue(self.delivery_gaps(), "本地完成不能冒充在线完成")
-        receipt = self.online_delivery()
-        self.assertEqual(self.delivery_gaps(), [])
-        ref = self.run_dir / receipt["runTable"]["readbackRef"]
-        write(ref, {"runId": "r1", "rows": [{"runId": "r1", "values": {"测试bug数": 0}}]})
-        receipt["runTable"]["readbackHash"] = phase_gate.file_hash(ref)
-        write(self.run_dir / "publish.json", receipt)
-        self.assertTrue(self.delivery_gaps(), "没有平台记录 ID 的空壳回执不能完成")
 
     def test_delivery_and_report_block_when_raw_output_exists_without_results_json(self):
         self.local_delivery()

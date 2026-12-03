@@ -17,7 +17,6 @@ from workspace import configure, configure_session, freeze_run, workspace_paths
 
 
 SCRIPT = str(Path(__file__).resolve().parents[1] / "scripts" / "host_config.py")
-INHERIT = '{"model_mapping": "inherit", "case_format": "xlsx"}'
 
 
 def cli(root, command, *extra, host="codex", project=None, session=None, runtime_dir=None):
@@ -51,7 +50,7 @@ class RunIdTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             run = lambda *extra: cli(root, "ensure-run", "--stage", "cases", *extra, session="test-session")
-            code, report = run("--answers", INHERIT)
+            code, report = run()
             self.assertEqual((code, report["status"]), (0, "READY"), report)
             snapshot = Path(report["runConfigPath"])
             before = snapshot.read_bytes()
@@ -72,7 +71,7 @@ class RunIdTests(unittest.TestCase):
     def test_missing_existing_snapshot_is_not_recreated(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            run = lambda: cli(root, "ensure-run", "--stage", "cases", "--answers", INHERIT, session="missing-snapshot")
+            run = lambda: cli(root, "ensure-run", "--stage", "cases", session="missing-snapshot")
             code, first = run()
             self.assertEqual(code, 0, first)
             snapshot = Path(first["runConfigPath"])
@@ -137,8 +136,7 @@ class InlineOverridesTests(unittest.TestCase):
             expected, sources, config_path = configure(
                 root / "project", "codex", **options, save=True,
                 overrides={"schemaVersion": 1, "roles": {}, "execution": {"requireHumanCaseReview": False}},
-                project_overrides={"schemaVersion": 1, "delivery": {"mode": "local"}, "caseFormat": "xlsx",
-                                   "bugPublisher": {"method": "local", "localFormat": "csv"}})
+                project_overrides={"schemaVersion": 1, "caseFormat": "xlsx"})
             old_snapshot = freeze_run(root / "project", "codex", str(uuid.uuid4()), **options, suite="demo")[3]
             project_dir = Path(sources["projectDir"])
             private_files = [project_dir / name for name in ("web-private.json", "mysql-private.json")]
@@ -189,14 +187,13 @@ class InlineOverridesTests(unittest.TestCase):
             project.mkdir()
             code, saved = cli(root, "save",
                               "--overrides", json.dumps({"schemaVersion": 1, "roles": {}, "execution": {"requireHumanCaseReview": True}}),
-                              "--project-overrides", json.dumps({"schemaVersion": 1, "delivery": {"mode": "local"}, "caseFormat": "xlsx",
-                                  "bugPublisher": {"method": "local", "localFormat": "csv"}}))
+                              "--project-overrides", json.dumps({"schemaVersion": 1, "caseFormat": "xlsx"}))
             self.assertEqual(code, 0, saved)
             code, report = cli(root, "ensure-run", "--stage", "cases")
             self.assertEqual((code, report["status"]), (0, "READY"), report)
             snapshot = json.loads(Path(report["runConfigPath"]).read_text())
             self.assertEqual(report["runConfigHash"], hashlib.sha256(Path(report["runConfigPath"]).read_bytes()).hexdigest())
-            self.assertEqual(snapshot["config"]["delivery"]["mode"], "local")
+            self.assertEqual(snapshot["config"]["caseFormat"], "xlsx")
             self.assertTrue(snapshot["config"]["execution"]["requireHumanCaseReview"])
             self.assertEqual(list((root / "state").rglob("*.csv")), [])
             self.assertEqual(list((root / "state").rglob("*.xlsx")), [])
@@ -204,7 +201,7 @@ class InlineOverridesTests(unittest.TestCase):
     def test_file_override_remains_supported(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "override.json"
-            data = {"schemaVersion": 1, "execution": {"parallelEnabled": False}}
+            data = {"schemaVersion": 1, "execution": {"requireHumanCaseReview": False}}
             path.write_text(json.dumps(data))
             self.assertEqual(load_override(str(path)), data)
 
@@ -215,10 +212,8 @@ class InlineOverridesTests(unittest.TestCase):
 
 class SetupArtifactTests(unittest.TestCase):
     def test_initialization_does_not_create_or_change_tables(self):
-        for mode, publisher in (("local", {"method": "local", "localFormat": "csv"}),
-                                ("local", {"method": "local", "localFormat": "xlsx"}),
-                                ("online", {"method": "auto"})):
-            with self.subTest(mode=mode, publisher=publisher), tempfile.TemporaryDirectory() as directory:
+        for case_format in ("xmind", "xlsx", "csv"):
+            with self.subTest(case_format=case_format), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 project = root / "project"
                 project.mkdir()
@@ -228,8 +223,7 @@ class SetupArtifactTests(unittest.TestCase):
                 existing.write_text("historical data\n")
                 before = {p.relative_to(state): p.read_bytes() for p in state.rglob("*") if p.is_file()}
                 configure(project, "codex", runtime_dir=root / "runtime", state_dir=state,
-                          save=True, project_overrides={"schemaVersion": 1,
-                          "delivery": {"mode": mode}, "bugPublisher": publisher})
+                          save=True, project_overrides={"schemaVersion": 1, "caseFormat": case_format})
                 tables = {p.relative_to(state): p.read_bytes() for p in state.rglob("*")
                           if p.is_file() and p.suffix in {".csv", ".xlsx"}}
                 self.assertEqual(tables, before)
@@ -262,7 +256,7 @@ class HumanCaseReviewConfigTests(unittest.TestCase):
                 "schemaVersion": 1, "execution": {"requireHumanCaseReview": False}})
             config = run("disabled")[0]
             self.assertIs(config["execution"]["requireHumanCaseReview"], False)
-            self.assertEqual(config["execution"]["workers"], 3)
+            self.assertNotIn("workers", config["execution"])
             self.assertEqual(snapshot.read_bytes(), original_snapshot)
 
     def test_project_switch_and_runtime_precedence(self):
@@ -311,16 +305,18 @@ class RetiredFieldTests(unittest.TestCase):
             config_path.write_text(json.dumps({
                 "schemaVersion": 1, "decision": {"maxCallsPerRun": 5},
                 "projects": {"project": {"schemaVersion": 1, "coverage": {"score": 0.9}, "prdPath": "/prd.md",
-                                         "baseUrlEnv": "APP_URL", "allowedHosts": ["a.example"]}}}))
+                                         "baseUrlEnv": "APP_URL", "allowedHosts": ["a.example"],
+                                         "delivery": {"mode": "online"}, "bugPublisher": {"provider": "feishu"}}}}))
             configure(project, "codex", runtime_dir=runtime, state_dir=root / "state", save=True)
             config, _, _, snapshot = freeze_run(project, "codex", "retired", runtime_dir=runtime, state_dir=root / "state", suite="demo")
             frozen = json.loads(snapshot.read_text())
             saved = json.loads(config_path.read_text())
             for data in (config, frozen, saved, saved["projects"]["project"]):
-                self.assertFalse({"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts"} & set(data))
+                self.assertFalse({"decision", "coverage", "prdPath", "baseUrlEnv", "allowedHosts",
+                                  "delivery", "bugPublisher"} & set(data))
         with self.assertRaises(ValueError):
             runtime_overrides({"schemaVersion": 1, "decision": {}})
-        for key in ("coverage", "prdPath", "baseUrlEnv", "allowedHosts"):
+        for key in ("coverage", "prdPath", "baseUrlEnv", "allowedHosts", "delivery", "bugPublisher"):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 project_settings({"schemaVersion": 1, key: {}})
 
@@ -328,18 +324,19 @@ class RetiredFieldTests(unittest.TestCase):
 
 
 
-class RetiredWebAssistantTests(unittest.TestCase):
-    def test_saved_web_assistant_is_dropped(self):
+class RetiredExecutionKeyTests(unittest.TestCase):
+    def test_saved_web_assistant_and_parallel_settings_are_dropped(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             project = root / "project"
             project.mkdir()
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
             configure(project, "codex", **options, save=True, project_overrides={
-                "schemaVersion": 1, "execution": {"webAssistant": "ego", "parallelEnabled": True}})
+                "schemaVersion": 1, "execution": {"webAssistant": "ego", "parallelEnabled": True,
+                                                  "maxConcurrency": 3, "executionConcurrency": 2, "workers": 2}})
             config = freeze_run(project, "codex", "retired", **options, suite="demo")[0]
-            self.assertNotIn("webAssistant", config["execution"])
-            self.assertIs(config["execution"]["parallelEnabled"], True)
+            self.assertEqual(set(config["execution"]) & {"webAssistant", "parallelEnabled", "maxConcurrency",
+                                                         "executionConcurrency", "workers"}, set())
 
 
 class ProjectNamingTests(unittest.TestCase):
@@ -382,8 +379,7 @@ class ProjectNamingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             options = dict(runtime_dir=root / "runtime", state_dir=root / "state")
-            configure(root / "todo-app", "codex", **options, save=True, project_overrides={"schemaVersion": 1,
-                "delivery": {"mode": "local"}, "bugPublisher": {"method": "local", "localFormat": "csv"}})
+            configure(root / "todo-app", "codex", **options, save=True)
             run_id = str(uuid.uuid4())
             _, sources, _, snapshot = freeze_run(root / "todo-app", "codex", run_id, **options, suite="demo")
             snapshot.with_name("results.json").write_text('{"results": [{"caseId": "TC-1", "status": "passed"}]}')
@@ -396,39 +392,16 @@ class ProjectNamingTests(unittest.TestCase):
 
 
 class ConcurrencyConfigTests(unittest.TestCase):
-    def test_independent_limits_and_legacy_workers(self):
+    def test_generation_concurrency_is_a_positive_integer(self):
         for validate in (project_settings, runtime_overrides):
-            execution = {"generationConcurrency": 3, "executionConcurrency": 1, "workers": 2}
+            execution = {"generationConcurrency": 3}
             self.assertEqual(validate({"execution": execution})["execution"], execution)
-            for key in ("generationConcurrency", "executionConcurrency"):
-                for value in (True, 0, -1, 1.5, "2", None):
-                    with self.subTest(key=key, value=value), self.assertRaises(ValueError):
-                        validate({"execution": {key: value}})
+            for value in (True, 0, -1, 1.5, "2", None):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    validate({"execution": {"generationConcurrency": value}})
 
 
-class ParallelConfigTests(unittest.TestCase):
-    def test_parallel_settings_validation(self):
-        for validator in (project_settings, runtime_overrides):
-            for field, value in [('parallelEnabled', 'true'), ('parallelEnabled', 1),
-                                 ('maxConcurrency', 0), ('maxConcurrency', True), ('workers', -1)]:
-                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
-                    validator({'schemaVersion': 1, 'execution': {field: value}})
-            good = {'schemaVersion': 1, 'execution': {'parallelEnabled': True, 'maxConcurrency': 3}}
-            self.assertEqual(validator(good)['execution'], good['execution'])
-
-    def test_no_implicit_workers_and_override_precedence(self):
-        from config_schema import initial_config
-        self.assertNotIn('workers', initial_config()['execution'])
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            project = root / 'project'
-            project.mkdir()
-            result = configure(project, 'codex', runtime_dir=root / 'runtime', state_dir=root / 'state',
-                overrides={'schemaVersion': 1, 'execution': {'parallelEnabled': False}},
-                project_overrides={'schemaVersion': 1, 'execution': {'parallelEnabled': True, 'maxConcurrency': 3}})
-            self.assertFalse(result[0]['execution']['parallelEnabled'])
-            self.assertEqual(result[0]['execution']['maxConcurrency'], 3)
-
+class RunLifecycleTests(unittest.TestCase):
     def test_save_and_doctor_never_create_runs_or_sessions(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -456,7 +429,7 @@ class ParallelConfigTests(unittest.TestCase):
             project = root / "project"
             project.mkdir()
             state_dir = root / "state"
-            code, first = cli(root, "ensure-run", "--stage", "cases", "--answers", INHERIT, session="old-session")
+            code, first = cli(root, "ensure-run", "--stage", "cases", session="old-session")
             self.assertEqual(code, 0, first)
             old_run_dir = Path(first["workspacePath"])
             proj_dir = old_run_dir.parents[3]

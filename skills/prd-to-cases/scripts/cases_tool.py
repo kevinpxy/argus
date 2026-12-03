@@ -620,7 +620,7 @@ def main(argv=None):
     parser.add_argument('--review', help='import 读回的评审交回文件（xmind/xlsx/csv）')
     parser.add_argument('--out', help='render 输出目录，默认与 cases.json 同目录')
     parser.add_argument('--format', choices=list(RENDERERS),
-                        help='评审文件格式；省略时沿用出表目录已有格式，都没有用 xlsx')
+                        help='评审文件格式；省略时沿用出表目录已有格式，都没有用 xmind')
     args = parser.parse_args(argv)
 
     cases_path = Path(args.cases)
@@ -659,7 +659,7 @@ def main(argv=None):
     out = Path(args.out) if args.out else Path(args.cases).parent
     out.mkdir(parents=True, exist_ok=True)
     existing = existing_deliverables(out, data)
-    formats = [fmt for fmt in RENDERERS if fmt == args.format or any(fmt == f for f, _ in existing)] or ['xlsx']
+    formats = [fmt for fmt in RENDERERS if fmt == args.format or any(fmt == f for f, _ in existing)] or ['xmind']
     reviews = [out / deliverable_name(data, fmt) for fmt in formats]
     for fmt, review in zip(formats, reviews):
         RENDERERS[fmt](data, review)

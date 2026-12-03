@@ -22,7 +22,7 @@ python3 lifecycle.py RUN bind
 python3 phase_gate.py RUN --phase scripts
 ```
 
-publish 在锁内调用 publish 门禁，也可单独 `--phase publish` 做全量预检。脚本先发布才能 discovery/E2E；测试报告与在线表格的发布在执行后。原子性按单个 spec 文件保证：中断在文件落盘与回执之间时，重复命令核验同内容后补齐回执；某个 task 发布失败不回滚已成功的 task。计划、输入或依赖哈希变化仍使关联阶段失效。
+publish 在锁内调用 publish 门禁，也可单独 `--phase publish` 做全量预检。脚本先发布才能 discovery/E2E；测试报告与本地表格的交付在执行后。原子性按单个 spec 文件保证：中断在文件落盘与回执之间时，重复命令核验同内容后补齐回执；某个 task 发布失败不回滚已成功的 task。计划、输入或依赖哈希变化仍使关联阶段失效。
 
 ## 清理
 

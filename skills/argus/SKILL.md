@@ -52,7 +52,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 1. 确定测试平台与矩阵：`manifest` 缺少 `platforms` 或 `requiredMatrix` 时，按 [平台路由](../decision-router/references/platform-routing.md) 补写 `platforms`（`["web"]`、`["mobile"]` 或两者，纯 API 用 `["web"]`）与 `requiredMatrix`。
 2. 首次访问被测目标前按 [目标冻结](references/gates.md#目标冻结第-4-阶段首次访问目标前) 探测目标，运行 `phase_gate.py --phase target`。
-3. 按 [新 run 执行规划](references/execution-planning.md#新-run-执行规划必需) 运行 `execution.py`，冻结执行并发与 bindings。
+3. 按 [新 run 执行规划](references/execution-planning.md#新-run-执行规划必需) 运行 `execution.py`，冻结串行执行计划与 bindings。
 4. UI 用例先按 [轻量校验](references/page-diagnostics.md#探索前轻量校验) 核实环境，再用 [页面探索](skills/page-exploration/SKILL.md) 采集地图。纯 API 跳过。
 5. 用 [脚本生成](skills/script-generation/SKILL.md) 按已就绪的 spec 分批生成、发布、discovery。探索与生成共享队列重叠进行。
 
@@ -74,9 +74,9 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 完成标准是 `phase_gate.py --phase delivery` PASSED。
 
-## 7. 非功能测试（已选才做）
+## 7. 非功能测试
 
-范围含负载或安全时，读 [performance-test](../performance-test/SKILL.md) 或 [security-test](../security-test/SKILL.md)。未选标 N/A，已选但跑不了标 BLOCKED。
+范围含负载或安全测试需求时标 N/A，并在报告中说明本阶段只覆盖功能测试。
 
 ## 8. 报告与清理
 

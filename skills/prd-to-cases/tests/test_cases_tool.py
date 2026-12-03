@@ -273,7 +273,10 @@ def test_render_writes_named_workbook_without_markdown(tmp_path, capsys):
     src = tmp_path / 'cases.json'
     data = surveyed(tmp_path)
     src.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
-    assert cases_tool.main(['render', str(src)]) == 0
+    assert cases_tool.main(['render', str(src), '--out', str(tmp_path / 'default')]) == 0
+    assert [f.suffix for f in (tmp_path / 'default').iterdir()] == ['.xmind']
+    capsys.readouterr()
+    assert cases_tool.main(['render', str(src), '--format', 'xlsx']) == 0
     out = capsys.readouterr().out
     assert '用例 2 条，覆盖规则 3 条' in out and '分组：配置开关 1、再次提交 1' in out
     assert '查证 2 个文件，发现 2 条' in out and '待确认 1 条，本轮不测 1 条' in out

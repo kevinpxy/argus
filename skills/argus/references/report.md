@@ -8,7 +8,7 @@
 
 ## 执行后三类交付物
 
-- **Bug 列表与测试汇总表**：由 [bug-reporter](../../bug-reporter/SKILL.md) 按 [本地交付脚本](../../bug-reporter/references/channels.md#本地交付脚本) 或在线通道写入并读回，经 `delivery` 门禁校验。
+- **Bug 列表与测试汇总表**：由 [bug-reporter](../../bug-reporter/SKILL.md) 按 [本地交付脚本](../../bug-reporter/references/channels.md#本地交付脚本) 写入并读回，经 `delivery` 门禁校验。
 - **执行结果表**：见下节，仅反映每条用例的执行结论，须与 Bug 列表/测试汇总表及 `report.md` 一并交付。
 - **文本测试报告**：`report.md`，见下方 [report.md 内容](#reportmd-内容)，经 `report` 门禁校验。
 

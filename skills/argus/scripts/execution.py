@@ -83,12 +83,6 @@ def conflicts(resources, occupied):
 
 def freeze(plan, config, inventory, private):
     result = copy.deepcopy(plan)
-    settings = config.get('execution', {})
-    enabled = settings.get('parallelEnabled', False)
-    require(type(enabled) is bool, 'parallelEnabled must be boolean')
-    source = next((k for k in ('maxConcurrency', 'executionConcurrency', 'workers') if k in settings), None)
-    cap = settings[source] if source else len(plan['tasks'])
-    require(type(cap) is int and cap > 0, 'invalid execution limit')
     slots = inventory.get('hostSlots', [])
     require(isinstance(slots, list) and all(isinstance(s, str) and s for s in slots), 'invalid host slots')
     require(len(set(slots)) == len(slots), 'duplicate host slots')
@@ -134,41 +128,30 @@ def freeze(plan, config, inventory, private):
                 require(any(r.startswith('browser:') for r in resources), 'web route requires independent browser slot')
             for accounts in combinations:
                 locks, refs = [], []
-                safe = task.get('isolationVerified', False)
                 for role, tenant, ref, account in accounts:
                     # Username lock also catches an old config without the new canonical ID.
                     locks.extend(account_resources(account))
-                    safe = safe and account.get('loginPolicyVerified', False)
                     refs.append(ref)
                 for slot in slots:
                     leased = list(task.get('resources', [])) + resources + locks + ['host-slot:' + slot]
                     leased.append('execution:active:' + digest([plan['runId'], task['taskId']]))
-                    if not enabled or not safe:
-                        leased.append('execution:serial')
+                    leased.append('execution:serial')
                     bindings.append({'resources': sorted(set(leased)), 'accountRefs': refs, 'routeId': route['id']})
         task['bindings'] = bindings
         task['blockedReason'] = None if bindings else 'missing verified slot, session, or role/tenant account'
         task['dataNamespace'] = digest([plan['runId'], task['taskId']])[:24]
-    # Greedy packing per dependency frontier is a safe, reproducible capacity, not an optimum claim.
+    # 当前阶段固定串行；仍校验依赖无环，排查计划错误。
     remaining = {t['taskId']: t for t in result['tasks']}
-    done, width = set(), 0
+    done = set()
     while remaining:
         ready = [t for t in remaining.values() if set(t.get('dependsOn', [])) <= done]
         require(ready, 'invalid task dependencies')
-        occupied, count = set(), 0
-        for task in sorted(ready, key=lambda t: t['taskId']):
-            for binding in task.get('bindings', []):
-                if not conflicts(binding['resources'], occupied):
-                    occupied.update(binding['resources'])
-                    count += 1
-                    break
-        width = max(width, count)
         for task in ready:
             done.add(task['taskId'])
             del remaining[task['taskId']]
-    result['executionConcurrency'] = max(1, min(cap, len(slots), width)) if enabled else 1
-    result['executionPlanning'] = {'version': 1, 'parallelEnabled': enabled,
-                                   'limitSource': source or 'resources', 'inventoryHash': digest(inventory)}
+    result['executionConcurrency'] = 1
+    result['executionPlanning'] = {'version': 1, 'parallelEnabled': False,
+                                   'limitSource': 'serial', 'inventoryHash': digest(inventory)}
     return result
 
 

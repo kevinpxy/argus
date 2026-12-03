@@ -10,9 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from config_schema import CASE_FORMATS, ConfigError, agent_settings, load_json, load_override, merge, model_catalog_entries, public
-from discovery import (codex_session, host_agent_slots, inspect_config, mapping_markdown, model_mapping,
-                       publication_status, resolve_declared)
-from ensure_run import DEVICES, RUN_MODES, STAGES, ensure_run, parse_answers
+from discovery import codex_session, host_agent_slots, inspect_config, mapping_markdown, model_mapping, resolve_declared
+from ensure_run import DEVICES, RUN_MODES, STAGES, ensure_run
 from preflight import run_preflight
 from workspace import HOSTS, configure, host_config_files, runtime_directory
 
@@ -20,16 +19,13 @@ from workspace import HOSTS, configure, host_config_files, runtime_directory
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("command", choices=["ensure-run", "preflight", "save", "doctor"],
-                   help="ensure-run: create or reuse a run, asking only for this stage's missing settings; "
-                        "preflight: read-only check of missing settings, private files and dependencies; "
+                   help="ensure-run: create or reuse a run with default settings; "
+                        "preflight: read-only check of private files and dependencies; "
                         "save: persist confirmed settings without a run; doctor: read-only report")
     p.add_argument("--stage", choices=STAGES, help="ensure-run/preflight: the workflow stage about to start")
     p.add_argument("--platform", choices=["web", "mobile", "api", "both"], help="ensure-run/preflight: target platform for explore/execute")
     p.add_argument("--device", choices=list(DEVICES), help="ensure-run: target mobile OS for view grouping (android or ios)")
     p.add_argument("--mode", choices=list(RUN_MODES), help="ensure-run: run scope mode (full or regression)")
-    p.add_argument("--skills", default="", help="ensure-run/preflight: comma-separated skills (web,mobile,mysql,performance,security)")
-    p.add_argument("--detected-channels", help="ensure-run/preflight: comma-separated available online bug channels (feishu_cli,wecom_cli)")
-    p.add_argument("--answers", help="ensure-run: JSON object of question id to chosen label or value")
     p.add_argument("--host", choices=[*HOSTS, "unknown"], default="unknown", help="Use session metadata, not model-name guesses")
     p.add_argument("--config", type=Path, action="append", help="Explicit config source(s), in documented low-to-high precedence")
     p.add_argument("--profile")
@@ -47,7 +43,7 @@ def main():
     p.add_argument("--session-id", help="ensure-run: stable host session identity for reusing the current task")
     p.add_argument("--new-task", action="store_true", help="ensure-run: start an independent task in this session")
     p.add_argument("--run-id", help="ensure-run: reuse this existing run when the host exposes no session identity")
-    p.add_argument("--config-only", action="store_true", help="ensure-run: save this stage's settings without creating a run")
+    p.add_argument("--config-only", action="store_true", help="ensure-run: report settings and private files without creating a run")
     p.add_argument("--suite", help="ensure-run: case suite (feature) name that groups a new run with its earlier runs")
     p.add_argument("--case-format", choices=list(CASE_FORMATS),
                    help="ensure-run: one-shot case format override for this new run")
@@ -73,31 +69,24 @@ def main():
         project_overrides = load_override(args.project_overrides)
         catalog = load_json(args.model_catalog) if args.model_catalog else None
         stage = "workspace-and-argus-config"
-        skills = tuple(s.strip() for s in (args.skills or "").split(",") if s.strip())
-        explicit_channels = (
-            [c.strip() for c in args.detected_channels.split(",") if c.strip()]
-            if args.detected_channels is not None else None
-        )
         if args.command == "preflight":
             if args.stage is None or overrides or project_overrides:
                 raise ConfigError("preflight takes --stage and is read-only")
             stage = "preflight"
             print(json.dumps(run_preflight(
                 args.project, args.host, args.stage, args.platform,
-                args.runtime_dir, args.state_dir, args.project_id,
-                skills=skills, available_channels=explicit_channels,
-                case_format=args.case_format), ensure_ascii=False, indent=2))
+                args.runtime_dir, args.state_dir, args.project_id), ensure_ascii=False, indent=2))
             return 0
         if args.command == "ensure-run":
             if args.stage is None or overrides or project_overrides:
                 raise ConfigError("ensure-run takes --stage and rejects overrides")
             stage = "ensure-run"
             session_id = args.session_id or ((os.environ.get("CODEX_THREAD_ID") or os.environ.get("CODEX_SESSION_ID")) if args.host == "codex" else None)
-            print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform, parse_answers(args.answers),
+            print(json.dumps(ensure_run(args.project, args.host, args.stage, args.platform,
                                         session, records, args.runtime_dir, args.state_dir, args.project_id,
                                         session_id, args.new_task, args.run_id, args.config_only,
-                                        args.case_format, args.suite, available_channels=explicit_channels,
-                                        skills=skills, device=args.device, mode=args.mode), ensure_ascii=False, indent=2))
+                                        args.case_format, args.suite, device=args.device, mode=args.mode),
+                             ensure_ascii=False, indent=2))
             return 0
         if args.case_format is not None:
             raise ConfigError("--case-format is only valid for ensure-run")
@@ -114,7 +103,6 @@ def main():
                               "configWritten": str(runtime_path)}, ensure_ascii=False))
             return 0
         stage = "report-generation"
-        delivery_status = publication_status(config)
         tla_env = os.environ.get("TLA2TOOLS")
         tla_default = Path(sources["stateRoot"]) / "tools" / "tla2tools.jar"
         tla_jar = Path(tla_env).expanduser() if tla_env and Path(tla_env).expanduser().is_file() else (tla_default if tla_default.is_file() else None)
@@ -125,10 +113,10 @@ def main():
                   "agentSlots": host_agent_slots(args.host, records),
                   "configSources": sources, "configPath": str(runtime_path) if runtime_path else None,
                   "projectId": sources["projectId"],
-                  "storagePolicy": "private-external", "deliveryStatus": delivery_status,
+                  "storagePolicy": "private-external",
                   "roles": {k: {"mode": v.get("mode"), "inherit": v.get("inherit"), "model": public(v.get("model")),
                                 "provider": public(v.get("provider")), "status": "requires-host-verification"} for k, v in config["roles"].items()},
-                  "executables": {k: {"path": shutil.which(k), "status": "found-not-verified" if shutil.which(k) else "not-found"} for k in ["node", "npx", "java", "k6", "sysbench", "docker"]},
+                  "executables": {k: {"path": shutil.which(k), "status": "found-not-verified" if shutil.which(k) else "not-found"} for k in ["node", "npx", "java"]},
                   "formalTools": {"tla2tools": {"path": str(tla_jar) if tla_jar else str(tla_default), "status": "found-not-verified" if tla_jar else "not-found"}},
                   "integrationStatus": "NOT_VERIFIED", "configWritten": str(runtime_path) if save else None}
         explicit_roles = merge({k: v for k, v in agent_settings(load_json(runtime_path)).items() if k != "projects"} if runtime_path else {},

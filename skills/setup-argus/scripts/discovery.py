@@ -3,29 +3,10 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import tomllib
 from pathlib import Path
 
 from config_schema import ROLE_PURPOSES, model_catalog_entries, public
-
-
-BUG_CHANNEL_BINARIES = {
-    "feishu_cli": ("feishu-cli", "lark-cli", "lark", "feishu"),
-    "wecom_cli": ("wecom-cli", "wecom"),
-}
-
-
-def detect_bug_channels(explicit=None):
-    """只读探测本机已安装的在线表格 CLI 通道；支持显式传入或环境变量覆盖。"""
-    if explicit is not None:
-        return [c for c in explicit if c in BUG_CHANNEL_BINARIES]
-    env = os.environ.get("ARGUS_DETECTED_BUG_CHANNELS")
-    if env is not None:
-        items = [item.strip() for item in env.split(",") if item.strip()]
-        return [c for c in items if c in BUG_CHANNEL_BINARIES]
-    return [channel for channel, binaries in BUG_CHANNEL_BINARIES.items()
-            if any(shutil.which(binary) for binary in binaries)]
 
 
 def codex_session(runtime_dir):
@@ -120,15 +101,6 @@ def resolve_declared(records):
                 result[field] = record[field]
                 result["sources"][field] = record["source"]
     return result
-
-
-def publication_status(config):
-    if config["delivery"]["mode"] == "local":
-        return "LOCAL_NOT_VERIFIED"
-    publisher = config["bugPublisher"]
-    configured = (publisher.get("enabled") and publisher.get("provider") not in {None, "none", "local"}
-                  and (publisher.get("targetEnv") or publisher.get("targetUrl")))
-    return "NOT_VERIFIED" if configured else "PENDING_TARGET"
 
 
 def model_mapping(config, session, catalog=None, explicit_roles=()):

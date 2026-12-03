@@ -4,12 +4,10 @@
 
 ## 结构与保存
 
-当前 Agent 根只有一份 argus-model.json，本机单用户使用。顶层字段为 schemaVersion、roles、defaultEffort、execution、projects：模型角色与强度作用于当前 Agent，`projects.<projectId>` 保存目标、覆盖、表格与交付等项目设置。Playwright 目标及账号的执行来源是 [web-private.json](storage.md#运行产物)，与模型配置和运行快照分开存放。
+当前 Agent 根只有一份 argus-model.json，本机单用户使用。顶层字段为 schemaVersion、roles、defaultEffort、execution、projects：模型角色与强度作用于当前 Agent，`projects.<projectId>` 保存用例格式、人工评审开关与产物视图等项目设置。Playwright 目标及账号的执行来源是 [web-private.json](storage.md#运行产物)，与模型配置和运行快照分开存放。
 
-写入只有两条路径，都经同一把锁读取、合并、校验并原子写入，其他项目和未修改的角色原样保留：
-
-- `host_config.py ensure-run` 保存本阶段问题的回答，配置齐全后从最新持久设置写出新 run 快照；加 `--config-only` 时只保存、不建 run。
-- `host_config.py save` 保存用户确认的修改而不启动测试。`--overrides` 写顶层 roles/defaultEffort/execution，`--project-overrides` 写当前 projects 条目。
+- `host_config.py save` 是设置的唯一写入路径：经同一把锁读取、合并、校验并原子写入，其他项目和未修改的角色原样保留，不启动测试。`--overrides` 写顶层 roles/defaultEffort/execution，`--project-overrides` 写当前 projects 条目。
+- `host_config.py ensure-run` 从最新持久设置与默认值写出新 run 快照；加 `--config-only` 时只报告生效设置与私有文件、不建 run。
 
 生效优先级为：当前 Agent 顶层配置 > 当前项目条目 > Skill 默认。顶层 execution 与项目同名字段冲突时，先和用户确认保存范围。角色绑定语义见 [模型映射](models.md#保存与执行)。快照随 run 冻结；已有 run 的调整走 [配置变更路由](../../decision-router/references/config-changes.md)，只作用于后续调用。
 
@@ -21,15 +19,9 @@
 
 关闭需要真实的用户授权记录，保存为后续默认值需要用户明确授权这一保存范围。每个 run 按 [评审证据契约](../../argus/references/case-review.md#本地证据契约) 关联关闭依据，持久化的 false 本身只是设置，授权以证据为准。开关随快照冻结，更改后的值从下一个 run 开始生效。
 
-## 执行并发
-
-`execution.parallelEnabled` 缺失或为 false 时，新 run 固定 executionConcurrency=1。用户选择启用后，引导其在本机私有文件准备 [专用并发账号池](../../argus/references/execution-planning.md#专用并发账号池)，并可填写正整数 `maxConcurrency` 作为上限。
-
-上限取值与实际 executionConcurrency 由 [共享调度规划器](../../argus/references/execution-planning.md#新-run-执行规划必需) 计算并冻结；已有 workers=2 不等于并行授权。
-
 ## 字段与验证
 
-字段名、类型与枚举值由 `config_schema.py` 校验，以脚本报错为准；下表只写脚本判断不了的语义。目标、账户和发布设置只存在本机。
+字段名、类型与枚举值由 `config_schema.py` 校验，以脚本报错为准；下表只写脚本判断不了的语义。目标与账户只存在本机私有文件。
 
 | 字段 | 约束 |
 | --- | --- |
@@ -37,27 +29,11 @@
 | defaultEffort / roles.*.effort | 默认强度与角色覆盖；取 session/model-default 或该模型实际支持的档位，各宿主用各自的级别；决策模型强度 N/A |
 | roles.*.mode | 只有 delegate：经宿主子 Agent 调用所绑定的 provider/model，沿用宿主现有认证；先验证委派能力与授权，缺少时 BLOCKED。旧配置中的 api 模式会被拒绝，用 `save --overrides` 为该角色保存 delegate 绑定 |
 | vision | requires 包含 image-input，需要实测或可信的宿主能力证据 |
-| execution | retries 0..1，资源与数据隔离实测 |
+| execution | 执行固定串行（executionConcurrency=1）；retries 0..1；`generationConcurrency` 只控制生成槽位 |
 | execution.exploration | 可选；预算与缓存字段及默认值由 [探索工具](../../argus/scripts/exploration.py) 的 limits 校验，流程见 [探索契约](../../argus/references/page-diagnostics.md)；随 run 冻结，与 runner retries 相互独立 |
-| bugPublisher | provider 与 method 分开；provider 为企微、飞书、其他实际平台或 local；默认未启用，所选方式需能力验证 |
-| caseFormat | 用例评审文件格式，随 run 冻结；第 2 阶段 render 的 `--format`、design 门禁检查的评审文件和执行结果表都按它 |
-| viewInProject | 产物视图是否放在当前会话项目的 `<项目>/.argus/`，默认 true，在本机配置页修改，见 [产物视图](storage.md#产物视图) |
-| delivery | 本地也是正式交付，both 两边都要完成；onFailure 默认 ask；online/both 需要在线通道 |
+| caseFormat | 用例评审文件格式，默认 xmind，随 run 冻结；第 2 阶段 render 的 `--format`、design 门禁检查的评审文件和执行结果表都按它 |
+| viewInProject | 产物视图是否放在当前会话项目的 `<项目>/.argus/`，默认 true，用 `save --project-overrides` 修改，见 [产物视图](storage.md#产物视图) |
 
 环境变量名匹配 `[A-Za-z_][A-Za-z0-9_]*`。URL 只接受预期协议，并拒绝用户信息和 token 查询；执行目标限制在授权主机与路径。密钥以环境变量名引用，config 和输出中都只出现变量名；headers 只记录头名与 secretEnv 引用。
 
 执行方式验证通过后才标为已切换，未知协议 BLOCKED。
-
-## Bug 记录设置
-
-provider/method 取值、auto 路由、回退与读回验收以 [通道规范](../../bug-reporter/references/channels.md) 为准。目标用 targetEnv 或非敏感 targetUrl 引用，含认证信息的 Webhook 只用安全引用。记录方式的变更从新 run 开始，或在本次 manifest 中记录明确的回退选择。
-
-传给 `save --project-overrides` 的本地表格设置片段如下，Agent 会把它写入 `projects.<projectId>`：
-
-```json
-{
-  "schemaVersion": 1,
-  "delivery": {"mode": "local", "requiresReadback": true, "onFailure": "ask"},
-  "bugPublisher": {"provider": "local", "method": "local", "tableAction": "create", "enabled": true}
-}
-```

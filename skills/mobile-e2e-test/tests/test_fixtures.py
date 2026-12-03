@@ -55,14 +55,16 @@ class FixtureSpecTest(unittest.TestCase):
                         "isolationVerified": True, "resources": fixtures.business_locks(SPEC, [case])}
                 plan = freeze({"schemaVersion": 1, "runId": name, "inputHash": "a" * 64, "generationConcurrency": 1,
                                "executionConcurrency": 2, "tasks": [task]},
-                              {"execution": {"parallelEnabled": True}}, inventory, {})
+                              {"execution": {}}, inventory, {})
                 path = root / f"{name}.json"
                 path.write_text(json.dumps(plan))
                 return Queue(path, path.with_suffix(".state"), root / "leases.json")
 
             self.assertTrue(queue("first", "C-1").operate("claim", worker="w1"))
             self.assertIsNone(queue("second", "C-2").operate("claim", worker="w2"))
-            self.assertTrue(queue("third", "C-3").operate("claim", worker="w3"))
+            locks = {case: set(fixtures.business_locks(SPEC, [case])) for case in ("C-1", "C-2", "C-3")}
+            self.assertTrue(locks["C-1"] & locks["C-2"])
+            self.assertFalse(locks["C-1"] & locks["C-3"])
 
 
 class PrefixAndCalibrationTest(unittest.TestCase):

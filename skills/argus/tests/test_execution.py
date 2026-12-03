@@ -35,7 +35,7 @@ class ExecutionTests(unittest.TestCase):
     def plan(self, tasks, settings=None, private=None, name='run'):
         base = dict(schemaVersion=1, runId=name, inputHash='a'*64,
                     generationConcurrency=2, executionConcurrency=9, tasks=tasks)
-        return freeze(base, {'execution': settings if settings is not None else {'parallelEnabled': True}},
+        return freeze(base, {'execution': settings if settings is not None else {}},
                       self.inventory, self.private if private is None else private)
 
     def queue(self, plan):
@@ -43,30 +43,25 @@ class ExecutionTests(unittest.TestCase):
         path.write_text(json.dumps(plan))
         return Queue(path, path.with_suffix('.state'), self.root / 'leases.json')
 
-    def test_serial_default_and_limits_precedence(self):
+    def test_always_serial_ignores_legacy_parallel_settings(self):
         tasks = [task(str(i)) for i in range(4)]
-        for settings in ({}, {'workers': 8}, {'executionConcurrency': 8},
-                         {'parallelEnabled': False, 'maxConcurrency': 8}):
-            self.assertEqual(self.plan(tasks, settings)['executionConcurrency'], 1)
-        for settings, expected in [({'parallelEnabled': True}, 3),
-            ({'parallelEnabled': True, 'workers': 2}, 2),
-            ({'parallelEnabled': True, 'workers': 1, 'executionConcurrency': 2}, 2),
-            ({'parallelEnabled': True, 'workers': 3, 'executionConcurrency': 3, 'maxConcurrency': 1}, 1)]:
-            self.assertEqual(self.plan(tasks, settings)['executionConcurrency'], expected)
+        for settings in ({}, {'workers': 8}, {'parallelEnabled': True, 'maxConcurrency': 8}):
+            plan = self.plan(tasks, settings)
+            self.assertEqual(plan['executionConcurrency'], 1)
+            self.assertFalse(plan['executionPlanning']['parallelEnabled'])
+        q = self.queue(self.plan(tasks))
+        self.assertIsNotNone(q.operate('claim', worker='a'))
+        self.assertIsNone(q.operate('claim', worker='b'))
 
     def test_role_combinations_and_no_secret_export(self):
         req = [{'role': r, 'tenant': 't'} for r in ('admin', 'user')]
         plan = self.plan([task(str(i), login=True, accountRequirements=req) for i in range(3)])
-        self.assertEqual(plan['executionConcurrency'], 2)
+        self.assertEqual(len(plan['tasks'][0]['bindings'][0]['accountRefs']), 2)
         self.assertNotIn('TEST-SECRET', json.dumps(plan))
-        q = self.queue(plan)
-        a, b = [q.operate('claim', worker=w) for w in ('a', 'b')]
-        self.assertIsNotNone(b)
-        self.assertNotEqual(a['binding']['accountRefs'], b['binding']['accountRefs'])
-        self.assertIsNone(q.operate('claim', worker='c'))
 
     def test_public_tasks_not_limited_by_accounts(self):
-        self.assertEqual(self.plan([task(str(i)) for i in range(3)], private={})['executionConcurrency'], 3)
+        plan = self.plan([task(str(i)) for i in range(3)], private={})
+        self.assertTrue(all(t['bindings'] for t in plan['tasks']))
 
     def test_cross_platform_same_account_and_alias_principal(self):
         for mobile in (account('a'), account('alias', principalId='same')):
@@ -129,10 +124,6 @@ class ExecutionTests(unittest.TestCase):
         q.operate('claim', worker='a')
         other = self.queue(self.plan([task('b', 'mobile', resources=['business:shared'])], name='other'))
         self.assertIsNone(other.operate('claim', worker='b'))
-        mobile = self.queue(self.plan([task('c', 'mobile'), task('d', 'mobile')], name='mobile'))
-        claims = [mobile.operate('claim', worker=w) for w in ('c', 'd')]
-        self.assertTrue(all(claims))
-        self.assertNotEqual(claims[0]['binding']['routeId'], claims[1]['binding']['routeId'])
 
     def test_serial_guard_both_directions_across_runs(self):
         for serial_first in (False, True):

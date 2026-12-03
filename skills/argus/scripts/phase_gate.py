@@ -21,7 +21,6 @@ from zipfile import BadZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus/scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "bug-reporter" / "scripts"))
-from publication_config import resolve_publication
 from common import digest, file_hash, run_layout, safe_path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "mobile-e2e-test/scripts/harness"))
 from mobile_kit import mobile_check_gaps
@@ -1023,7 +1022,7 @@ class Gate:
             self.gaps.extend(precondition_consumption_gaps(
                 self.run_dir, plan.get("tasks") or [], items, consumed_preconditions(raw_outputs)))
 
-    # --- 所选交付与读回 ---
+    # --- 本地交付与读回 ---
     def delivery(self) -> None:
         self._interaction_review()
         if any(run_layout.path(self.run_dir, key).is_file() for key in RAW_OUTPUTS.values()):
@@ -1032,28 +1031,13 @@ class Gate:
             snapshot = read_json(run_layout.path(self.run_dir, "config"))
             if snapshot["runId"] != (self.manifest or {}).get("runId"):
                 raise ValueError("交付快照与 manifest.runId 不符")
-            config = resolve_publication(snapshot, self.manifest or {})
-            mode = config["delivery"]["mode"]
-            if mode not in {"local", "online", "both"}:
-                raise ValueError("delivery.mode 必须为 local/online/both")
-            publication = (self.manifest or {}).get("publication") or {}
-            accepted = publication.get("acceptedDelivery", mode)
-            if accepted != mode:
-                delivery = config["delivery"]
-                if not (accepted == "local" and publication.get("requestedDelivery") == mode
-                        and publication.get("reason")
-                        and (delivery.get("onFailure") == "local" or publication.get("userChoice"))):
-                    raise ValueError("交付方式变更缺少原方式、原因或用户回退选择")
-            if accepted in {"local", "both"}:
-                receipt = read_json(run_layout.path(self.run_dir, "localReceipt"))
-                if not isinstance(receipt, dict):
-                    raise ValueError("缺少本地交付回执 local-publish.json")
-                from local_table import validate_receipt
-                validate_receipt(receipt, run_layout.path(self.run_dir, "config"))
-                self._delivery_bug_count(receipt["deliveryBugRows"])
-                self._interaction_review(bug_fingerprints=set(receipt.get("bugFingerprints", [])))
-            if accepted in {"online", "both"}:
-                self._online_delivery(snapshot)
+            receipt = read_json(run_layout.path(self.run_dir, "localReceipt"))
+            if not isinstance(receipt, dict):
+                raise ValueError("缺少本地交付回执 local-publish.json")
+            from local_table import validate_receipt
+            validate_receipt(receipt, run_layout.path(self.run_dir, "config"))
+            self._delivery_bug_count(receipt["deliveryBugRows"])
+            self._interaction_review(bug_fingerprints=set(receipt.get("bugFingerprints", [])))
         except (ValueError, KeyError, TypeError, AttributeError, OSError, ImportError, BadZipFile) as exc:
             self.need(False, "交付未完成：" + str(exc))
 
@@ -1073,38 +1057,6 @@ class Gate:
             fingerprints = {bug["fingerprint"] for bug in bugs}
             if count != len(fingerprints):
                 raise ValueError("交付缺陷数与本 run 确认缺陷指纹数不一致")
-
-    def _online_delivery(self, snapshot) -> None:
-        receipt = read_json(run_layout.path(self.run_dir, "onlineReceipt"))
-        if not (isinstance(receipt, dict) and receipt.get("schemaVersion") == 1
-                and receipt.get("runId") == snapshot["runId"]
-                and receipt.get("status") == "ONLINE_COMPLETED"
-                and type(receipt.get("bugCount")) is int and receipt["bugCount"] >= 0):
-            raise ValueError("缺少有效 publish.json（在线记录及汇总读回）")
-        self._delivery_bug_count(receipt["bugCount"])
-        for key, count in (("bugTable", receipt["bugCount"]), ("runTable", 1)):
-            table = receipt.get(key) or {}
-            if not re.fullmatch(r"https?://[^\s]+", str(table.get("url", ""))):
-                raise ValueError(f"publish.json {key} 缺少真实表链接")
-            path = safe_path(self.run_dir, table.get("readbackRef", ""))
-            if not path.is_file() or file_hash(path) != table.get("readbackHash"):
-                raise ValueError(f"{key} 读回证据缺失或哈希不符")
-            data = read_json(path)
-            if not (isinstance(data, dict) and data.get("runId") == snapshot["runId"]
-                    and isinstance(data.get("rows"), list) and len(data["rows"]) == count
-                    and all(isinstance(row, dict) and isinstance(row.get("recordId"), str)
-                            and row["recordId"].strip() and isinstance(row.get("values"), dict)
-                            and row["values"] for row in data["rows"])
-                    and len({row["recordId"] for row in data["rows"]}) == count):
-                raise ValueError(f"{key} 读回缺少本 run 的实际记录（预期 {count} 行）")
-            if key == "bugTable":
-                fingerprints = {row["fingerprint"] for row in data["rows"]
-                                if isinstance(row.get("fingerprint"), str) and HEX64.fullmatch(row["fingerprint"])}
-                self._interaction_review(bug_fingerprints=fingerprints)
-            if key == "runTable" and data["rows"][0].get("runId") != snapshot["runId"]:
-                raise ValueError("测试汇总读回记录不属于本 run")
-            if key == "runTable" and data["rows"][0]["values"].get("测试bug数") != receipt["bugCount"]:
-                raise ValueError("测试汇总实际读回的测试bug数与发布缺陷数不一致")
 
     # --- 报告 ---
     def report(self) -> None:

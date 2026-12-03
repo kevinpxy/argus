@@ -19,7 +19,6 @@ from urllib.request import url2pathname
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "setup-argus" / "scripts"))
 from layout import is_run_location
 import run_layout
-from publication_config import resolve_publication
 
 BUG_COLUMNS = {"priority": "优先级", "module": "模块", "title": "标题描述",
                "reproduction": "操作步骤", "evidence": "证据（截图）", "expected": "期望"}
@@ -389,12 +388,10 @@ def delivery_xlsx(path, bug_rows, summary_rows, base_dir=None):
 def validate_receipt(receipt, run_config, local_format=None):
     """Validate actual delivery files before accepting local completion."""
     snapshot = json.loads(run_config.read_text())
-    manifest_path = run_config.parent / "manifest.json"
-    config = resolve_publication(snapshot, json.loads(manifest_path.read_text()) if manifest_path.exists() else {})
-    frozen_format = config.get("bugPublisher", {}).get("localFormat")
+    frozen_format = snapshot.get("config", {}).get("bugPublisher", {}).get("localFormat")
     if frozen_format and local_format and frozen_format != local_format:
         raise ValueError("local format differs from frozen choice")
-    selected = frozen_format or local_format
+    selected = frozen_format or local_format or receipt.get("format")
     if receipt.get("status") == "CSV_READY":
         raise ValueError("旧 CSV_READY 回执只验证了 CSV；用本 run 原交付输入重新运行 local_table.py")
     if (receipt.get("schemaVersion") != 1 or receipt.get("runId") != snapshot["runId"]
@@ -446,7 +443,7 @@ def validate_receipt(receipt, run_config, local_format=None):
     return receipt
 
 
-def publish(run_config, data, fallback_approved=False, *, delivery_date, feature_name, local_format=None):
+def publish(run_config, data, *, delivery_date, feature_name, local_format=None):
     try:
         if not isinstance(delivery_date, str) or not re.fullmatch(r"[0-9]{8}", delivery_date):
             raise ValueError("invalid delivery date")
@@ -486,20 +483,14 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
         executed = None
     if not executed:
         raise ValueError("run has no execution results.json; pass the execution gate first")
-    manifest_path = run_config.parent / "manifest.json"
-    config = resolve_publication(snapshot, json.loads(manifest_path.read_text()) if manifest_path.exists() else {})
-    delivery = config["delivery"]
-    selected_format = config.get("bugPublisher", {}).get("localFormat")
+    selected_format = snapshot.get("config", {}).get("bugPublisher", {}).get("localFormat")
     if selected_format and local_format and selected_format != local_format:
         raise ValueError("local format differs from frozen choice")
-    local_format = selected_format or local_format
+    local_format = selected_format or local_format or "xlsx"
     if local_format not in {"csv", "xlsx"}:
         raise ValueError("unsupported local format")
     if local_format == "xlsx":
         import openpyxl  # Check workbook support before updating cumulative tables.
-    if (delivery["mode"] not in {"local", "both"} and delivery.get("onFailure", "ask") != "local"
-            and config.get("bugPublisher", {}).get("tableAction") != "import" and not fallback_approved):
-        raise ValueError("local fallback has not been selected")
     summary = data["summary"]
     if not isinstance(summary, dict) or not {"status", "scope", "coverage", "p0", "counts", "cleanup", "limitations",
                                             "featureOverview", "caseCount", "executedCount", "passedCount",
@@ -631,7 +622,7 @@ def publish(run_config, data, fallback_approved=False, *, delivery_date, feature
             else:
                 delivery_xlsx(bug_delivery, expected_bugs, [runs[run_id]], run_dir)
         delivery_rel = run_layout.rel(run_config.resolve().parent, "delivery")
-        receipt = {"schemaVersion": 1, "runId": run_id, "status": "LOCAL_COMPLETED", "format": local_format, "onlineStatus": "NOT_CONFIRMED",
+        receipt = {"schemaVersion": 1, "runId": run_id, "status": "LOCAL_COMPLETED", "format": local_format,
                    "bugTable": str(bug_path), "runTable": str(run_path), "bugDelivery": f"{delivery_rel}/{bug_delivery.name}", "summaryDelivery": f"{delivery_rel}/{summary_delivery.name}", "bugRows": len(existing), "runRows": len(runs),
                    "deliveryBugRows": len(bugs), "deliveryRunRows": 1, "bugFingerprints": sorted(fingerprints),
                    "deliveryHashes": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in [bug_delivery, summary_delivery]},
@@ -656,11 +647,10 @@ def main():
     p.add_argument("--input", type=Path, required=True, help="schemaVersion/runId/bugs/summary JSON")
     p.add_argument("--delivery-date", required=True, help="Frozen delivery date YYYYMMDD")
     p.add_argument("--feature-name", required=True, help="Frozen feature name for this run")
-    p.add_argument("--local-format", choices=("csv", "xlsx"), help="Explicit fallback choice when the frozen config has no local format")
-    p.add_argument("--fallback-approved", action="store_true", help="Use only after the user selected local fallback for this run")
+    p.add_argument("--local-format", choices=("csv", "xlsx"), help="Delivery format when the frozen config has none; defaults to xlsx")
     args = p.parse_args()
     try:
-        result = publish(args.run_config, json.loads(args.input.read_text()), args.fallback_approved, delivery_date=args.delivery_date, feature_name=args.feature_name, local_format=args.local_format)
+        result = publish(args.run_config, json.loads(args.input.read_text()), delivery_date=args.delivery_date, feature_name=args.feature_name, local_format=args.local_format)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (ValueError, KeyError, TypeError, AttributeError, OSError, ImportError, BadZipFile, ParseError, EOFError) as exc:

@@ -37,8 +37,7 @@ class ConfigUiTests(unittest.TestCase):
 
         app = config_ui.WebFormApp(
             self.project, "claude", "execute", "web",
-            self.runtime_dir, self.state_dir, skills=("web", "performance", "security"),
-            available_channels=["wecom_cli"], port=43210,
+            self.runtime_dir, self.state_dir, port=43210,
         )
         token = app.token
         base = "http://127.0.0.1:43210"
@@ -60,7 +59,9 @@ class ConfigUiTests(unittest.TestCase):
         self.assertNotIn("SUPER_SECRET_PASSWORD", body)
         state = json.loads(body)
         self.assertTrue(state["privateData"]["web"]["accounts"]["default"]["hasPassword"])
-        self.assertEqual(state["detectedChannels"], ["wecom_cli"])
+        self.assertEqual(set(state["sections"]), {"web", "mobile", "mysql"})
+        self.assertEqual(state["defaults"], {"caseFormat": "xmind", "requireHumanCaseReview": True})
+        self.assertNotIn("prefs", state)
 
         code, _, _, _ = app.handle(
             "POST", f"/api/save?token={token}",
@@ -77,15 +78,6 @@ class ConfigUiTests(unittest.TestCase):
         self.assertIn("baseUrl", bad_bytes.decode("utf-8"))
 
         payload = {
-            "prefs": {
-                "viewInProject": True,
-                "caseFormat": "xmind",
-                "requireHumanCaseReview": True,
-                "parallelEnabled": False,
-                "modelMode": "inherit",
-                "deliveryMode": "local",
-                "localFormat": "xlsx",
-            },
             "privateData": {
                 "web": {
                     "baseUrl": "https://staging.example",
@@ -94,21 +86,6 @@ class ConfigUiTests(unittest.TestCase):
                         "default": {"username": "alice", "password": "", "keepExistingPassword": True},
                         "admin": {"username": "bob", "password": "NEW_ADMIN_SECRET", "keepExistingPassword": False},
                     },
-                },
-                "performance": {
-                    "targetHost": "https://perf.example",
-                    "nonProductionConfirmed": True,
-                    "maxVUs": 20,
-                    "maxDuration": "120s",
-                    "window": "2026-12-02 14:00-16:00 +08:00",
-                },
-                "security": {
-                    "allowedHosts": ["staging.example"],
-                    "excludePaths": ["/logout"],
-                    "scanMode": "passive",
-                    "activeScanAuthorized": False,
-                    "validWindow": "2026-12-02 14:00-16:00 +08:00",
-                    "maxRequestsPerSecond": 5,
                 },
             },
         }
@@ -131,10 +108,7 @@ class ConfigUiTests(unittest.TestCase):
         self.assertEqual(saved_web["accounts"]["default"]["password"], "SUPER_SECRET_PASSWORD")
         self.assertEqual(saved_web["accounts"]["admin"]["password"], "NEW_ADMIN_SECRET")
         self.assertIn("accountPools", saved_web)
-        self.assertEqual((self.project_dir / "performance-private.json").stat().st_mode & 0o777, 0o600)
-        self.assertEqual((self.project_dir / "security-private.json").stat().st_mode & 0o777, 0o600)
-        saved_cfg = json.loads((self.runtime_dir / "argus-model.json").read_text())
-        self.assertEqual(saved_cfg["projects"]["app"]["caseFormat"], "xmind")
+        self.assertFalse((self.runtime_dir / "argus-model.json").exists(), "配置页只写私有文件，不写偏好")
 
     def test_web_form_cancel_sets_cancelled_receipt_and_shutdown(self):
         app = config_ui.WebFormApp(
@@ -147,25 +121,16 @@ class ConfigUiTests(unittest.TestCase):
         )
         self.assertEqual((code, shutdown, app.receipt["status"]), (200, True, "CANCELLED"))
 
-    def test_apply_submission_preserves_extra_fields_and_validates_online_bug_urls(self):
-        with self.assertRaises(config_ui.ConfigError):
-            config_ui.apply_submission(
-                self.project, "claude", "publish", None,
-                {"prefs": {"deliveryMode": "online", "onlineProvider": "feishu",
-                           "tableAction": "existing", "targetUrl": "not-a-url"}},
-                self.runtime_dir, self.state_dir,
-            )
+    def test_apply_submission_saves_private_file_and_ignores_preferences(self):
         receipt = config_ui.apply_submission(
             self.project, "claude", "execute", "web",
-            {"prefs": {"deliveryMode": "local", "localFormat": "xlsx", "modelMode": "custom",
-                       "defaultEffort": "high", "roles": {"case_review": {"model": "m1", "effort": "medium"}}},
+            {"prefs": {"caseFormat": "csv"},
              "privateData": {"web": {"baseUrl": "https://test.example", "accounts": {}}}},
             self.runtime_dir, self.state_dir,
         )
         self.assertEqual(receipt["status"], "SAVED")
         self.assertEqual(receipt["privateFiles"][0]["status"], "FILLED")
-        cfg = json.loads((self.runtime_dir / "argus-model.json").read_text())
-        self.assertEqual(cfg["roles"]["case_review"], {"mode": "delegate", "model": "m1", "effort": "medium"})
+        self.assertFalse((self.runtime_dir / "argus-model.json").exists())
 
     def test_wizard_saves_0600_and_preserves_password_on_blank_enter(self):
         web_file = self.project_dir / "web-private.json"
@@ -176,7 +141,6 @@ class ConfigUiTests(unittest.TestCase):
         web_file.chmod(0o600)
 
         answers = iter([
-            "y",                        # use_defaults
             "https://new.example",      # baseUrl
             "n",                        # public_only
             "alice",                    # username
@@ -230,12 +194,11 @@ class ConfigUiTests(unittest.TestCase):
     def test_config_ui_page_disables_save_until_state_loaded_and_guards_null_state(self):
         html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
         self.assertRegex(html, r'id="btnSave"[^>]*disabled')
-        self.assertRegex(html, r'id="btnDefaults"[^>]*disabled')
         self.assertIn("if (!STATE)", html)
         self.assertIn("配置加载失败", html)
-        self.assertIn("XMind（推荐）", html)
-        self.assertNotIn('data-val="both"', html)
         self.assertIn("/api/pick-file", html)
+        for retired in ("secPrefs", "secPerf", "secSec", "caseFormat\"", "parallel"):
+            self.assertNotIn(retired, html)
 
     def test_state_exposes_local_project_dir_xmind_default_and_pick_file_endpoint(self):
         app = config_ui.WebFormApp(
@@ -249,7 +212,7 @@ class ConfigUiTests(unittest.TestCase):
         self.assertEqual(code, 200)
         state = json.loads(state_bytes.decode("utf-8"))
         self.assertEqual(state["projectDir"], str(self.project_dir))
-        self.assertEqual(state["prefs"]["caseFormat"], "xmind")
+        self.assertEqual(state["defaults"]["caseFormat"], "xmind")
 
         code, _, _, _ = app.handle(
             "POST", f"/api/pick-file?token={token}",

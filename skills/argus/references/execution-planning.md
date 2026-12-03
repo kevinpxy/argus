@@ -10,7 +10,7 @@
 python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventory.json> <queue/plan.json> --web-private <projectDir/web-private.json> --mobile-private <projectDir/mobile-private.json>
 ```
 
-只传范围内存在的私有文件。并行开关与上限的取值见 [执行并发](../../setup-argus/references/config.md#执行并发)，由该命令计算并随队列哈希冻结，同时记录 bindings 和缺资源任务的 blockedReason。资源减少时少启动或阻塞；增加资源并提高上限用新 run。命令只做规划，不启动 runner，也不代表门禁通过。
+只传范围内存在的私有文件。当前阶段执行固定串行（executionConcurrency=1），随队列哈希冻结，同时记录 bindings 和缺资源任务的 blockedReason。资源不足时阻塞对应任务。命令只做规划，不启动 runner，也不代表门禁通过。
 
 **inventory.json** 由宿主依据真实探测生成：
 
@@ -64,9 +64,9 @@ python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventor
 - 端口统一登记为 `port:<host>:<number>`。Android 核对 udid/systemPort，用到 WebView 或录像时核对 chromedriverPort/mjpegServerPort。iOS 核对 udid/wdaLocalPort，Xcode 模式另核对 derivedDataPath 与签名。只用空闲端口。参考 [UiAutomator2](https://github.com/appium/appium-uiautomator2-driver) 与 [XCUITest](https://appium.github.io/appium-xcuitest-driver/latest/guides/parallel-tests/) 对应版本文档。
 - Session ID、实际 capabilities、驱动版本写入受保护证据。无论正常还是异常，先采证据，再在 finally 中 delete session、清理资源，确认 Session 结束后 finish。单设备最多一个执行会话；设备锁管不到后端数据竞争，后端账号和数据也要隔离。
 
-## 专用并发账号池
+## 账号池
 
-启用执行并行时，引导用户在现有 `web-private.json` 或 `mobile-private.json` 中本地编辑 `accountPools`，格式为角色 → 租户 → 账号数组，无租户用空字符串。文件保持权限 0600，密码只存在于这些文件和 runner 内存中。创建模板只增加空字段。
+同一角色或租户需要多个专用账号时，引导用户在现有 `web-private.json` 或 `mobile-private.json` 中本地编辑 `accountPools`，格式为角色 → 租户 → 账号数组，无租户用空字符串。文件保持权限 0600，密码只存在于这些文件和 runner 内存中。创建模板只增加空字段。
 
 ```json
 {
@@ -82,4 +82,4 @@ python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventor
 
 模板空值需本地补齐，或移除可选的 principalId 后再校验。principalId 是同一实际登录主体的稳定标识，Web/Mobile 用别名登录同一账号时填相同值。登录策略与身份映射验证通过后才把 loginPolicyVerified 设为 true，并在私有 run 留下不含凭据的证据；未知时为 false，调度保守串行。即使为 true，同一账号仍互斥。每个 worker 分配独立专用账号或完整角色组合，认证缓存各自独立。
 
-旧 accounts 按角色和可选 tenant 继续可用，缺省 tenant 为空字符串。同一角色/租户存在 accountPools 时以池为准，空池表示该组合不可用；没有池的组合才用 accounts。池不足时降低并行数，需要登录却完全没有匹配组合时阻塞该任务。无需登录的任务标 requiresLogin=false，可用空 accounts。移动校验器和 execution.py 共用同一账号校验逻辑，错误信息只描述字段。
+旧 accounts 按角色和可选 tenant 继续可用，缺省 tenant 为空字符串。同一角色/租户存在 accountPools 时以池为准，空池表示该组合不可用；没有池的组合才用 accounts。需要登录却完全没有匹配组合时阻塞该任务。无需登录的任务标 requiresLogin=false，可用空 accounts。移动校验器和 execution.py 共用同一账号校验逻辑，错误信息只描述字段。

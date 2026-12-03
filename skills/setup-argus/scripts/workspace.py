@@ -111,7 +111,6 @@ def configure(project, host, runtime_dir=None, overrides=None, save=False, sessi
     runtime = {k: v for k, v in current.items() if k != "projects"}
     effective = merge(merge(initial_config(), current["projects"][paths["projectId"]]), runtime)
     effective.pop("host", None)
-    project_settings({"schemaVersion": 1, "delivery": effective["delivery"], "bugPublisher": effective["bugPublisher"]})
     sources = {"configPath": str(runtime_path) if runtime_path else None,
                "projectId": paths["projectId"],
                "projectDir": str(paths["projectDir"]), "stateRoot": str(paths["stateRoot"])}
@@ -156,7 +155,6 @@ def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=
         effective["caseFormat"] = case_format
     saved = load_json(runtime_path) if runtime_path else {}
     project_saved = saved.get("projects", {}).get(project_id, {})
-    delivery_configured = "mode" in project_saved.get("delivery", {})
     project_dir = Path(sources["projectDir"])
     runs = suite_runs(project_dir, suite)
     sources = {**sources, "suite": runs.parent.name,
@@ -167,8 +165,7 @@ def freeze_run(project, host, run_id, session=None, runtime_dir=None, state_dir=
     for directory in (runs.parent.parent, runs.parent, runs, snapshot.parent):
         directory.mkdir(exist_ok=True, mode=0o700)
     write_json(snapshot, {"schemaVersion": 1, "runId": run_id, "host": host,
-                          "config": effective, "sources": sources, "sessionEffective": session or {},
-                          "deliveryConfiguredAtFreeze": delivery_configured}, immutable=True)
+                          "config": effective, "sources": sources, "sessionEffective": session or {}}, immutable=True)
     return effective, sources, runtime_path, snapshot
 
 

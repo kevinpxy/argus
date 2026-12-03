@@ -23,7 +23,6 @@ Argus 通过一组 [Agent Skills](https://agentskills.io/) 编排软件测试。
 - **人工评审**：在执行前提交用例和必需矩阵，默认等待人工评审通过。评审通过即接受执行。
 - **形式化验证**：按需使用 TLA+ 分析状态、并发和重试等问题，将反例转为真实测试义务并跟踪回放。
 - **测试交付**：记录失败、证据和缺陷，输出结构化结果与测试报告。
-- **专项测试**：按用户选择执行性能或安全测试。
 
 ## 快速开始
 
@@ -180,8 +179,6 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 | [android-apk-install](skills/android-apk-install/SKILL.md) | 辅助安装：将用户指定的 APK 保留数据装到 ADB 连接的 Android 真机 |
 | [ios-ipa-install](skills/ios-ipa-install/SKILL.md) | 辅助安装：用 go-ios 免 Xcode 预检签名并将 IPA 或预签名 WDA 装到 iPhone |
 | [bug-reporter](skills/bug-reporter/SKILL.md) | 查重、记录缺陷并交付测试结果 |
-| [performance-test](skills/performance-test/SKILL.md) | 执行选定的 API 压测和数据库基准测试 |
-| [security-test](skills/security-test/SKILL.md) | 执行选定的安全测试 |
 | [skill-review](skills/skill-review/SKILL.md) | 仓库维护：改完 Skill 文档或门禁脚本后按 lessons.md 检查并修复到对齐原则 |
 
 ## 运行要求
@@ -190,7 +187,7 @@ Argus 为每次运行记录独立的 runId、配置和输入指纹。输入或�
 
 - **Agent 宿主**：Cursor、Codex、Claude Code、Antigravity、Grok、pi 等可读取 Agent Skills 的宿主；模型、子 Agent 和工具能力以实际宿主为准。
 - **测试输入**：提供完整 PRD、明确的测试范围、目标环境和必要授权。
-- **测试工具**：Web 测试依赖 Playwright；移动端真机测试依赖 Appium 和对应驱动。专项测试依赖所选工具。
+- **测试工具**：Web 测试依赖 Playwright；移动端真机测试依赖 Appium 和对应驱动。
 - **私有数据**：配置、凭据、测试数据和证据保存在仓库外的私有工作区。
 
 若宿主能力、工具、授权或证据不足，Argus 会报告阻塞或部分完成。测试结论以实际执行记录为准。
@@ -211,8 +208,6 @@ skills/
   ios-ipa-install/    iOS IPA / WDA 辅助安装
   bug-reporter/       缺陷记录与交付
   skill-review/       Skill 改动自检（仓库维护）
-  performance-test/   性能测试
-  security-test/      安全测试
 ```
 
 每个技能的入口为 `SKILL.md`；相关脚本和按需读取的规则位于各技能目录内。项目组织形式参考 [pstack](https://github.com/backnotprop/pstack)。

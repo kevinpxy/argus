@@ -10,8 +10,7 @@ VIEW_DIR = ".argus"
 # projectDir 根目录只允许这些条目；其他条目由 ensure-run 报告为 strayEntries，不自动删除。
 PROJECT_ENTRIES = {".project-id", ".prune.lock", ".DS_Store", ".sessions", SUITES, LEGACY_RUNS, "tables", "view",
                    "packages", "web-private.json", "mobile-private.json", "mysql-private.json",
-                   "performance-private.json", "security-private.json",
-                   "mysql-verification.json", "setup-answers.json"}
+                   "mysql-verification.json"}
 
 
 def suite_slug(name):
