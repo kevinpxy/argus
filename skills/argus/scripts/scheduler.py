@@ -12,9 +12,10 @@ import tempfile
 import time
 import uuid
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'prd-to-cases/scripts'))
-from generation import digest, require, path_names
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import digest, require, path_names
 from execution import conflicts
+from slots import DEFAULT_SLOTS, effective_slots
 
 
 def positive(value):
@@ -110,6 +111,7 @@ class Queue:
     def __init__(self, plan_path, state_path, leases):
         require(len({p.resolve() for p in (plan_path, state_path, leases)}) == 3,
                 'plan, state and leases must be different files')
+        self.plan_path = plan_path
         self.plan = read(plan_path, {})
         self.tasks = validate(self.plan)
         self.state_path = state_path
@@ -131,6 +133,8 @@ class Queue:
             rows = state['tasks']
             for tid in self.tasks:
                 rows.setdefault(tid, {'status': 'pending', 'attempt': 0})
+                if rows[tid].get('status') == 'pending':
+                    rows[tid].setdefault('enqueuedAt', now)
             result = None
             if operation == 'claim':
                 require(isinstance(worker, str) and worker, 'worker required')
@@ -158,14 +162,25 @@ class Queue:
                     if binding is None:
                         continue
                     tid = task['taskId']
+                    dependency_finished = [rows[dep].get('finishedAt') for dep in task.get('dependsOn', [])
+                                           if rows[dep].get('finishedAt') is not None]
+                    # Ready time is observable from the queue: dependencies are
+                    # the lower bound; the host can therefore separate queue
+                    # delay from actual worker occupancy without guessing.
+                    ready_at = max([rows[tid].get('enqueuedAt', now)] + dependency_finished)
                     row = {'status': 'running', 'attempt': rows[tid]['attempt'] + 1,
                            'worker': worker, 'token': uuid.uuid4().hex, 'startedAt': now,
-                           'deadline': now + task.get('timeoutSeconds', 600), 'binding': binding}
+                           'enqueuedAt': rows[tid].get('enqueuedAt', now),
+                           'readyAt': ready_at, 'deadline': now + task.get('timeoutSeconds', 600), 'binding': binding}
                     rows[tid] = row
                     owner = {'runId': self.plan['runId'], 'taskId': tid, 'token': row['token']}
                     for resource in binding['resources']:
                         leases[resource] = owner
-                    result = {**task, **row}
+                    result = {
+                        **task,
+                        **row,
+                        'dispatchHint': '一次性派发所有就绪异步子 Agent 后立即结束当前轮次，严禁调用 bash sleep 或轮询，等待原生完成通知唤醒。',
+                    }
                     break
             elif operation in ('finish', 'retry'):
                 require(task_id in rows, 'unknown task')
@@ -174,8 +189,24 @@ class Queue:
                 if operation == 'finish':
                     require(row['status'] == 'running' and stopped, 'confirm worker and session stopped before finishing')
                     require(outcome in ('completed', 'failed', 'cancelled') and evidence, 'outcome and evidence required')
+                    if outcome == 'completed' and task['kind'] == 'generation':
+                        ev_path = Path(str(evidence))
+                        declared_names = {Path(o).name for o in task.get('outputs') or []}
+                        require(ev_path.name != 'plan.json' or 'plan.json' in declared_names,
+                                'completed evidence cannot be plan.json; pass actual task output or result.json')
+                        if self.plan.get('timingRun') and ev_path.is_absolute():
+                            require(ev_path.is_file() and ev_path.stat().st_size > 0,
+                                    'completed evidence file is missing or empty: ' + str(evidence))
                     require(now >= row['startedAt'], 'finish precedes start')
-                    row.update(status=outcome, finishedAt=now, evidence=evidence, usage=usage or {})
+                    observed = dict(usage or {})
+                    observed.setdefault('queueSeconds', max(0, row['startedAt'] - row.get('readyAt', row['startedAt'])))
+                    if 'enqueuedAt' in row:
+                        observed.setdefault('dependencyWaitSeconds', max(0, row.get('readyAt', row['startedAt']) - row['enqueuedAt']))
+                    produced = last_output_time(evidence, now)
+                    if produced is not None and produced >= row['startedAt']:
+                        observed.setdefault('workerSeconds', round(produced - row['startedAt'], 3))
+                        observed.setdefault('agentIdleSeconds', round(now - produced, 3))
+                    row.update(status=outcome, finishedAt=now, evidence=evidence, usage=observed)
                     state['history'].append({'taskId': task_id, **row})
                     for resource in row.get('binding', {'resources': task.get('resources', [])})['resources']:
                         owner = leases.get(resource)
@@ -185,6 +216,7 @@ class Queue:
                     require(row['status'] == 'failed' and task.get('retrySafe', False), 'retry is not safe')
                     require(row['attempt'] < task.get('maxAttempts', 1), 'attempt budget exhausted')
                     row['status'] = 'pending'
+                    row['enqueuedAt'] = now
                 result = dict(row)
             elif operation == 'status':
                 result = {'tasks': rows, 'overdue': [tid for tid, r in rows.items()
@@ -199,7 +231,54 @@ class Queue:
             save(self.state_path, state)
             if operation != 'claim':
                 save(self.leases, leases)
+            run = self.plan.get('timingRun')
+            if run and operation in ('claim', 'finish'):
+                from datetime import datetime, timezone
+                stage = self.plan['timingStage']
+                manifest_path = Path(run) / 'manifest.json'
+                from timing import merge_segment, update
+                def measure(timing):
+                    attempts = list(rows.values()) + state['history']
+                    started = [r['startedAt'] for r in attempts if 'startedAt' in r]
+                    if started:
+                        segment = {'startedAt': datetime.fromtimestamp(min(started), timezone.utc).isoformat()}
+                        progress = None
+                        if all(r['status'] in ('completed', 'failed', 'cancelled') for r in rows.values()):
+                            finished = [r['finishedAt'] for r in attempts if 'finishedAt' in r]
+                            if finished:
+                                segment['endedAt'] = datetime.fromtimestamp(max(finished), timezone.utc).isoformat()
+                                segment['wallMs'] = round((max(finished) - min(started)) * 1000, 1)
+                        elif any(r['status'] == 'running' for r in rows.values()):
+                            # 进度起止：阶段仍在进行，open 标记实际完成了多少任务
+                            progress = {'done': sum(r['status'] == 'completed' for r in rows.values()),
+                                        'total': len(rows)}
+                        refs = {'probe': 'scheduler.py', 'queueStateRef': str(self.state_path.resolve()),
+                                'queuePlanRef': str(self.plan_path.resolve())}
+                        # 每个队列是该阶段的一段区间：不覆盖主 Agent 已打的开始点，也不丢上一轮
+                        slot = merge_segment(timing, stage, 'queue:' + refs['queuePlanRef'], segment, **refs)
+                        slot.pop('progress', None)
+                        if progress:
+                            slot['progress'] = progress
+                        return slot
+                update(manifest_path, measure)
+                if operation == 'finish':
+                    from metrics import record
+                    record(Path(run) / 'timing.metrics.jsonl', stage, None,
+                           'PASSED' if outcome == 'completed' else 'FAILED',
+                           durationMs=round((now - row['startedAt']) * 1000, 3),
+                           task=task_id, attempt=row['attempt'], source='scheduler.py',
+                           usage=observed)
             return result
+
+
+def last_output_time(evidence, now):
+    """Worker-written files finish before the host's batch finish; their mtime bounds real worker time."""
+    path = Path(evidence)
+    files = [path] if path.name != 'result.json' else []
+    if path.parent.is_dir():
+        files += [f for f in path.parent.iterdir() if f.is_file() and f.name != 'result.json']
+    times = [f.stat().st_mtime for f in files if f.exists() and f.stat().st_mtime <= now]
+    return max(times) if times else None
 
 
 def performance(plan, snapshot):
@@ -220,9 +299,9 @@ def performance(plan, snapshot):
                 'occupiedSeconds': elapsed if selected else 'unknown',
                 'llmSeconds': 'unknown', 'toolSeconds': 'unknown', 'totalTokens': 'unknown',
                 'queueSeconds': 'unknown', 'dependencyWaitSeconds': 'unknown',
-                'resourceWaitSeconds': 'unknown', 'agentIdleSeconds': 'unknown'}
+                'resourceWaitSeconds': 'unknown', 'agentIdleSeconds': 'unknown', 'workerSeconds': 'unknown'}
             for metric in ('llmSeconds', 'toolSeconds', 'totalTokens', 'queueSeconds',
-                           'dependencyWaitSeconds', 'resourceWaitSeconds', 'agentIdleSeconds'):
+                           'dependencyWaitSeconds', 'resourceWaitSeconds', 'agentIdleSeconds', 'workerSeconds'):
                 values = [r.get('usage', {}).get(metric) for r in selected]
                 if values and all(type(v) in (int, float) and math.isfinite(v) and v >= 0 for v in values):
                     groups[kind][metric] = sum(values)
@@ -230,11 +309,35 @@ def performance(plan, snapshot):
     return {'platforms': result, 'note': 'Occupied time includes LLM/tool waits; costs and idle time require host telemetry.'}
 
 
+DEFAULT_DESIGN_CONCURRENCY = DEFAULT_SLOTS
+
+
+def design_plan(source, run_id, concurrency=None, host_slots=None, budget_concurrency=None):
+    """Adapt isolated design tasks; unset limits dispatch every ready task up to the default cap."""
+    slots = effective_slots(concurrency, host_slots, budget_concurrency)
+    tasks = []
+    for row in source.get('tasks') or []:
+        tid = row.get('taskId') or row.get('name')
+        tasks.append({'taskId': tid, 'kind': 'generation', 'platform': 'shared',
+                      'taskType': row.get('taskType') or 'cases',
+                      'dependsOn': row.get('dependsOn', []),
+                      'outputs': [row['output']] if row.get('output') else [f"{tid}/{name}" for name in row.get('outputFiles', [])],
+                      'caseIds': row.get('caseIds', []),
+                      'retrySafe': True, 'maxAttempts': 3})
+    plan = {'schemaVersion': 1, 'runId': run_id, 'inputHash': digest(source),
+            'generationConcurrency': min(slots, len(tasks)), 'executionConcurrency': 1, 'tasks': tasks}
+    if host_slots is not None or budget_concurrency is not None or concurrency is not None:
+        plan['generationPlanning'] = {'hostSlots': host_slots, 'budgetConcurrency': budget_concurrency,
+                                      'configuredLimit': concurrency}
+    validate(plan)
+    return plan
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('plan', type=Path)
     p.add_argument('state', type=Path)
-    p.add_argument('operation', choices=('claim', 'finish', 'retry', 'status', 'report'))
+    p.add_argument('operation', choices=('prepare', 'claim', 'finish', 'retry', 'status', 'report'))
     p.add_argument('--leases', type=Path, required=True, help='Shared host-wide resource registry')
     p.add_argument('--worker')
     p.add_argument('--task')
@@ -243,8 +346,27 @@ def main():
     p.add_argument('--stopped', action='store_true')
     p.add_argument('--evidence')
     p.add_argument('--usage', type=Path, help='Observed metrics JSON; omit unavailable fields')
+    p.add_argument("--source", type=Path, help="Design task list: {tasks:[{taskId, output|outputFiles, dependsOn}]}")
+    p.add_argument("--run-id")
+    p.add_argument("--concurrency", type=int, help="Optional frozen configured design limit")
+    p.add_argument("--host-slots", type=int, help="Actual available design Agent slots")
+    p.add_argument("--budget-concurrency", type=int, help="Frozen budget's permitted simultaneous design tasks")
     a = p.parse_args()
     try:
+        if a.operation == 'prepare':
+            require(a.source and a.run_id, 'prepare requires source and run-id')
+            source = read(a.source, {})
+            plan = design_plan(source, a.run_id, a.concurrency, a.host_slots, a.budget_concurrency)
+            run = next((parent for parent in a.source.resolve().parents if (parent / 'manifest.json').is_file()), None)
+            require(run is not None, 'source must belong to a run with manifest.json')
+            plan['timingRun'] = str(run)
+            plan['timingStage'] = 'generation'
+
+            with locked(a.plan.with_suffix('.lock')):
+                require(not a.plan.exists() or read(a.plan, {}) == plan, 'changed queue plan; use a new path')
+                save(a.plan, plan)
+            print(json.dumps({'status': 'READY', 'tasks': len(plan['tasks'])}))
+            return 0
         queue = Queue(a.plan, a.state, a.leases)
         result = queue.operate('status' if a.operation == 'report' else a.operation, a.worker, a.task,
                     a.token, a.outcome, a.stopped, a.evidence, usage=read(a.usage, {}) if a.usage else None)

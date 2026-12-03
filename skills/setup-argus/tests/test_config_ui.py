@@ -1,0 +1,285 @@
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import config_ui
+from workspace import workspace_paths
+
+
+class ConfigUiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.project = self.root / "app"
+        self.project.mkdir()
+        (self.project / ".git").mkdir()
+        self.runtime_dir = self.root / "runtime"
+        self.state_dir = self.root / "state"
+        self.project_dir = workspace_paths(
+            self.project, "claude", self.runtime_dir, self.state_dir, allocate=True
+        )["projectDir"]
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_web_form_csrf_security_password_preservation_and_0600_save(self):
+        web_file = self.project_dir / "web-private.json"
+        web_file.write_text(json.dumps({
+            "baseUrl": "https://old.example",
+            "accounts": {"default": {"username": "alice", "password": "SUPER_SECRET_PASSWORD"}},
+            "accountPools": {"admin": {"": [{"username": "pool1", "password": "p1"}]}},
+        }))
+        web_file.chmod(0o600)
+
+        app = config_ui.WebFormApp(
+            self.project, "claude", "execute", "web",
+            self.runtime_dir, self.state_dir, port=43210,
+        )
+        token = app.token
+        base = "http://127.0.0.1:43210"
+
+        code, _, _, _ = app.handle("GET", "/api/state", {})
+        self.assertEqual(code, 403)
+        code, _, _, _ = app.handle("GET", "/api/state?token=wrong", {})
+        self.assertEqual(code, 403)
+
+        code, headers, html_bytes, _ = app.handle("GET", f"/?token={token}", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
+        self.assertIn("Argus 本机配置", html_bytes.decode("utf-8"))
+
+        code, _, state_bytes, _ = app.handle("GET", f"/api/state?token={token}", {})
+        self.assertEqual(code, 200)
+        body = state_bytes.decode("utf-8")
+        self.assertNotIn("SUPER_SECRET_PASSWORD", body)
+        state = json.loads(body)
+        self.assertTrue(state["privateData"]["web"]["accounts"]["default"]["hasPassword"])
+        self.assertEqual(set(state["sections"]), {"web", "mobile", "mysql"})
+        self.assertEqual(state["defaults"], {"caseFormat": "xmind", "requireHumanCaseReview": True})
+        self.assertNotIn("prefs", state)
+
+        code, _, _, _ = app.handle(
+            "POST", f"/api/save?token={token}",
+            {"Origin": "https://evil.example"}, b"{}",
+        )
+        self.assertEqual(code, 403)
+
+        bad_payload = json.dumps({"privateData": {"web": {"baseUrl": "https://user:pass@bad.example", "accounts": {}}}}).encode()
+        bad_code, _, bad_bytes, _ = app.handle(
+            "POST", f"/api/save?token={token}",
+            {"Origin": base}, bad_payload,
+        )
+        self.assertEqual(bad_code, 400)
+        self.assertIn("baseUrl", bad_bytes.decode("utf-8"))
+
+        payload = {
+            "privateData": {
+                "web": {
+                    "baseUrl": "https://staging.example",
+                    "allowedHosts": ["sso.example"],
+                    "accounts": {
+                        "default": {"username": "alice", "password": "", "keepExistingPassword": True},
+                        "admin": {"username": "bob", "password": "NEW_ADMIN_SECRET", "keepExistingPassword": False},
+                    },
+                },
+            },
+        }
+        code, _, saved_bytes, shutdown = app.handle(
+            "POST", f"/api/save?token={token}",
+            {"Origin": base, "X-Argus-Token": token},
+            json.dumps(payload).encode("utf-8"),
+        )
+        self.assertEqual(code, 200, saved_bytes.decode("utf-8"))
+        self.assertTrue(shutdown)
+        self.assertTrue(app.done.is_set())
+        saved_body = saved_bytes.decode("utf-8")
+        self.assertNotIn("SUPER_SECRET_PASSWORD", saved_body)
+        self.assertNotIn("NEW_ADMIN_SECRET", saved_body)
+        self.assertEqual(app.receipt["status"], "SAVED")
+
+        saved_web = json.loads(web_file.read_text())
+        self.assertEqual(web_file.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(saved_web["baseUrl"], "https://staging.example")
+        self.assertEqual(saved_web["accounts"]["default"]["password"], "SUPER_SECRET_PASSWORD")
+        self.assertEqual(saved_web["accounts"]["admin"]["password"], "NEW_ADMIN_SECRET")
+        self.assertIn("accountPools", saved_web)
+        self.assertFalse((self.runtime_dir / "argus-model.json").exists(), "配置页只写私有文件，不写偏好")
+
+    def test_web_form_cancel_sets_cancelled_receipt_and_shutdown(self):
+        app = config_ui.WebFormApp(
+            self.project, "claude", "cases", None,
+            self.runtime_dir, self.state_dir, port=43211,
+        )
+        code, _, _, shutdown = app.handle(
+            "POST", f"/api/cancel?token={app.token}",
+            {"Origin": "http://127.0.0.1:43211"}, b"{}",
+        )
+        self.assertEqual((code, shutdown, app.receipt["status"]), (200, True, "CANCELLED"))
+
+    def test_apply_submission_saves_private_file_and_ignores_preferences(self):
+        receipt = config_ui.apply_submission(
+            self.project, "claude", "execute", "web",
+            {"prefs": {"caseFormat": "csv"},
+             "privateData": {"web": {"baseUrl": "https://test.example", "accounts": {}}}},
+            self.runtime_dir, self.state_dir,
+        )
+        self.assertEqual(receipt["status"], "SAVED")
+        self.assertEqual(receipt["privateFiles"][0]["status"], "FILLED")
+        self.assertFalse((self.runtime_dir / "argus-model.json").exists())
+
+    def test_wizard_saves_0600_and_preserves_password_on_blank_enter(self):
+        web_file = self.project_dir / "web-private.json"
+        web_file.write_text(json.dumps({
+            "baseUrl": "https://old.example",
+            "accounts": {"default": {"username": "alice", "password": "KEEP_ME"}},
+        }))
+        web_file.chmod(0o600)
+
+        answers = iter([
+            "https://new.example",      # baseUrl
+            "n",                        # public_only
+            "alice",                    # username
+            "n",                        # enable mysql
+        ])
+        passwords = iter([""])
+
+        class _Sink:
+            def write(self, _):
+                pass
+            def flush(self):
+                pass
+
+        receipt = config_ui.run_wizard(
+            self.project, "claude", "execute", "web",
+            self.runtime_dir, self.state_dir,
+            input_fn=lambda: next(answers),
+            getpass_fn=lambda _: next(passwords),
+            out_stream=_Sink(),
+        )
+        self.assertEqual(receipt["status"], "SAVED")
+        self.assertEqual(receipt["mode"], "wizard")
+        self.assertNotIn("KEEP_ME", json.dumps(receipt))
+        saved = json.loads(web_file.read_text())
+        self.assertEqual(saved["baseUrl"], "https://new.example")
+        self.assertEqual(saved["accounts"]["default"]["password"], "KEEP_ME")
+        self.assertEqual(web_file.stat().st_mode & 0o777, 0o600)
+
+    def test_web_form_fallback_required_when_port_bind_denied_in_non_tty(self):
+        with mock.patch.object(config_ui, "create_web_server", side_effect=PermissionError("sandbox")):
+            with mock.patch.object(sys.stdin, "isatty", return_value=False):
+                code, report = config_ui.run_web_form(
+                    self.project, "claude", "execute", "web",
+                    self.runtime_dir, self.state_dir, open_browser=False,
+                )
+        self.assertEqual(code, 3)
+        self.assertEqual(report["status"], "FALLBACK_REQUIRED")
+        self.assertIn("web-form", report["configUi"]["webFormCommand"])
+        self.assertIn("wizard", report["configUi"]["wizardCommand"])
+
+    def test_web_form_fails_fast_before_starting_server_on_invalid_project_id(self):
+        with mock.patch.object(config_ui, "create_web_server") as mocked_server:
+            with self.assertRaises(config_ui.ConfigError):
+                config_ui.run_web_form(
+                    self.project, "claude", "execute", "web",
+                    self.runtime_dir, self.state_dir, project_id="nonexistent-proj",
+                    open_browser=False,
+                )
+        mocked_server.assert_not_called()
+
+    def test_config_ui_page_disables_save_until_state_loaded_and_guards_null_state(self):
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        self.assertRegex(html, r'id="btnSave"[^>]*disabled')
+        self.assertIn("if (!STATE)", html)
+        self.assertIn("配置加载失败", html)
+        self.assertIn("/api/pick-file", html)
+        for retired in ("secPrefs", "secPerf", "secSec", "caseFormat\"", "parallel"):
+            self.assertNotIn(retired, html)
+
+    def test_config_ui_page_clears_device_hint_when_target_removed(self):
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn("function clearDeviceHint()", html)
+        self.assertRegex(html, r"div\.remove\(\);\s*clearDeviceHint\(\);")
+        self.assertIn("if (!div.isConnected) return;", html)
+
+    def test_probe_devices_filters_network_ios_and_deduplicates_entries(self):
+        adb_out = (
+            "List of devices attached\n"
+            "LNVKPNTWTG6TBMJJ       device usb:2-1 model:PKB110\n"
+            "LNVKPNTWTG6TBMJJ       device usb:2-1 model:PKB110\n"
+            "OFFLINE123             offline\n"
+        )
+        ios_out = json.dumps({
+            "deviceList": [
+                {"Udid": "00008120-00025C520247C01E", "ConnectionType": "Network"},
+                {"Udid": "00008120-USB-CONNECTED", "ConnectionType": "USB"},
+                {"Udid": "00008120-USB-CONNECTED", "ConnectionType": "USB"},
+                {"Udid": "  ", "ConnectionType": "USB"},
+            ]
+        })
+
+        seen_cmds = []
+
+        def fake_run(cmd, **_kwargs):
+            seen_cmds.append(cmd)
+            stdout = adb_out if cmd[0] == "adb" else ios_out
+            return mock.Mock(stdout=stdout, stderr="", returncode=0)
+
+        with mock.patch.object(config_ui.shutil, "which", side_effect=lambda name: f"/usr/bin/{name}"):
+            with mock.patch.object(config_ui.subprocess, "run", side_effect=fake_run):
+                devices = config_ui.probe_devices()
+
+        self.assertIn(["ios", "list", "--details"], seen_cmds)
+        self.assertEqual(devices, [
+            {"platform": "android", "deviceId": "LNVKPNTWTG6TBMJJ"},
+            {"platform": "ios", "deviceId": "00008120-USB-CONNECTED"},
+        ])
+
+    def test_config_ui_page_auto_fills_all_detected_devices(self):
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn("function applyDetectedDevices(triggerRow, devices)", html)
+        self.assertIn("已全部填入", html)
+        self.assertNotIn("已填第一台", html)
+
+    def test_state_exposes_local_project_dir_xmind_default_and_pick_file_endpoint(self):
+        app = config_ui.WebFormApp(
+            self.project, "claude", "execute", "mobile",
+            self.runtime_dir, self.state_dir, port=43212,
+        )
+        token = app.token
+        base = "http://127.0.0.1:43212"
+
+        code, _, state_bytes, _ = app.handle("GET", f"/api/state?token={token}", {})
+        self.assertEqual(code, 200)
+        state = json.loads(state_bytes.decode("utf-8"))
+        self.assertEqual(state["projectDir"], str(self.project_dir))
+        self.assertEqual(state["defaults"]["caseFormat"], "xmind")
+
+        code, _, _, _ = app.handle(
+            "POST", f"/api/pick-file?token={token}",
+            {"Origin": "https://evil.example"}, b'{"kind":"app"}',
+        )
+        self.assertEqual(code, 403)
+
+        code, _, _, _ = app.handle(
+            "POST", f"/api/pick-file?token={token}",
+            {"Origin": base}, b'{"kind":"invalid"}',
+        )
+        self.assertEqual(code, 400)
+
+        with mock.patch.object(config_ui, "pick_local_file", return_value={"ok": True, "path": "/tmp/demo.apk"}) as mocked_pick:
+            code, _, body, _ = app.handle(
+                "POST", f"/api/pick-file?token={token}",
+                {"Origin": base}, b'{"kind":"app"}',
+            )
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(body.decode("utf-8")), {"ok": True, "path": "/tmp/demo.apk"})
+        mocked_pick.assert_called_once_with("app")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,7 +11,10 @@ sys.dont_write_bytecode = True
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import lifecycle
-from phase_gate import Gate
+from case_contract import execution_cases, review_artifacts
+from phase_gate import (Gate, consumed_preconditions, precondition_consumption_gaps,
+                        precondition_evidence_gaps, precondition_kind_gaps,
+                        unrepaired_script_defect_gaps)
 from metrics import summarize
 
 
@@ -23,11 +26,14 @@ class LifecycleTests(unittest.TestCase):
         self.manifest = {"runId": "R1", "gates": {"humanCaseReview": {"status": "N/A", "reason": "frozen option"}}}
         self.write("manifest.json", self.manifest)
         self.write("argus-model.json", {"runId": "R1", "config": {"execution": {"requireHumanCaseReview": False}}})
-        self.cases = [{"schemaVersion": 1, "scenarioIds": [f"S{i}"], "suite": "api", "priority": "P0",
-                       "fixtures": [], "steps": [{"id": "1", "action": "submit"}],
-                       "assertions": [{"stepId": "1", "expected": "success"}], "caseId": f"C{i}", "reviewStatus": "approved", "semanticReview": "approved",
-                       "automationRef": f"planned:{i}.spec.ts::title {i}"} for i in (1, 2)]
-        self.write("cases/cases.json", self.cases)
+        self.doc = {"feature": "退款", "version": "V1.0", "source": "prd.md",
+                    "rules": [{"id": "R1", "ref": "2.1", "text": "提交后退款成功"}],
+                    "cases": [{"id": f"C{i}", "group": "提交", "title": f"title {i}", "priority": "P0",
+                               "rules": ["R1"], "preconditions": [], "steps": ["submit"],
+                               "expected": ["success"], "suite": "api"} for i in (1, 2)],
+                    "codeSurvey": {"skipped": "纯新功能，不改动既有行为"}}
+        self.write("cases/cases.json", self.doc)
+        self.cases = execution_cases(self.doc)
         self.manifest.update(state="ready", requiredMatrix=["desktop"],
                              runConfigHash=lifecycle.file_hash(self.run / "argus-model.json"))
         self.evidence("disable-review", "disable-human-review", {
@@ -67,11 +73,9 @@ class LifecycleTests(unittest.TestCase):
 
     def approve(self):
         self.write("argus-model.json", {"runId": "R1", "config": {"execution": {"requireHumanCaseReview": True}}})
-        names = ["cases/" + name for name in ("impact-analysis.json", "requirements.json", "acs.json",
-                 "scenarios.json", "cases.json", "cases.md", "cases.xlsx")]
-        for name in names:
-            if name != "cases/cases.json":
-                (self.run / name).write_text("frozen")
+        names = review_artifacts(self.run, self.doc)
+        for name in names[1:]:
+            (self.run / name).write_text("frozen")
         self.manifest.update(inputHash="a" * 64, baselineHash="b" * 64,
                              runConfigHash=lifecycle.file_hash(self.run / "argus-model.json"))
         scope = {k: self.manifest[k] for k in ("runId", "inputHash", "baselineHash", "runConfigHash", "requiredMatrix")}
@@ -83,16 +87,159 @@ class LifecycleTests(unittest.TestCase):
             "approvalHash": lifecycle.file_hash(self.run / "evidence/approval.json")}
         self.write("manifest.json", self.manifest)
 
-    def test_human_approval_does_not_require_semantic_review(self):
-        for case in self.cases:
-            case.pop("semanticReview", None)
-        self.write("cases/cases.json", self.cases)
-        self.approve()
-        self.assertEqual(lifecycle.approved_cases(self.run, self.manifest), self.cases)
-        (self.run / "cases/discovered.txt").write_text("discovered")
+    def shared_modules(self):
+        self.plan["tasks"].insert(0, {"taskId": "LOGIN", "caseIds": [],
+            "specFile": "pages/login.ts", "moduleRole": "page"})
+        for task in self.plan["tasks"][1:]:
+            task["dependsOn"] = ["LOGIN"]
+        self.write("cases/scripts/plan.json", self.plan)
+        source = self.run / "cases/scripts/LOGIN/pages/login.ts"
+        source.parent.mkdir(parents=True)
+        source.write_text("export const login = async () => {};\n")
+        for task in self.plan["tasks"]:
+            tid = task["taskId"]
+            if tid == "LOGIN":
+                receipt = {"runId": "R1", "taskId": tid, "caseIds": [],
+                           "specFileHash": lifecycle.file_hash(source), "discoveredTitles": {}}
+            else:
+                receipt = lifecycle.read(self.run, f"cases/scripts/{tid}/result.json")
+                receipt["dependencyHashes"] = {"LOGIN": lifecycle.file_hash(source)}
+            receipt["planHash"] = lifecycle.digest(self.plan)
+            self.write(f"cases/scripts/{tid}/result.json", receipt)
+
+    def test_shared_module_requires_publication_and_binds_only_tests(self):
+        self.shared_modules()
+        with self.assertRaises((ValueError, OSError)):
+            lifecycle.publish(self.run, "T1")
+        lifecycle.publish(self.run, "LOGIN")
+        for tid in ("T1", "T2"):
+            lifecycle.publish(self.run, tid)
+        bound = lifecycle.execution_cases(self.run)
+        self.assertEqual([c["caseId"] for c in bound], ["C1", "C2"])
+        self.assertTrue((self.run / "harness/tests/pages/login.ts").is_file())
+        self.write("cases/execution-cases.json", bound)
+        self.write("cases/discovered.txt", [{"caseId": c["caseId"], "automationRef": c["automationRef"]}
+                                           for c in bound])
+        self.manifest.update(timing={"review": {"approvedAt": "2026-11-06T10:00:00+08:00"}},
+                             scripts={"generatedAfter": "2026-11-06T10:01:00+08:00"})
+        self.write("manifest.json", self.manifest)
         gate = Gate(self.run)
-        gate.cases()
-        self.assertEqual(gate.gaps, [])
+        gate.scripts()
+        self.assertFalse(gate.gaps, gate.gaps)
+        (self.run / "harness/tests/pages/login.ts").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "invalid published"):
+            lifecycle.execution_cases(self.run)
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertTrue(gate.gaps)
+
+    def test_module_dependency_snapshot_and_graph_errors_block(self):
+        self.shared_modules()
+        lifecycle.publish(self.run, "LOGIN")
+        receipt = lifecycle.read(self.run, "cases/scripts/T1/result.json")
+        receipt["dependencyHashes"] = {"LOGIN": "stale"}
+        self.write("cases/scripts/T1/result.json", receipt)
+        with self.assertRaisesRegex(ValueError, "changed module dependencies"):
+            lifecycle.publish(self.run, "T1")
+        original = copy.deepcopy(self.plan)
+        for change, error in (("unknown", "invalid module dependencies"),
+                              ("cycle", "cyclic module dependencies"),
+                              ("test", "modules cannot import test"),
+                              ("cases", "only test tasks"),
+                              ("role", "invalid module role")):
+            self.plan = copy.deepcopy(original)
+            if change == "unknown":
+                self.plan["tasks"][0]["dependsOn"] = ["MISSING"]
+            elif change == "cycle":
+                self.plan["tasks"][0]["dependsOn"] = ["LOGIN2"]
+                self.plan["tasks"].append({"taskId": "LOGIN2", "caseIds": [],
+                    "specFile": "pages/other.ts", "moduleRole": "page", "dependsOn": ["LOGIN"]})
+            elif change == "test":
+                self.plan["tasks"][0]["dependsOn"] = ["T1"]
+            elif change == "cases":
+                self.plan["tasks"][1]["moduleRole"] = "page"
+            else:
+                self.plan["tasks"][0]["moduleRole"] = "unknown"
+            self.write("cases/scripts/plan.json", self.plan)
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                lifecycle.publication_inputs(self.run, "T1")
+
+    def test_mobile_execution_gate_checks_published_specs_and_shared_helpers(self):
+        self.shared_modules()
+        for task in self.plan["tasks"]:
+            lifecycle.publish(self.run, task["taskId"])
+        self.manifest.update(platforms=["mobile"], execution={"retries": 0})
+        self.write("manifest.json", self.manifest)
+        tests = [{"caseId": f"C{i}", "nodeId": f"test_{i}", "outcome": "passed"} for i in (1, 2)]
+        self.write("evidence/appium-results.json", {"schemaVersion": 1,
+                   "runs": [{"startedAt": "2026-11-27T09:00:00+00:00", "tests": tests}]})
+        self.write("results.json", {"results": [{"caseId": test["caseId"], "status": "passed",
+                   "attempts": [{"resultHash": lifecycle.digest(test)}]} for test in tests]})
+        gate = Gate(self.run)
+        gate.execution()
+        self.assertFalse(gate.gaps, gate.gaps)
+        for task in self.plan["tasks"]:
+            with self.subTest(changed=task["taskId"]):
+                path = self.run / "harness/tests" / task["specFile"]
+                original = path.read_bytes()
+                path.write_bytes(original + b"// modified\n")
+                gate = Gate(self.run)
+                gate.execution()
+                self.assertTrue(any("invalid published spec/module" in gap for gap in gate.gaps), gate.gaps)
+                path.write_bytes(original)
+
+    def test_unpublished_source_edit_blocks_execution_and_report(self):
+        for task in self.plan["tasks"]:
+            lifecycle.publish(self.run, task["taskId"])
+        self.manifest.update(platforms=["mobile"], execution={"retries": 0})
+        self.write("manifest.json", self.manifest)
+        tests = [{"caseId": f"C{i}", "nodeId": f"test_{i}", "outcome": "passed"} for i in (1, 2)]
+        self.write("evidence/appium-results.json", {"schemaVersion": 1,
+                   "runs": [{"startedAt": "2026-11-27T09:00:00+00:00", "tests": tests}]})
+        self.write("results.json", {"results": [{"caseId": test["caseId"], "status": "passed",
+                   "attempts": [{"resultHash": lifecycle.digest(test)}]} for test in tests]})
+        gate = Gate(self.run)
+        gate.execution()
+        self.assertFalse(gate.gaps, gate.gaps)
+        (self.run / "cases/scripts/T1/1.spec.ts").write_text("// fixed but not published\n")
+        with self.assertRaisesRegex(ValueError, "unpublished spec edits: 1.spec.ts"):
+            lifecycle.validate_published_scripts(self.run)
+        for phase in ("execution", "report"):
+            gate = Gate(self.run)
+            getattr(gate, phase)()
+            with self.subTest(phase=phase):
+                self.assertTrue(any("发布后被修改" in gap and "1.spec.ts" in gap for gap in gate.gaps), gate.gaps)
+
+    def test_transitive_shared_module_change_blocks_consumers(self):
+        self.shared_modules()
+        self.plan["tasks"][0]["dependsOn"] = ["LOCATOR"]
+        self.plan["tasks"].append({"taskId": "LOCATOR", "moduleRole": "locator",
+                                  "caseIds": [], "specFile": "pages/locator.ts"})
+        self.write("cases/scripts/plan.json", self.plan)
+        source = self.run / "cases/scripts/LOCATOR/pages/locator.ts"
+        source.parent.mkdir(parents=True)
+        source.write_text("export const submit = 'button';\n")
+        self.write("cases/scripts/LOCATOR/result.json", {"runId": "R1", "taskId": "LOCATOR",
+            "caseIds": [], "specFileHash": lifecycle.file_hash(source), "discoveredTitles": {}})
+        for task in self.plan["tasks"]:
+            name = f"cases/scripts/{task['taskId']}/result.json"
+            receipt = lifecycle.read(self.run, name)
+            receipt["planHash"] = lifecycle.digest(self.plan)
+            if task["taskId"] == "LOGIN":
+                receipt["dependencyHashes"] = {"LOCATOR": lifecycle.file_hash(source)}
+            self.write(name, receipt)
+        for tid in ("LOCATOR", "LOGIN", "T1", "T2"):
+            lifecycle.publish(self.run, tid)
+        self.assertEqual(len(lifecycle.execution_cases(self.run)), 2)
+        source.write_text("changed locator source")
+        with self.assertRaisesRegex(ValueError, "spec hash mismatch"):
+            lifecycle.publication_inputs(self.run, "T1")
+
+    def test_human_approval_releases_converted_cases(self):
+        self.approve()
+        approved = lifecycle.approved_cases(self.run, self.manifest)
+        self.assertEqual(approved, self.cases)
+        self.assertEqual(approved[0]["assertions"], [{"stepId": "S1", "expected": "success"}])
         self.manifest["gates"]["humanCaseReview"]["status"] = "BLOCKED"
         with self.assertRaises(ValueError):
             lifecycle.approved_cases(self.run, self.manifest)
@@ -162,6 +309,13 @@ class LifecycleTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     lifecycle.approved_cases(self.run, self.manifest)
 
+    def test_script_stage_binds_cases_without_touching_review_doc(self):
+        for i in (1, 2):
+            lifecycle.publish(self.run, f'T{i}')
+        bound = lifecycle.execution_cases(self.run)
+        self.assertEqual(bound[0]['automationRef'], 'harness/tests/1.spec.ts::title 1')
+        self.assertEqual(lifecycle.read(self.run, 'cases/cases.json'), self.doc)
+
     def test_publish_cleanup_and_retry_preserve_specs_and_other_tasks(self):
         lifecycle.publish(self.run, "T1")
         published = self.run / "harness/tests/1.spec.ts"
@@ -186,10 +340,10 @@ class LifecycleTests(unittest.TestCase):
             lifecycle.publish(self.run, "T1")
         self.assertNotEqual(published.read_text(), "worker late mutation")
 
-    def test_draft_wrong_reference_and_approval_changes_block_before_write(self):
-        for field, value in [("reviewStatus", "draft"), ("automationRef", "planned:other.spec.ts::title 1")]:
-            changed = copy.deepcopy(self.cases)
-            changed[0][field] = value
+    def test_lint_failure_or_changed_cases_block_before_write(self):
+        for field, value in [("expected", []), ("title", "renamed after approval")]:
+            changed = copy.deepcopy(self.doc)
+            changed["cases"][0][field] = value
             self.write("cases/cases.json", changed)
             with self.assertRaises(ValueError):
                 lifecycle.publish(self.run, "T1")
@@ -225,7 +379,8 @@ class LifecycleTests(unittest.TestCase):
         for result in results:
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(lifecycle.execution_cases(self.run)), 2)
-        self.assertEqual(summarize(self.run / "metrics.jsonl")["stages"]["publish"]["count"], 4)
+        self.assertEqual(summarize(self.run / "timing.metrics.jsonl")["stages"]["publish"]["count"], 4)
+        self.assertEqual(summarize(self.run / "timing.metrics.jsonl")["stages"]["cleanup"]["count"], 4)
 
     def test_binding_preserves_approved_cases_and_resume_after_later_error(self):
         approved = (self.run / "cases/cases.json").read_bytes()
@@ -243,17 +398,9 @@ class LifecycleTests(unittest.TestCase):
         self.assertEqual((self.run / "cases/cases.json").read_bytes(), approved)
         self.assertEqual((self.run / "harness/tests/1.spec.ts").stat().st_mtime_ns, first)
 
-    def test_metrics_wrapper_and_unknown_costs(self):
-        log = self.run / "measured.jsonl"
-        for stage, code in (("generation", 0), ("playwright", 3)):
-            result = subprocess.run([sys.executable, "-B", str(SCRIPTS / "metrics.py"), "--stage", stage,
-                                     str(log), "--", sys.executable, "-c", f"raise SystemExit({code})"],
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, code, result.stderr)
-        report = summarize(log)
-        self.assertEqual(report["stages"]["generation"]["count"], 1)
-        self.assertIsInstance(report["stages"]["playwright"]["durationMs"], float)
-        self.assertEqual(report["stages"]["jev"]["totalTokens"], "unknown")
+    def test_unknown_costs_stay_unknown(self):
+        report = summarize(self.run / "absent.jsonl")
+        self.assertEqual(report["stages"]["analysis"]["durationMs"], "unknown")
         self.assertEqual(report["comparableReworkSeconds"], "unknown")
 
     def test_published_gate_checks_real_file_and_immutable_binding(self):
@@ -273,6 +420,222 @@ class LifecycleTests(unittest.TestCase):
         gate.scripts()
         self.assertTrue(gate.gaps)
 
+    def test_mobile_plan_detects_missing_checks_in_collected_script(self):
+        required = [{"index": 0, "kind": "aligned"}]
+        self.plan["tasks"][0]["mobileChecks"] = {"C1": required}
+        self.write("cases/scripts/plan.json", self.plan)
+        for tid in ("T1", "T2"):
+            path = f"cases/scripts/{tid}/result.json"
+            receipt = lifecycle.read(self.run, path)
+            self.write(path, {**receipt, "planHash": lifecycle.digest(self.plan)})
+            lifecycle.publish(self.run, tid)
+        bound = lifecycle.execution_cases(self.run)
+        self.write("cases/execution-cases.json", bound)
+        self.manifest.update(timing={"review": {"approvedAt": "2026-11-06T10:00:00+08:00"}},
+                             scripts={"generatedAfter": "2026-11-06T10:01:00+08:00"})
+        self.write("manifest.json", self.manifest)
+        rows = [{"caseId": c["caseId"], "automationRef": c["automationRef"]} for c in bound]
+        self.write("cases/discovered.txt", rows)
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertEqual(gate.gaps, ["C1: 采集到的移动端断言与脚本计划不一致"])
+        rows[0]["requiredChecks"] = required
+        self.write("cases/discovered.txt", rows)
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertEqual(gate.gaps, [])
+
+    def test_precondition_kinds_must_classify_every_precondition(self):
+        cases = [{"caseId": "C1", "fixtures": ["已登录", "存在归档品牌"]}, {"caseId": "C2", "fixtures": []}]
+        task = {"taskId": "T1", "caseIds": ["C1", "C2"]}
+        for kinds, ok in ((None, False), (["state"], False), (["state", "maybe"], False),
+                          (["state", "data"], True)):
+            if kinds is not None:
+                task["preconditionKinds"] = {"C1": kinds}
+            with self.subTest(kinds=kinds):
+                gaps = precondition_kind_gaps(cases, [task])
+                self.assertEqual(not gaps, ok, gaps)
+        task["preconditionKinds"] = {"C1": ["state", "data"], "C9": ["data"]}
+        self.assertTrue(precondition_kind_gaps(cases, [task]))
+
+    def test_state_precondition_must_read_as_session_or_page_state(self):
+        task = {"taskId": "T1", "caseIds": ["C1"]}
+        boilerplate = "脚本在已登录租户里当场搜索准备页面，不使用预先登记的记录 ID。"
+        for text, kind, reason, ok in (
+                ("存在品牌相似度达到阈值的已转化线索", "state", None, False),
+                ("存在品牌相似度达到阈值的已转化线索", "state", boilerplate, False),
+                ("名称 A 命中 23 条品牌记录", "state", None, False),
+                ("名称 A 命中 23 条品牌记录", "state", boilerplate, False),
+                ("销售乙负责的正常品牌", "state", None, False),
+                ("销售乙负责的正常品牌", "state", boilerplate, False),
+                ("已登录账号甲；销售乙负责的正常品牌在甲的品牌列表中不可见", "state", boilerplate, False),
+                ("「肯德基」在未分配、跟进中、无效、已作废各有1条相似度达到85%的线索", "state", boilerplate, False),
+                ("搜索结果至少包含一张完整信息卡片", "state", None, False),
+                ("存在品牌相似度达到阈值的已转化线索", "data", None, True),
+                ("「肯德基」在未分配、跟进中、无效、已作废各有1条相似度达到85%的线索", "data", None, True),
+                ("品牌查重页已打开", "state", None, True),
+                ("测试视口为390×844", "state", None, True),
+                ("已登录并进入审批页面", "state", "仅验证进入审批列表页，不依赖具体审批单", True),
+                ("搜索结果至少包含一张完整信息卡片", "state", "  ", False),
+                ("搜索结果至少包含一张完整信息卡片", "state", "由步骤 1 搜索准备，结论不依赖具体记录", True)):
+            task["preconditionKinds"] = {"C1": [kind]}
+            task["stateReasons"] = {"C1": {"0": reason}} if reason is not None else {}
+            with self.subTest(text=text, kind=kind, reason=reason):
+                gaps = precondition_kind_gaps([{"caseId": "C1", "fixtures": [text]}], [task])
+                self.assertEqual(not gaps, ok, gaps)
+
+    def test_unrepaired_script_defect_blocks_execution_gate(self):
+        for name, diag, attempts, budget, ok in (
+                ("unscrolled", "# TC-022 诊断\n- 分类：待复现\n- 结论：脚本未滚完列表。", [{"resultHash": "h1"}], 1, False),
+                ("visible_only", "# TC-019 诊断\n- 结论：脚本只读取当前可见卡片，没有滚完 28 条。", [{"resultHash": "h1"}], 1, False),
+                ("locator_wide", "# TC-023 诊断\n- 分类：测试脚本\n- 结论：定位过宽", [{"resultHash": "h1"}], 1, False),
+                ("product_bug", "# TC-010 诊断\n- 分类：产品缺陷\n- 结论：超过 100 字符未截断", [{"resultHash": "h1"}], 1, True),
+                ("scrolled_full", "# TC-022 诊断\n- 结论：脚本已滚完列表，仍未找到线索库记录", [{"resultHash": "h1"}], 1, True),
+                ("already_repaired", "# TC-022 诊断\n- 结论：脚本未滚完列表。", [{"resultHash": "h1"}, {"resultHash": "h2"}], 1, True),
+                ("zero_budget", "# TC-022 诊断\n- 结论：脚本未滚完列表。", [{"resultHash": "h1"}], 0, True)):
+            ref = f"evidence/diagnosis/{name}.md"
+            path = self.run / ref
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(diag, encoding="utf-8")
+            items = [{"caseId": "TC-022", "status": "failed", "attempts": attempts, "diagnosisRef": ref}]
+            manifest = {"budgets": {"scriptRepairPerCase": budget}}
+            with self.subTest(name=name):
+                gaps = unrepaired_script_defect_gaps(self.run, manifest, items)
+                self.assertEqual(not gaps, ok, gaps)
+        for task in self.plan["tasks"]:
+            lifecycle.publish(self.run, task["taskId"])
+        self.manifest.update(platforms=["mobile"], execution={"retries": 0}, budgets={"scriptRepairPerCase": 1})
+        self.write("manifest.json", self.manifest)
+        tests = [{"caseId": "C1", "nodeId": "test_1", "outcome": "failed"},
+                 {"caseId": "C2", "nodeId": "test_2", "outcome": "passed"}]
+        self.write("evidence/appium-results.json", {"schemaVersion": 1,
+                   "runs": [{"startedAt": "2026-11-30T08:43:01+00:00", "tests": tests}]})
+        diag_path = self.run / "evidence/diagnosis/C1-1.md"
+        diag_path.parent.mkdir(parents=True, exist_ok=True)
+        diag_path.write_text("- 分类：待复现\n- 结论：脚本未滚完列表。\n", encoding="utf-8")
+        self.write("results.json", {"results": [
+            {"caseId": "C1", "status": "failed", "diagnosisRef": "evidence/diagnosis/C1-1.md",
+             "attempts": [{"resultHash": lifecycle.digest(tests[0])}]},
+            {"caseId": "C2", "status": "passed", "attempts": [{"resultHash": lifecycle.digest(tests[1])}]},
+        ]})
+        gate = Gate(self.run)
+        gate.execution()
+        self.assertTrue(any("未修复重跑" in gap and "C1" in gap for gap in gate.gaps), gate.gaps)
+
+    def test_passed_data_case_must_read_current_precondition_receipt(self):
+        tasks = [{"taskId": "T1", "caseIds": ["C1", "C2"],
+                  "preconditionKinds": {"C1": ["data"], "C2": ["state"]}}]
+        items = [{"caseId": "C1", "status": "passed"}, {"caseId": "C2", "status": "passed"}]
+        self.write("evidence/preconditions/C1.json", {"schemaVersion": 1, "caseId": "C1", "items": []})
+        current = lifecycle.file_hash(self.run / "evidence/preconditions/C1.json")
+        note = {"type": "argus-precondition", "description": f"C1:{current}"}
+        for name, raw, ok in (
+                ("mobile none", {"mobile": {"runs": [{"tests": [{"caseId": "C1", "outcome": "passed"}]}]}}, False),
+                ("mobile stale", {"mobile": {"runs": [{"tests": [
+                    {"caseId": "C1", "outcome": "passed", "preconditionHash": "0" * 64}]}]}}, False),
+                ("mobile failed", {"mobile": {"runs": [{"tests": [
+                    {"caseId": "C1", "outcome": "failed", "preconditionHash": current}]}]}}, False),
+                ("mobile current", {"mobile": {"runs": [{"tests": [
+                    {"caseId": "C1", "outcome": "passed", "preconditionHash": current}]}]}}, True),
+                ("web failed", {"web": {"suites": [{"specs": [{"tests": [
+                    {"annotations": [note], "results": [{"status": "failed"}]}]}]}]}}, False),
+                ("web test annotation", {"web": {"suites": [{"suites": [{"specs": [{"tests": [
+                    {"annotations": [note], "results": [{"status": "passed"}]}]}]}]}]}}, True),
+                ("web result annotation", {"web": {"suites": [{"specs": [{"tests": [
+                    {"results": [{"status": "passed", "annotations": [note]}]}]}]}]}}, True),
+                ("web appended rerun", {"web": {"schemaVersion": 1, "runner": "playwright", "runs": [
+                    {"suites": [{"specs": [{"tests": [{"annotations": [note], "results": [{"status": "failed"}]}]}]}]},
+                    {"suites": [{"specs": [{"tests": [{"annotations": [note], "results": [{"status": "passed"}]}]}]}]}]}},
+                 True)):
+            with self.subTest(name):
+                gaps = precondition_consumption_gaps(self.run, tasks, items, consumed_preconditions(raw))
+                self.assertEqual(not gaps, ok, gaps)
+                self.assertTrue(all("C1" in gap for gap in gaps))
+
+    def test_passed_case_with_data_precondition_needs_record_ids(self):
+        tasks = [{"taskId": "T1", "caseIds": ["C1", "C2"],
+                  "preconditionKinds": {"C1": ["state", "data"], "C2": ["state"]}}]
+        items = [{"caseId": "C1", "status": "passed"}, {"caseId": "C2", "status": "passed"},
+                 {"caseId": "C3", "status": "blocked"}]
+        gaps = precondition_evidence_gaps(self.run, tasks, items)
+        self.assertEqual(len(gaps), 1)
+        self.assertIn("C1", gaps[0])
+        self.write("evidence/db/C1-pre.json", {"rows": 2})
+        self.write("evidence/flow/C1-role.json", {"roleId": "R-WEB-1"})
+        created = {"index": 1, "source": "ui", "platform": "web", "ids": ["R-WEB-1"],
+                   "evidenceRefs": ["evidence/flow/C1-role.json"]}
+        sql_fallback = {"index": 1, "source": "sql", "reason": "历史归档记录，当前环境无归档造数入口",
+                        "ids": ["B-ARCHIVED", "B-DRAFT"], "evidenceRefs": ["evidence/db/C1-pre.json"]}
+        for item, ok in (({**created, "ids": []}, False), ({**created, "source": "guess"}, False),
+                         ({**created, "evidenceRefs": ["evidence/flow/missing.json"]}, False),
+                         ({**created, "index": 0}, False), ({**created, "platform": "desktop"}, False),
+                         (created, True), ({**created, "source": "api", "platform": "mobile"}, True),
+                         ({**sql_fallback, "reason": ""}, False),
+                         ({k: v for k, v in sql_fallback.items() if k != "reason"}, False),
+                         (sql_fallback, True)):
+            self.write("evidence/preconditions/C1.json", {"schemaVersion": 1, "caseId": "C1", "items": [item]})
+            with self.subTest(item=item):
+                gaps = precondition_evidence_gaps(self.run, tasks, items)
+                self.assertEqual(not gaps, ok, gaps)
+        items[0]["status"] = "blocked"
+        (self.run / "evidence/preconditions/C1.json").unlink()
+        self.assertEqual(precondition_evidence_gaps(self.run, tasks, items), [])
+
+    def test_scripts_gate_blocks_missing_or_extra_discovered_cases(self):
+        for tid in ("T1", "T2"):
+            lifecycle.publish(self.run, tid)
+        bound = lifecycle.execution_cases(self.run)
+        self.write("cases/execution-cases.json", bound)
+        self.manifest.update(timing={"review": {"approvedAt": "2026-11-06T10:00:00+08:00"}},
+                             scripts={"generatedAfter": "2026-11-06T10:01:00+08:00"})
+        self.write("manifest.json", self.manifest)
+        rows = [{"caseId": c["caseId"], "automationRef": c["automationRef"]} for c in bound]
+        for discovered, expected in ((rows[:-1], "runner 未发现已批准用例的入口"),
+                                     (rows + [{"caseId": "EXTRA", "automationRef": "x"}], "runner 发现多余用例")):
+            self.write("cases/discovered.txt", discovered)
+            gate = Gate(self.run)
+            gate.scripts()
+            self.assertTrue(any(expected in gap for gap in gate.gaps), gate.gaps)
+
+    def test_scripts_gate_accepts_pytest_nodeid_in_same_py_file_and_blocks_wrong_file(self):
+        self.plan["tasks"][0]["specFile"] = "test_query.py"
+        self.plan["tasks"][1]["specFile"] = "test_detail.py"
+        self.write("cases/scripts/plan.json", self.plan)
+        for tid, fname in (("T1", "test_query.py"), ("T2", "test_detail.py")):
+            spec = self.run / f"cases/scripts/{tid}/{fname}"
+            spec.write_text("def test_case():\n    assert True\n", encoding="utf-8")
+            receipt = lifecycle.read(self.run, f"cases/scripts/{tid}/result.json")
+            self.write(f"cases/scripts/{tid}/result.json", {
+                **receipt,
+                "planHash": lifecycle.digest(self.plan),
+                "specFile": fname,
+                "specFileHash": lifecycle.file_hash(spec),
+            })
+            lifecycle.publish(self.run, tid)
+        bound = lifecycle.execution_cases(self.run)
+        self.write("cases/execution-cases.json", bound)
+        self.manifest.update(timing={"review": {"approvedAt": "2026-11-06T10:00:00+08:00"}},
+                             scripts={"generatedAfter": "2026-11-06T10:01:00+08:00"})
+        self.write("manifest.json", self.manifest)
+        self.write("cases/discovered.txt", [
+            {"caseId": "C1", "automationRef": "harness/tests/test_query.py::test_tc001_enter_query"},
+            {"caseId": "C2", "automationRef": "harness/tests/test_detail.py::test_tc002_detail_view"},
+        ])
+        gate = Gate(self.run)
+        gate.scripts()
+        self.assertEqual(gate.gaps, [])
+
+        for bad_ref in ("harness/tests/test_detail.py::test_wrong_file", "harness/tests/test_query.py",
+                        "harness/tests/test_query.py::"):
+            with self.subTest(bad_ref=bad_ref):
+                self.write("cases/discovered.txt", [
+                    {"caseId": "C1", "automationRef": bad_ref},
+                    {"caseId": "C2", "automationRef": "harness/tests/test_detail.py::test_tc002_detail_view"},
+                ])
+                gate = Gate(self.run)
+                gate.scripts()
+                self.assertIn("runner 入口与发布脚本不一致", gate.gaps)
+
     def test_crash_after_spec_before_receipt_recovers_without_rewrite(self):
         target = self.run / "harness/tests/1.spec.ts"
         target.parent.mkdir(parents=True)
@@ -285,21 +648,10 @@ class LifecycleTests(unittest.TestCase):
     def test_approval_hashes_pass_then_detect_changed_frozen_material(self):
         self.approve()
         lifecycle.publish(self.run, "T1")
-        (self.run / "cases/cases.md").write_text("changed")
+        (self.run / review_artifacts(self.run, self.doc)[1]).write_text("changed")
         with self.assertRaisesRegex(ValueError, "changed approved artifact"):
             lifecycle.publish(self.run, "T2")
         self.assertFalse((self.run / "harness/tests/2.spec.ts").exists())
-
-    def test_dispatch_receipt_existence_does_not_bypass_contract(self):
-        self.manifest["generation"] = {"planRef": "cases/generation/plan.json"}
-        self.write("manifest.json", self.manifest)
-        (self.run / "cases/exploration.md").write_text("exploration")
-        self.write("cases/generation/plan.json", {"tasks": [{"taskId": "G1"}]})
-        self.write("cases/generation/state.json", {})
-        self.write("cases/generation/G1/1/result.json", {"state": "completed"})
-        gate = Gate(self.run)
-        gate.dispatch()
-        self.assertTrue(any("生成契约错误" in gap for gap in gate.gaps))
 
     def test_review_enabled_cannot_use_disabled_receipt(self):
         self.write("argus-model.json", {"config": {"execution": {"requireHumanCaseReview": True}}})

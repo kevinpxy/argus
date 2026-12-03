@@ -1,11 +1,24 @@
-# 形式化验证路由
+# 形式化验证按需触发准则
 
-在场景基线冻结前检查每组 AC 与其候选场景，包括尚未形成场景的状态规则，缺陷回归和恢复时重新核对涉及的状态、源码和输入指纹。此路由与 web/mobile/API 路由并行适用，不替换平台选择。
+用例按 prd-to-cases 从 PRD 规则直接写；**形式化验证（TLA+ / TLC）是按需工具，不是每条规则的必经步骤**。
 
-1. 用户明确指定形式化检查时选中该范围。明确排除时记录排除依据与风险，不将未检查表述为通过。
-2. 已有证据明确涉及共享状态交错、重复副作用或跨步骤状态约束时直接选中，保存确定性依据；纯静态展示、单次无状态字段校验不需要 TLA+，保留常规边界测试。单纯算术、解析或内存安全问题使用真实代码的属性测试或适用验证器，不强制建状态模型。
-3. 先核对是否有明确 AC 和足以判断状态行为的来源证据。只有“提高可靠性”之类目标、未知操作语义或缺关键证据时，直接补证据并保持 needs_clarification/BLOCKED；不能把模型给出的低概率解释为已证明不适用。其余需语义判断的候选按 [集中题目](questions.json) 的 `formal_verification` 批量询问 Jev。state 含场景 ID、AC、状态与操作主体、事件顺序、重复/失败行为及源码或协议定位。使用完整集中措辞，逐题绑定主体，不靠关键词或优先级直接推测。独立场景可通过宿主 jev_ask 的不同题目 ID 一次提交，共用该定义并分别保存 DecisionRecord；脚本入口按原协议使用固定题目 ID。
-4. 使用 questions.json 的 noulYes/noulNo 阈值及 decisions.py：yes 调用 [Argus 形式化子技能](../../argus/skills/formal-verification/SKILL.md)，no 留证据并继续原流程，host-analysis 补充证据后重判。仍不确定记 needs_clarification 和 BLOCKED，不默认跳过。服务失败按 decision-router 保留 BLOCKED，不能当 no。
-5. 路由完成后调用方记录 `manifest.gates.formalVerification` 的 status、reason 和 evidenceRef，未选中时 evidenceRef 指向适用性检查与排除记录。只要存在未决场景或所选检查未闭环就保持 BLOCKED；所有候选都有明确不适用或排除依据时为 N/A。选择后的完成条件由子技能定义。预算不足、工具缺失不能改为 N/A。原验收范围内义务被排除时保留原分母缺口，结论标 partial。
+## 1. 什么时候不用（默认路径）
 
-题目、阈值和版本只维护在 questions.json。路由判断不证明性质成立，不产生用例 passed，也不解除人工评审门禁。
+- PRD 与已读源码已经能说明“怎么测、预期是什么”（包括常规表单校验、权限、单接口幂等/防重、明确状态流转），直接写用例，不创建空壳 `formal-routing.md`，不逐条在 `acs.json` 写 `formalRoute`。
+- 仅在未启用形式化验证时，无需写入虚假的 `manifest.gates.formalVerification = N/A` 占位文件；`phase_gate.py --phase design` 会直接放行。
+
+## 2. 什么时候按需启用（触发条件）
+
+仅当满足下列任一条件时，调用 [形式化验证技能](../../formal-verification/SKILL.md)：
+
+1. **写用例时遇到交错难题**：已发现共享状态竞争、重试、回调、取消或崩溃恢复风险（例如同一笔退款可能退两次，但靠人工推演说不清重试和回调按什么顺序发生才会触发），需要 TLC 穷举交错路径并给出最短反例序列。
+2. **用户明确指定**：用户明确要求对特定状态机/并发链路执行 TLA+ / 形式化检查。
+3. **复杂并发缺陷回归**：Bug 回归涉及已有 TLA+ 模型或需要核对修复版本是否仍存在竞态反例。
+
+## 3. 用后闭环（看它有没有改善用例）
+
+一旦按需启用了 TLA+ / TLC，必须形成真实闭环（不再允许空壳过关）：
+
+- **找到漏测顺序（`COUNTEREXAMPLE`）**：通过 `tlc_runner.py sync-cases` 把反例绑定到 `cases/cases.json` 的用例，记录在 `cases/formal/findings.json`，补进正式测试用例，写清操作步骤、调度次序与最终核对结果；若已有用例已覆盖该顺序，则绑定 `coveredByCaseIds` 并标 `reused_existing`。
+- **模型跑通且无反例（`PASSED`）**：记录真实去重状态数、命令与 `formal/results.json`，由 `tlc_runner.py` 写入 `manifest.gates.formalVerification = PASSED`。
+- **启用了 TLC 却没跑起来（`UNVERIFIED` / `ERROR`）**：禁止伪造通过或改回 `N/A`；保持 `manifest.gates.formalVerification = BLOCKED`，并在 `cases/cases.json` 的 questions（render 后进入评审表「待确认」）明确标明**「形式化未验证」**及受影响范围。

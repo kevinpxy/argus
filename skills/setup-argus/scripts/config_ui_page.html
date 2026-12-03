@@ -1,0 +1,1475 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Argus 本机配置</title>
+<style>
+:root {
+  --bg: #f5f6f8;
+  --surface: #ffffff;
+  --surface-subtle: #f8f9fb;
+  --surface-hover: #f1f3f6;
+  --footer-bg: rgba(255, 255, 255, 0.94);
+
+  --fg: #111827;
+  --fg-secondary: #374151;
+  --muted: #525b68;
+  --placeholder: #616b78;
+
+  --border: #dfe3ea;
+  --border-subtle: #ebedf2;
+  --border-input: #cbd2dc;
+  --border-input-hover: #9aa4b2;
+
+  --accent: #2355d6;
+  --accent-hover: #1b45b3;
+  --accent-active: #163996;
+  --accent-text: #2355d6;
+  --accent-soft: #eef3fe;
+  --accent-fg: #ffffff;
+  --focus-border: #2355d6;
+  --focus-ring: rgba(35, 85, 214, 0.22);
+
+  --ok: #157347;
+  --ok-soft: #edf7f1;
+  --ok-border: #badbcc;
+  --warn: #9a5b13;
+  --warn-soft: #fef7ec;
+  --warn-border: #f3d4a0;
+  --err: #c92a2a;
+  --err-soft: #fef2f2;
+  --err-border: #f5c2c7;
+  --err-ring: rgba(201, 42, 42, 0.2);
+
+  --radius-card: 12px;
+  --radius-sub: 10px;
+  --radius-control: 8px;
+  --control-h: 38px;
+  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1217;
+    --surface: #161b22;
+    --surface-subtle: #1c222b;
+    --surface-hover: #222934;
+    --footer-bg: rgba(22, 27, 34, 0.94);
+
+    --fg: #eef2f6;
+    --fg-secondary: #cfd6e0;
+    --muted: #98a3b3;
+    --placeholder: #828d9e;
+
+    --border: #2a323f;
+    --border-subtle: #232a35;
+    --border-input: #364050;
+    --border-input-hover: #526075;
+
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-active: #1e40af;
+    --accent-text: #74a4ff;
+    --accent-soft: rgba(116, 164, 255, 0.14);
+    --accent-fg: #ffffff;
+    --focus-border: #6094fa;
+    --focus-ring: rgba(96, 148, 250, 0.34);
+
+    --ok: #4ade80;
+    --ok-soft: rgba(34, 197, 94, 0.14);
+    --ok-border: rgba(74, 222, 128, 0.3);
+    --warn: #fbbf24;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --warn-border: rgba(251, 191, 36, 0.3);
+    --err: #f87171;
+    --err-soft: rgba(239, 68, 68, 0.14);
+    --err-border: rgba(248, 113, 113, 0.32);
+    --err-ring: rgba(248, 113, 113, 0.28);
+  }
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  scrollbar-color: var(--border-input) transparent;
+  scrollbar-width: thin;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--fg);
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.6 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+main {
+  max-width: 700px;
+  margin: 0 auto;
+  padding: 36px 20px 116px;
+}
+
+/* Header */
+.page-head {
+  margin-bottom: 22px;
+}
+
+h1 {
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  text-wrap: balance;
+  margin: 0 0 10px;
+}
+
+.meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-bottom: 10px;
+  min-height: 24px;
+}
+
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-chip code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg);
+  font-weight: 500;
+}
+
+.defaults-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.defaults-note:empty {
+  display: none;
+}
+
+.muted {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Banner */
+#banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--err-border);
+  background: var(--err-soft);
+  color: var(--err);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+#banner svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+/* Section cards */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 22px 24px;
+  margin-top: 16px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.card-head h2 {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  margin: 0;
+  color: var(--fg);
+}
+
+.card-tag {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  padding: 1px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* Form layout */
+label.field {
+  display: block;
+  margin-bottom: 16px;
+  min-width: 0;
+}
+
+label.field:last-child {
+  margin-bottom: 0;
+}
+
+label.field > span:first-child {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  margin-bottom: 6px;
+  line-height: 1.4;
+}
+
+.field-opt {
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-end;
+  margin-bottom: 16px;
+}
+
+.row:last-child {
+  margin-bottom: 0;
+}
+
+.row > * {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.row > .shrink {
+  flex: 0 0 auto;
+}
+
+.row > label.field {
+  margin-bottom: 0;
+}
+
+.field-port {
+  flex: 0 0 112px;
+}
+
+.field-platform {
+  flex: 0 0 128px;
+}
+
+.mt-sm {
+  margin-top: 14px;
+}
+
+/* Inputs & selects */
+input[type="text"],
+input[type="url"],
+input[type="password"],
+input[type="number"],
+select {
+  width: 100%;
+  height: var(--control-h);
+  padding: 0 12px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  caret-color: var(--accent-text);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+}
+
+input[type="number"],
+input[type="url"],
+input[data-k="deviceId"],
+input[data-k="appId"] {
+  font-variant-numeric: tabular-nums;
+}
+
+input::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+
+input:hover:not(:disabled),
+select:hover:not(:disabled) {
+  border-color: var(--border-input-hover);
+}
+
+input:focus,
+select:focus {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+input.invalid,
+input[aria-invalid="true"] {
+  border-color: var(--err);
+}
+
+input.invalid:focus,
+input[aria-invalid="true"]:focus {
+  border-color: var(--err);
+  box-shadow: 0 0 0 3px var(--err-ring);
+}
+
+/* Custom select chevron (CSP-safe inline SVG) */
+.select-wrap {
+  position: relative;
+  display: block;
+}
+
+.select-wrap select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  cursor: pointer;
+}
+
+.select-chevron {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--muted);
+}
+
+/* Password field with toggle */
+.pw-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pw-wrap input {
+  padding-right: 38px;
+}
+
+.pw-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pw-toggle:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--fg);
+  border-color: transparent;
+}
+
+/* Checkboxes */
+.check {
+  display: inline-flex;
+  gap: 9px;
+  align-items: center;
+  min-height: 28px;
+  margin-bottom: 16px;
+  cursor: pointer;
+  color: var(--fg);
+  user-select: none;
+}
+
+.check-solo {
+  margin-bottom: 0;
+}
+
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  flex: 0 0 auto;
+  border-radius: 4px;
+}
+
+input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Buttons */
+button {
+  height: var(--control-h);
+  padding: 0 14px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-input-hover);
+}
+
+button:active:not(:disabled) {
+  background: var(--border-subtle);
+}
+
+button:focus-visible {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-color: var(--focus-border);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+button:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  padding: 0 18px;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+button.primary:active:not(:disabled) {
+  background: var(--accent-active);
+  border-color: var(--accent-active);
+}
+
+button.link {
+  height: auto;
+  min-height: 32px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--accent-text);
+  padding: 4px 8px;
+  margin-left: -8px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 6px;
+  text-underline-offset: 3px;
+}
+
+button.link:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: transparent;
+  text-decoration: none;
+}
+
+button.link-danger {
+  color: var(--muted);
+  margin-left: 0;
+  font-weight: 400;
+}
+
+button.link-danger:hover:not(:disabled) {
+  color: var(--err);
+  background: var(--err-soft);
+}
+
+.row > button.link {
+  height: var(--control-h);
+  margin-left: 0;
+}
+
+/* Collapsible details */
+details {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 500;
+  padding: 4px 8px;
+  margin-left: -8px;
+  border-radius: 6px;
+  user-select: none;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+summary::-webkit-details-marker {
+  display: none;
+}
+
+summary:hover {
+  color: var(--fg);
+  background: var(--surface-hover);
+}
+
+summary:focus-visible {
+  outline: 2px solid transparent;
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+
+summary .chev {
+  flex: 0 0 auto;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+details[open] > summary {
+  margin-bottom: 14px;
+  color: var(--fg);
+}
+
+details[open] > summary .chev {
+  transform: rotate(90deg);
+}
+
+/* Repeatable items (devices & roles) */
+#mobileTargets {
+  counter-reset: device;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.subcard {
+  counter-increment: device;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sub);
+  padding: 14px 16px 16px;
+}
+
+.subcard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.subcard-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.subcard-title::after {
+  content: " " counter(device);
+  font-variant-numeric: tabular-nums;
+}
+
+.subcard-remove {
+  min-height: 26px;
+  padding: 2px 8px;
+  margin-right: -8px;
+  font-size: 12px;
+}
+
+#webRoles {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#webRoles:not(:empty) {
+  margin-bottom: 10px;
+}
+
+.role-item {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sub);
+  padding: 12px 14px;
+}
+
+.role-item .row {
+  margin-bottom: 0;
+}
+
+.action-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+}
+
+.mysql-fields {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* Inline hints & status */
+.hint {
+  font-size: 12px;
+  line-height: 1.5;
+  margin-top: -10px;
+  margin-bottom: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.hint-inline {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.hint:empty {
+  display: none;
+}
+
+.hint.ok {
+  color: var(--ok);
+}
+
+.hint.err {
+  color: var(--err);
+}
+
+.hint.warn {
+  color: var(--warn);
+}
+
+/* Sticky footer */
+footer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: var(--footer-bg);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-top: 1px solid var(--border);
+  padding: 12px 20px;
+  z-index: 10;
+}
+
+footer .inner {
+  max-width: 700px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.footer-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.footer-note svg {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+/* Finish screen */
+.finish-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 28px 28px 24px;
+  margin-top: 24px;
+}
+
+.finish-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.finish-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.finish-icon.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid var(--ok-border);
+}
+
+.finish-icon.neutral {
+  background: var(--surface-subtle);
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+
+.finish-head h1 {
+  margin: 0;
+  font-size: 20px;
+}
+
+.finish-list {
+  list-style: none;
+  margin: 0 0 18px;
+  padding: 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.finish-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+
+.finish-file {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.status-pill {
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.status-pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border: 1px solid var(--ok-border);
+}
+
+.status-pill.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border: 1px solid var(--warn-border);
+}
+
+.finish-next {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Responsive */
+@media (max-width: 600px) {
+  :root {
+    --control-h: 44px;
+  }
+
+  main {
+    padding: 24px 14px 124px;
+  }
+
+  .card {
+    padding: 18px 16px;
+  }
+
+  .row:not(.row-inline) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .field-port,
+  .field-platform {
+    flex: 1 1 auto;
+  }
+
+  .row > button.link {
+    align-self: flex-start;
+    height: auto;
+    min-height: 40px;
+  }
+
+  button.link,
+  summary {
+    min-height: 40px;
+  }
+
+  .check {
+    min-height: 36px;
+  }
+
+  footer {
+    padding: 12px 14px;
+  }
+
+  footer .inner {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .footer-note {
+    justify-content: center;
+  }
+
+  .footer-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .footer-actions button {
+    flex: 1 1 auto;
+  }
+
+  .footer-actions button.primary {
+    flex: 2 1 auto;
+  }
+
+  .finish-list li {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  summary .chev,
+  input,
+  select,
+  button,
+  summary {
+    transition: none;
+  }
+}
+</style>
+</head>
+<body>
+<main>
+  <header class="page-head">
+    <h1>Argus 本机配置</h1>
+    <div class="meta-bar" id="meta" aria-live="polite"><span class="muted">正在加载…</span></div>
+    <p class="defaults-note" id="defaultsLine"></p>
+  </header>
+
+  <div id="banner" class="hidden" role="alert" aria-live="assertive">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.75" stroke="currentColor" stroke-width="1.5"/>
+      <path d="M8 4.75V8.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+      <circle cx="8" cy="11.25" r="0.85" fill="currentColor"/>
+    </svg>
+    <span id="bannerText"></span>
+  </div>
+
+  <form id="form" autocomplete="off" onsubmit="return false" novalidate>
+    <section class="card hidden" id="secWeb" aria-labelledby="headingWeb">
+      <div class="card-head">
+        <h2 id="headingWeb">Web 测试站点</h2>
+      </div>
+      <div class="row row-inline">
+        <label class="field"><span>站点地址</span><input type="url" id="webBaseUrl" placeholder="https://staging.example.com" aria-describedby="webProbeHint"></label>
+        <button type="button" class="shrink" id="btnProbeWeb">检测</button>
+      </div>
+      <div class="hint" id="webProbeHint" role="status" aria-live="polite"></div>
+
+      <label class="check"><input type="checkbox" id="webPublic"><span>站点公开访问，无需登录</span></label>
+
+      <div id="webLogin">
+        <div class="row">
+          <label class="field"><span>默认账号</span><input type="text" id="webUser" placeholder="例如 tester@example.com"></label>
+          <label class="field"><span>密码</span>
+            <span class="pw-wrap">
+              <input type="password" id="webPass" autocomplete="new-password">
+              <button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <details>
+        <summary>
+          <svg class="chev" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>更多（其他角色账号、允许跳转的域名）</span>
+        </summary>
+        <div id="webRoles"></div>
+        <button type="button" class="link" id="btnAddWebRole">+ 添加角色账号</button>
+        <label class="field mt-sm"><span>允许跳转的域名 <span class="field-opt">（逗号分隔，如单点登录域名）</span></span><input type="text" id="webAllowedHosts" placeholder="sso.example.com, auth.example.com"></label>
+      </details>
+    </section>
+
+    <section class="card hidden" id="secMobile" aria-labelledby="headingMobile">
+      <div class="card-head">
+        <h2 id="headingMobile">移动端</h2>
+      </div>
+      <label class="field"><span>后端服务地址 <span class="field-opt">（可选）</span></span><input type="url" id="mobileServiceUrl" placeholder="https://api.staging.example.com"></label>
+
+      <div id="mobileTargets"></div>
+
+      <div class="action-bar">
+        <button type="button" class="link" id="btnAddTarget">+ 添加设备</button>
+        <span class="hint hint-inline" id="deviceHint" role="status" aria-live="polite"></span>
+      </div>
+
+      <div class="row">
+        <label class="field"><span>默认账号</span><input type="text" id="mobileUser" placeholder="无需登录可留空"></label>
+        <label class="field"><span>密码</span>
+          <span class="pw-wrap">
+            <input type="password" id="mobilePass" autocomplete="new-password">
+            <button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button>
+          </span>
+        </label>
+      </div>
+
+      <details>
+        <summary>
+          <svg class="chev" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span>更多（Appium 地址）</span>
+        </summary>
+        <label class="field"><span>Appium 服务地址</span><input type="url" id="appiumUrl" placeholder="http://127.0.0.1:4723"></label>
+      </details>
+    </section>
+
+    <section class="card hidden" id="secMysql" aria-labelledby="headingMysql">
+      <div class="card-head">
+        <h2 id="headingMysql">MySQL 只读核验</h2>
+        <span class="card-tag">可选</span>
+      </div>
+      <label class="check check-solo"><input type="checkbox" id="enableMysql"><span>启用 MySQL 只读核验数据</span></label>
+      <div id="mysqlFields" class="mysql-fields hidden">
+        <div class="row">
+          <label class="field"><span>主机</span><input type="text" id="mysqlHost" placeholder="127.0.0.1"></label>
+          <label class="field field-port"><span>端口</span><input type="number" id="mysqlPort" min="1" max="65535" placeholder="3306"></label>
+        </div>
+        <label class="field"><span>数据库</span><input type="text" id="mysqlDb"></label>
+        <div class="row">
+          <label class="field"><span>只读账号</span><input type="text" id="mysqlUser"></label>
+          <label class="field"><span>密码</span>
+            <span class="pw-wrap">
+              <input type="password" id="mysqlPass" autocomplete="new-password">
+              <button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button>
+            </span>
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" id="mysqlTls"><span>启用 TLS</span></label>
+        <div class="row row-inline">
+          <label class="field"><span>CA 证书路径 <span class="field-opt">（可选）</span></span><input type="text" id="mysqlCa"></label>
+          <button type="button" class="shrink" id="btnPickCa">选择…</button>
+        </div>
+      </div>
+    </section>
+  </form>
+</main>
+
+<footer>
+  <div class="inner">
+    <div class="footer-note">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="3" y="7" width="10" height="7" rx="1.75" stroke="currentColor" stroke-width="1.4"/>
+        <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+      </svg>
+      <span>仅写入本机私有目录，不上传网络</span>
+    </div>
+    <div class="footer-actions">
+      <button type="button" id="btnCancel">取消</button>
+      <button type="button" class="primary" id="btnSave" disabled>保存配置并返回 Argus</button>
+    </div>
+  </div>
+</footer>
+
+<script>
+const TOKEN = new URLSearchParams(location.search).get("token") || "";
+let STATE = null;
+const $ = (id) => document.getElementById(id);
+
+const EYE_SHOW = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.4"/></svg>';
+const EYE_HIDE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 2l12 12M6.4 6.5a2 2 0 0 0 2.9 2.9M4.2 4.6C2.6 5.7 1.5 8 1.5 8s2.4 4 6.5 4c1.3 0 2.4-.3 3.4-.9M7.2 4.1c.3-.1.5-.1.8-.1 4.1 0 6.5 4 6.5 4s-.7 1.2-1.9 2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const CHEV_DOWN = '<svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.25 6.25L8 10L11.75 6.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function esc(s) {
+  return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function initPwToggle(btn) {
+  btn.innerHTML = EYE_SHOW;
+  btn.onclick = () => {
+    const input = btn.previousElementSibling;
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    btn.setAttribute("aria-pressed", show ? "true" : "false");
+    btn.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
+    btn.innerHTML = show ? EYE_HIDE : EYE_SHOW;
+  };
+}
+
+document.querySelectorAll("[data-pw-toggle]").forEach(initPwToggle);
+
+async function api(path, body) {
+  const opts = { headers: { "X-Argus-Token": TOKEN } };
+  if (body !== undefined) {
+    opts.method = "POST";
+    opts.headers["Content-Type"] = "application/json";
+    opts.body = JSON.stringify(body);
+  }
+  const res = await fetch(path + "?token=" + encodeURIComponent(TOKEN), opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || ("请求失败: " + res.status));
+  return data;
+}
+
+function showBanner(text) {
+  $("bannerText").textContent = text;
+  $("banner").classList.remove("hidden");
+  $("banner").scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+function hideBanner() { $("banner").classList.add("hidden"); }
+function savedHint(input, has) { input.value = ""; input.placeholder = has ? "已保存，留空则保留" : ""; }
+function isUrl(v) { try { const u = new URL(v); return (u.protocol === "http:" || u.protocol === "https:") && !u.username && !u.password; } catch (_) { return false; } }
+
+async function pickFile(kind, input, btn) {
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "打开中…";
+  try {
+    const r = await api("/api/pick-file", { kind });
+    if (r.ok && r.path) input.value = r.path;
+    else if (r.error) showBanner(r.error);
+  } catch (e) {
+    showBanner(e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+}
+
+function addRole(role, acc) {
+  acc = acc || {};
+  const div = document.createElement("div");
+  div.className = "role-item";
+  div.dataset.tenant = acc.tenant || "";
+  div.dataset.hasPassword = acc.hasPassword ? "1" : "";
+  div.innerHTML =
+    '<div class="row">' +
+      '<label class="field"><span>角色</span><input type="text" data-k="role" placeholder="例如 admin"></label>' +
+      '<label class="field"><span>账号</span><input type="text" data-k="username"></label>' +
+      '<label class="field"><span>密码</span><span class="pw-wrap"><input type="password" data-k="password" autocomplete="new-password"><button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button></span></label>' +
+      '<button type="button" class="shrink link link-danger" data-act="remove">删除</button>' +
+    '</div>';
+  div.querySelector('[data-k=role]').value = role || "";
+  div.querySelector('[data-k=username]').value = acc.username || "";
+  savedHint(div.querySelector('[data-k=password]'), acc.hasPassword);
+  initPwToggle(div.querySelector('[data-pw-toggle]'));
+  div.querySelector('[data-act=remove]').onclick = () => div.remove();
+  $("webRoles").appendChild(div);
+}
+
+function clearDeviceHint() {
+  const hint = $("deviceHint");
+  hint.className = "hint hint-inline";
+  hint.textContent = "";
+}
+
+function applyDetectedDevices(triggerRow, devices) {
+  const rows = [...$("mobileTargets").children];
+  const existingKeys = new Set();
+  for (const row of rows) {
+    const id = row.querySelector('[data-k=deviceId]').value.trim();
+    if (id) existingKeys.add(`${row.querySelector('[data-k=platform]').value}:${id}`);
+  }
+  const missing = [];
+  for (const d of devices) {
+    const key = `${d.platform}:${d.deviceId}`;
+    if (!existingKeys.has(key)) {
+      existingKeys.add(key);
+      missing.push(d);
+    }
+  }
+  const emptyRows = rows.filter((row) => !row.querySelector('[data-k=deviceId]').value.trim());
+  const triggerIdx = emptyRows.indexOf(triggerRow);
+  if (triggerIdx > 0) {
+    emptyRows.splice(triggerIdx, 1);
+    emptyRows.unshift(triggerRow);
+  }
+  let filled = 0;
+  for (const d of missing) {
+    const slot = emptyRows.shift();
+    if (slot) {
+      slot.querySelector('[data-k=platform]').value = d.platform;
+      slot.querySelector('[data-k=deviceId]').value = d.deviceId;
+    } else {
+      addTarget(d);
+    }
+    filled++;
+  }
+  return filled;
+}
+
+function addTarget(t) {
+  t = t || { platform: "android" };
+  const div = document.createElement("div");
+  div.className = "subcard";
+  div.innerHTML =
+    '<div class="subcard-head">' +
+      '<span class="subcard-title">设备</span>' +
+      '<button type="button" class="link link-danger subcard-remove" data-act="remove">移除设备</button>' +
+    '</div>' +
+    '<div class="row">' +
+      '<label class="field field-platform"><span>系统</span><span class="select-wrap"><select data-k="platform"><option value="android">Android</option><option value="ios">iOS</option></select>' + CHEV_DOWN + '</span></label>' +
+      '<label class="field"><span>设备 ID</span><input type="text" data-k="deviceId" placeholder="adb 序列号或 UDID"></label>' +
+      '<button type="button" class="shrink" data-act="detect">识别设备</button>' +
+    '</div>' +
+    '<label class="field"><span>App 包名 / Bundle ID</span><input type="text" data-k="appId" placeholder="com.example.app"></label>' +
+    '<div class="row row-inline">' +
+      '<label class="field"><span>安装包路径 <span class="field-opt">（可选）</span></span><input type="text" data-k="appPath" placeholder=".apk 或 .ipa 绝对路径"></label>' +
+      '<button type="button" class="shrink" data-act="pick">选择…</button>' +
+    '</div>';
+  for (const k of ["platform", "deviceId", "appId", "appPath"]) {
+    div.querySelector(`[data-k=${k}]`).value = t[k] || (k === "platform" ? "android" : "");
+  }
+  div.querySelector('[data-act=pick]').onclick = (e) => pickFile("app", div.querySelector('[data-k=appPath]'), e.currentTarget);
+  div.querySelector('[data-act=remove]').onclick = () => {
+    div.remove();
+    clearDeviceHint();
+  };
+  div.querySelector('[data-act=detect]').onclick = async (e) => {
+    const btn = e.currentTarget;
+    const prev = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "识别中…";
+    try {
+      const { devices } = await api("/api/probe", { kind: "devices" });
+      if (!div.isConnected) return;
+      const hint = $("deviceHint");
+      if (devices.length) {
+        const filled = applyDetectedDevices(div, devices);
+        hint.className = "hint hint-inline ok";
+        if (devices.length === 1) {
+          hint.textContent = filled ? `已填入设备 ${devices[0].deviceId}` : `设备 ${devices[0].deviceId} 已在列表中`;
+        } else if (filled === devices.length) {
+          hint.textContent = `发现 ${devices.length} 台设备，已全部填入`;
+        } else if (filled > 0) {
+          hint.textContent = `发现 ${devices.length} 台设备，已补充填入 ${filled} 台`;
+        } else {
+          hint.textContent = `发现 ${devices.length} 台设备，均已在列表中`;
+        }
+      } else {
+        hint.className = "hint hint-inline warn";
+        hint.textContent = "未发现已连接设备，请检查 adb / go-ios";
+      }
+    } catch (err) {
+      showBanner(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prev;
+    }
+  };
+  $("mobileTargets").appendChild(div);
+}
+
+function renderMeta(s) {
+  const chips = [
+    `<span class="meta-chip">项目 <code>${esc(s.projectId)}</code></span>`,
+    `<span class="meta-chip">阶段 <code>${esc(s.stage)}</code></span>`,
+  ];
+  if (s.platform) {
+    chips.push(`<span class="meta-chip">平台 <code>${esc(s.platform)}</code></span>`);
+  }
+  $("meta").innerHTML = chips.join("");
+}
+
+function renderState(s) {
+  STATE = s;
+  renderMeta(s);
+  const fmt = { xmind: "XMind", xlsx: "Excel", csv: "CSV" }[s.defaults.caseFormat] || s.defaults.caseFormat;
+  $("defaultsLine").textContent = `当前默认：用例 ${fmt} · 人工评审用例${s.defaults.requireHumanCaseReview ? "开启" : "关闭"} · 串行执行 · 缺陷导出本地表格。修改请直接告诉 Argus。`;
+  const p = s.privateData;
+  if (s.sections.web) {
+    const w = p.web, accounts = Object.assign({}, w.accounts), def = accounts.default;
+    delete accounts.default;
+    $("secWeb").classList.remove("hidden");
+    $("webBaseUrl").value = w.baseUrl;
+    $("webAllowedHosts").value = w.allowedHosts.join(", ");
+    $("webPublic").checked = w._exists && !def && !Object.keys(accounts).length;
+    $("webUser").value = def ? def.username : "";
+    $("webUser").dataset.tenant = def && def.tenant || "";
+    savedHint($("webPass"), def && def.hasPassword);
+    for (const [role, acc] of Object.entries(accounts)) addRole(role, acc);
+    $("webLogin").classList.toggle("hidden", $("webPublic").checked);
+  }
+  if (s.sections.mobile) {
+    const m = p.mobile, def = m.accounts.default;
+    $("secMobile").classList.remove("hidden");
+    $("mobileServiceUrl").value = m.service.baseUrl;
+    $("appiumUrl").value = m.appium.serverUrl;
+    (m.targets.length ? m.targets : [null]).forEach(addTarget);
+    $("mobileUser").value = def ? def.username : "";
+    $("mobileUser").dataset.tenant = def && def.tenant || "";
+    savedHint($("mobilePass"), def && def.hasPassword);
+  }
+  if (s.sections.mysql) {
+    const d = p.mysql;
+    $("secMysql").classList.remove("hidden");
+    $("enableMysql").checked = d._exists && Boolean(d.host);
+    $("mysqlFields").classList.toggle("hidden", !$("enableMysql").checked);
+    $("mysqlHost").value = d.host;
+    $("mysqlPort").value = d.port;
+    $("mysqlDb").value = d.database;
+    $("mysqlUser").value = d.username;
+    savedHint($("mysqlPass"), d.hasPassword);
+    $("mysqlTls").checked = d.tls.enabled !== false;
+    $("mysqlCa").value = d.tls.caFile || "";
+  }
+  $("btnSave").disabled = false;
+}
+
+function account(userInput, passInput, hasPassword) {
+  const acc = { username: userInput.value.trim(), password: passInput.value, keepExistingPassword: Boolean(hasPassword && !passInput.value) };
+  if (userInput.dataset.tenant) acc.tenant = userInput.dataset.tenant;
+  return acc;
+}
+
+function buildPayload() {
+  const p = STATE.privateData, out = {};
+  if (STATE.sections.web) {
+    const accounts = {};
+    if (!$("webPublic").checked) {
+      const def = p.web.accounts.default;
+      accounts.default = account($("webUser"), $("webPass"), def && def.hasPassword);
+      for (const row of $("webRoles").children) {
+        const role = row.querySelector('[data-k=role]').value.trim();
+        if (!role) continue;
+        const user = row.querySelector('[data-k=username]');
+        user.dataset.tenant = row.dataset.tenant;
+        accounts[role] = account(user, row.querySelector('[data-k=password]'), row.dataset.hasPassword);
+      }
+    }
+    out.web = {
+      baseUrl: $("webBaseUrl").value.trim(),
+      allowedHosts: $("webAllowedHosts").value.split(/[,，\s]+/).filter(Boolean),
+      accounts,
+    };
+  }
+  if (STATE.sections.mobile) {
+    const def = p.mobile.accounts.default;
+    const targets = [...$("mobileTargets").children].map((row) => {
+      const t = {};
+      for (const k of ["platform", "deviceId", "appId", "appPath"]) t[k] = row.querySelector(`[data-k=${k}]`).value.trim();
+      return t;
+    });
+    out.mobile = {
+      appium: { serverUrl: $("appiumUrl").value.trim() },
+      service: { baseUrl: $("mobileServiceUrl").value.trim() },
+      targets,
+      accounts: { default: account($("mobileUser"), $("mobilePass"), def && def.hasPassword) },
+    };
+  }
+  if (STATE.sections.mysql && $("enableMysql").checked) {
+    out.mysql = {
+      host: $("mysqlHost").value.trim(),
+      port: Number($("mysqlPort").value) || 3306,
+      database: $("mysqlDb").value.trim(),
+      username: $("mysqlUser").value.trim(),
+      password: $("mysqlPass").value,
+      keepExistingPassword: Boolean(p.mysql.hasPassword && !$("mysqlPass").value),
+      tls: { enabled: $("mysqlTls").checked, caFile: $("mysqlCa").value.trim() },
+    };
+  }
+  return { privateData: out };
+}
+
+function validate() {
+  let firstInvalid = null;
+  const check = (id, optional) => {
+    const el = $(id);
+    const v = el.value.trim();
+    const bad = !(optional && !v) && !isUrl(v);
+    el.classList.toggle("invalid", bad);
+    if (bad) {
+      el.setAttribute("aria-invalid", "true");
+      if (!firstInvalid) firstInvalid = el;
+    } else {
+      el.removeAttribute("aria-invalid");
+    }
+  };
+  if (STATE.sections.web) check("webBaseUrl", false);
+  if (STATE.sections.mobile) { check("mobileServiceUrl", true); check("appiumUrl", false); }
+  if (firstInvalid) {
+    const details = firstInvalid.closest("details");
+    if (details) details.open = true;
+    firstInvalid.focus();
+  }
+  return !firstInvalid;
+}
+
+function finish(title, items, ok) {
+  const icon = ok
+    ? '<div class="finish-icon ok" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M4 9.5L7.4 13L14 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></div>'
+    : '<div class="finish-icon neutral" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18" fill="none"><path d="M5.5 5.5L12.5 12.5M12.5 5.5L5.5 12.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>';
+  const rows = items.map((item) => {
+    if (typeof item === "string") {
+      return `<li><span class="muted">${esc(item)}</span></li>`;
+    }
+    const pillClass = item.ok ? "ok" : "warn";
+    return `<li><span class="finish-file">${esc(item.file)}</span><span class="status-pill ${pillClass}">${esc(item.label)}</span></li>`;
+  }).join("");
+  document.querySelector("main").innerHTML =
+    `<section class="finish-card">` +
+      `<div class="finish-head">${icon}<h1>${esc(title)}</h1></div>` +
+      `<ul class="finish-list">${rows}</ul>` +
+      `<p class="finish-next">可以关闭此页，回到对话继续。</p>` +
+    `</section>`;
+  const footer = document.querySelector("footer");
+  if (footer) footer.remove();
+}
+
+document.addEventListener("input", (e) => {
+  if (e.target && e.target.classList) {
+    e.target.classList.remove("invalid");
+    e.target.removeAttribute("aria-invalid");
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault();
+    const saveBtn = $("btnSave");
+    if (saveBtn && !saveBtn.disabled) saveBtn.click();
+  }
+});
+
+$("webPublic").onchange = () => $("webLogin").classList.toggle("hidden", $("webPublic").checked);
+$("enableMysql").onchange = () => $("mysqlFields").classList.toggle("hidden", !$("enableMysql").checked);
+$("btnAddWebRole").onclick = () => addRole("", null);
+$("btnAddTarget").onclick = () => addTarget(null);
+$("btnPickCa").onclick = (e) => pickFile("ca", $("mysqlCa"), e.currentTarget);
+
+$("btnProbeWeb").onclick = async (e) => {
+  const btn = e.currentTarget;
+  const hint = $("webProbeHint");
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "检测中…";
+  try {
+    const r = await api("/api/probe", { kind: "url", url: $("webBaseUrl").value.trim() });
+    hint.className = "hint " + (r.ok ? "ok" : "err");
+    hint.textContent = r.ok ? `可访问（HTTP ${r.status}）` : `无法访问：${r.error}`;
+  } catch (err) {
+    hint.className = "hint err";
+    hint.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+};
+
+$("btnCancel").onclick = async () => {
+  try { await api("/api/cancel", {}); } catch (_) {}
+  finish("已取消", ["未保存任何修改。"], false);
+};
+
+$("btnSave").onclick = async () => {
+  if (!STATE) return;
+  hideBanner();
+  if (!validate()) { showBanner("请修正标红的地址：需为不含账号密码的 http(s) 地址"); return; }
+  const btn = $("btnSave");
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "保存中…";
+  try {
+    const res = await api("/api/save", buildPayload());
+    finish("配置已保存", res.privateFiles.map((f) => ({
+      file: f.file,
+      ok: f.status === "FILLED",
+      label: f.status === "FILLED" ? "已填写" : "仍有缺项：" + (f.missingFields || []).join("、"),
+    })), true);
+  } catch (err) {
+    showBanner(err.message);
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+};
+
+api("/api/state").then(renderState).catch((err) => {
+  $("meta").textContent = "";
+  showBanner("配置加载失败：" + err.message);
+});
+</script>
+</body>
+</html>

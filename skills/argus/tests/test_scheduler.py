@@ -19,6 +19,130 @@ def task(tid, platform='web', kind='generation', **extra):
 
 
 class SchedulerTests(unittest.TestCase):
+    def test_unset_limits_dispatch_all_tasks_up_to_default_cap(self):
+        rows = lambda n: {"tasks": [{"name": str(i), "output": f"s/{i}/cases.json"} for i in range(n)]}
+        self.assertEqual(scheduler.design_plan(rows(9), "r")["generationConcurrency"], 9)
+        self.assertEqual(scheduler.design_plan(rows(15), "r")["generationConcurrency"],
+                         scheduler.DEFAULT_DESIGN_CONCURRENCY)
+
+    def test_finish_separates_worker_time_from_batch_wait(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            plan = scheduler.design_plan({"tasks": [{"name": "A", "output": "A/cases.json", "outputFiles": ["cases.json"]}]}, "r", 1)
+            path = root / "plan.json"
+            path.write_text(json.dumps(plan))
+            queue = Queue(path, root / "state.json", root / "leases.json")
+            claim = queue.operate("claim", worker="w")
+            (root / "A").mkdir()
+            (root / "A/cases.json").write_text("[]")
+            (root / "A/result.json").write_text("{}")
+            written = (root / "A/cases.json").stat().st_mtime
+            done = queue.operate("finish", task_id=claim["taskId"], token=claim["token"], outcome="completed",
+                                 stopped=True, evidence=str(root / "A/result.json"), now=written + 30)
+            usage = done["usage"]
+            self.assertAlmostEqual(usage["agentIdleSeconds"], 30, delta=0.01)
+            self.assertAlmostEqual(usage["workerSeconds"] + usage["agentIdleSeconds"], written + 30 - claim["startedAt"], delta=0.01)
+
+    def test_queue_refills_before_slowest_task_finishes(self):
+        source = {"tasks": [{"name": str(i), "output": f"groups/{i}/cases.json"}
+                            for i in range(3)]}
+        plan = scheduler.design_plan(source, "r", 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "plan.json"
+            plan.update(timingRun=str(root), timingStage="generation")
+            (root / "manifest.json").write_text('{}')
+            path.write_text(json.dumps(plan))
+            queue = Queue(path, root / "state.json", root / "leases.json")
+            first = queue.operate("claim", worker="a")
+            second = queue.operate("claim", worker="b")
+            self.assertIsNone(queue.operate("claim", worker="c"))
+            queue.operate("finish", task_id=first["taskId"], token=first["token"],
+                          outcome="completed", stopped=True, evidence="receipt")
+            third = queue.operate("claim", worker="a")
+            self.assertIsNotNone(third)
+            slot = json.loads((root / "manifest.json").read_text())["timing"]["generation"]
+            self.assertIn("queueStateRef", slot)
+            self.assertNotIn("endedAt", slot)
+            self.assertNotEqual(third["taskId"], second["taskId"])
+            self.assertEqual(queue.operate("status")["tasks"][second["taskId"]]["status"], "running")
+
+    def test_dynamic_limits_cap_concurrency_and_reject_invalid_slots(self):
+        source = {"tasks": [{"taskId": f"G{i}", "output": f"G{i}/cases.json"} for i in range(6)]}
+        self.assertEqual(scheduler.design_plan(source, "r", host_slots=5, budget_concurrency=4)["generationConcurrency"], 4)
+        self.assertEqual(scheduler.design_plan(source, "r", host_slots=2, budget_concurrency=6)["generationConcurrency"], 2)
+        for limit in (0, -1, True):
+            with self.assertRaises(ValueError):
+                scheduler.design_plan(source, "r", host_slots=limit)
+
+    def test_timing_keeps_failed_attempt_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = {"tasks": [{"name": "one", "output": "one.json"}]}
+            plan = scheduler.design_plan(source, "run", 1)
+            plan.update(timingRun=str(root), timingStage="generation")
+            (root / "manifest.json").write_text('{}')
+            path = root / "plan.json"
+            path.write_text(json.dumps(plan))
+            queue = Queue(path, root / "state.json", root / "leases.json")
+            first = queue.operate("claim", worker="a", now=100.1234567)
+            queue.operate("finish", task_id="one", token=first["token"], outcome="failed",
+                          stopped=True, evidence="failure", now=101)
+            queue.operate("retry", task_id="one", token=first["token"], now=102)
+            second = queue.operate("claim", worker="a", now=103)
+            queue.operate("finish", task_id="one", token=second["token"], outcome="completed",
+                          stopped=True, evidence="success", now=104.1234567)
+            from datetime import datetime
+            slot = json.loads((root / "manifest.json").read_text())["timing"]["generation"]
+            self.assertAlmostEqual(datetime.fromisoformat(slot["startedAt"]).timestamp(), 100.1234567, places=6)
+            self.assertAlmostEqual(datetime.fromisoformat(slot["endedAt"]).timestamp(), 104.1234567, places=6)
+            from timing import summary
+            manifest = json.loads((root / 'manifest.json').read_text())
+            timing = next(row for row in summary(root, manifest)['stages'] if row['stage'] == 'generation')
+            self.assertEqual(timing['status'], 'measured')
+            self.assertEqual(timing['tasks'], 1)
+            self.assertEqual(timing['attempts'], 2)
+            self.assertEqual(timing['retries'], 1)
+            self.assertEqual(timing['failures'], 1)
+            self.assertGreater(timing['observedMs'], 0)
+
+    def test_timing_keeps_stamped_start_and_every_queue_round(self):
+        import timing
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            manifest = root / "manifest.json"
+            manifest.write_text("{}")
+            timing.stamp(manifest, "generation", "start")
+            stamped = json.loads(manifest.read_text())["timing"]["generation"]["startedAt"]
+            for name, base in (("first", 1000), ("second", 5000)):
+                plan = scheduler.design_plan({"tasks": [{"name": "one", "output": "one.json"}]}, "run", 1)
+                plan.update(timingRun=str(root), timingStage="generation")
+                path = root / f"{name}.json"
+                path.write_text(json.dumps(plan))
+                queue = Queue(path, root / f"{name}.state.json", root / f"{name}.leases.json")
+                claim = queue.operate("claim", worker="a", now=base)
+                queue.operate("finish", task_id="one", token=claim["token"], outcome="completed",
+                              stopped=True, evidence="ok", now=base + 10)
+            timing.stamp(manifest, "generation", "end")
+            slot = json.loads(manifest.read_text())["timing"]["generation"]
+            self.assertEqual(slot["startedAt"], "1970-01-01T00:16:40+00:00", "最早开始必须保留")
+            queues = [seg for seg in slot["segments"] if seg["key"].startswith("queue:")]
+            self.assertEqual(len(queues), 2, "两轮队列都要留下区间")
+            self.assertNotEqual(stamped, slot["startedAt"])
+            self.assertEqual(slot["source"], "timing.py")
+            self.assertIn("endedAt", slot)
+            self.assertNotIn("progress", slot)
+
+    def test_queue_wait_is_measured_from_enqueue(self):
+        queue = self.queue([task('one'), task('two')], generation=1)
+        first = queue.operate('claim', worker='a', now=100)
+        queue.operate('finish', task_id=first['taskId'], token=first['token'], outcome='completed',
+                      stopped=True, evidence='receipt', now=102)
+        second = queue.operate('claim', worker='a', now=105)
+        result = queue.operate('finish', task_id=second['taskId'], token=second['token'], outcome='completed',
+                               stopped=True, evidence='receipt', now=106)
+        self.assertEqual(result['usage']['queueSeconds'], 5)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -175,6 +299,13 @@ class SchedulerTests(unittest.TestCase):
         result = subprocess.run(command + ['report', '--leases', str(self.leases)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)['platforms']['web']['generation']['completed'], 0)
+
+    def test_finish_rejects_plan_json_as_completed_evidence(self):
+        q = self.queue([task('one')])
+        claim = q.operate('claim', worker='w1')
+        with self.assertRaisesRegex(ValueError, 'plan.json'):
+            q.operate('finish', task_id='one', token=claim['token'], outcome='completed',
+                      stopped=True, evidence=str(self.root / 'cases/scripts/plan.json'))
 
 
 if __name__ == '__main__':
