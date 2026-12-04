@@ -75,7 +75,7 @@ python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventor
 
 ## 账号池
 
-同一角色或租户需要多个专用账号时，引导用户在本机配置页按相同角色名添加多行（保存为 `accountPools`），或在现有 `web-private.json` 或 `mobile-private.json` 中本地编辑，格式为角色 → 租户 → 账号数组，无租户用空字符串。文件保持权限 0600，密码只存在于这些文件和 runner 内存中。创建模板只增加空字段。
+同一角色或租户需要多个专用账号时，引导用户在本机配置页该角色下点「添加账号」（保存为 `accountPools`），或在现有 `web-private.json` 或 `mobile-private.json` 中本地编辑，格式为角色 → 租户 → 账号数组，无租户用空字符串。文件保持权限 0600，密码只存在于这些文件和 runner 内存中。创建模板只增加空字段。
 
 ```json
 {

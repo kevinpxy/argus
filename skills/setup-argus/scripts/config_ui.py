@@ -123,19 +123,17 @@ def _put_accounts(merged: dict, submitted: list, existing: dict) -> None:
         merged.pop("accountPools", None)
 
 
-DEFAULT_REF = ["accounts", "default"]
-
-
 def _default_row(rows: list[dict]) -> dict:
-    return next((r for r in rows if r["ref"] == DEFAULT_REF), {})
+    return next((r for r in rows if r["role"] == "default"), {})
 
 
 def _with_default(rows: list[dict], default: dict | None) -> list[dict]:
-    """终端向导只改默认账号，其他角色行原样带回。"""
-    others = [{**r, "password": "", "keepExistingPassword": True} for r in rows if r["ref"] != DEFAULT_REF]
+    """终端向导只改第一个默认账号，其他账号原样带回。"""
+    cur = _default_row(rows)
+    others = [{**r, "password": "", "keepExistingPassword": True} for r in rows if r is not cur]
     if default is None:
         return others
-    return [{"role": "default", "tenant": _default_row(rows).get("tenant", ""), "ref": DEFAULT_REF, **default}, *others]
+    return [{"role": "default", "tenant": cur.get("tenant", ""), "ref": cur.get("ref"), **default}, *others]
 
 
 def sections_for(stage: str, platform: str | None) -> dict[str, bool]:

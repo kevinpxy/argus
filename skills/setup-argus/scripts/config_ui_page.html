@@ -654,8 +654,43 @@ details[open] > summary .chev {
   margin-bottom: 0;
 }
 
-.role-item .row + .row {
+.role-item .row + .row,
+.role-item .acc-list {
   margin-top: 10px;
+}
+
+.role-item .row > .shrink {
+  min-width: 80px;
+  justify-content: flex-end;
+}
+
+.role-item input:disabled {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.acc-list {
+  counter-reset: acc;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.acc-row {
+  counter-increment: acc;
+}
+
+.acc-list:has(> .acc-row:nth-child(2)) .acc-n::after {
+  content: " " counter(acc);
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-list > .acc-row:only-child [data-act=remove-acc] {
+  visibility: hidden;
+}
+
+.role-item > .link {
+  margin-top: 6px;
 }
 
 .role-hint {
@@ -958,17 +993,7 @@ footer .inner {
 
       <label class="check"><input type="checkbox" id="webPublic"><span>站点公开访问，无需登录</span></label>
 
-      <div id="webLogin">
-        <div class="row">
-          <label class="field"><span>默认账号</span><input type="text" id="webUser" placeholder="例如 tester@example.com"></label>
-          <label class="field"><span>密码</span>
-            <span class="pw-wrap">
-              <input type="password" id="webPass" autocomplete="new-password">
-              <button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button>
-            </span>
-          </label>
-        </div>
-      </div>
+      <div class="role-list" id="webLogin"></div>
 
       <details>
         <summary>
@@ -977,9 +1002,9 @@ footer .inner {
           </svg>
           <span>更多（其他角色账号、允许跳转的域名）</span>
         </summary>
-        <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，按相同角色名多加几行。租户只在多租户系统里填，其他留空。</p>
+        <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，在该角色里点“添加账号”。租户只在多租户系统里填，其他留空。</p>
         <div class="role-list" id="webRoles"></div>
-        <button type="button" class="link" id="btnAddWebRole">+ 添加角色账号</button>
+        <button type="button" class="link" id="btnAddWebRole">+ 添加角色</button>
         <label class="field mt-sm"><span>允许跳转的域名 <span class="field-opt">（逗号分隔，如单点登录域名）</span></span><input type="text" id="webAllowedHosts" placeholder="sso.example.com, auth.example.com"></label>
       </details>
     </section>
@@ -997,15 +1022,7 @@ footer .inner {
         <span class="hint hint-inline" id="deviceHint" role="status" aria-live="polite"></span>
       </div>
 
-      <div class="row">
-        <label class="field"><span>默认账号</span><input type="text" id="mobileUser" placeholder="无需登录可留空"></label>
-        <label class="field"><span>密码</span>
-          <span class="pw-wrap">
-            <input type="password" id="mobilePass" autocomplete="new-password">
-            <button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button>
-          </span>
-        </label>
-      </div>
+      <div class="role-list" id="mobileLogin"></div>
 
       <details>
         <summary>
@@ -1014,9 +1031,9 @@ footer .inner {
           </svg>
           <span>更多（其他角色账号、Appium 地址）</span>
         </summary>
-        <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，按相同角色名多加几行。租户只在多租户系统里填，其他留空。</p>
+        <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，在该角色里点“添加账号”。租户只在多租户系统里填，其他留空。</p>
         <div class="role-list" id="mobileRoles"></div>
-        <button type="button" class="link" id="btnAddMobileRole">+ 添加角色账号</button>
+        <button type="button" class="link" id="btnAddMobileRole">+ 添加角色</button>
         <label class="field mt-sm"><span>Appium 服务地址</span><input type="url" id="appiumUrl" placeholder="http://127.0.0.1:4723"></label>
       </details>
     </section>
@@ -1138,27 +1155,66 @@ async function pickFile(kind, input, btn) {
   }
 }
 
-function addRole(listId, acc) {
+function addAccount(card, acc, placeholder) {
   acc = acc || {};
+  const row = document.createElement("div");
+  row.className = "row acc-row";
+  row.dataset.ref = acc.ref ? JSON.stringify(acc.ref) : "";
+  row.dataset.hasPassword = acc.hasPassword ? "1" : "";
+  row.innerHTML =
+    '<label class="field"><span class="acc-n">账号</span><input type="text" data-k="username"></label>' +
+    '<label class="field"><span>密码</span><span class="pw-wrap"><input type="password" data-k="password" autocomplete="new-password"><button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button></span></label>' +
+    '<button type="button" class="shrink link link-danger" data-act="remove-acc">删除</button>';
+  const user = row.querySelector('[data-k=username]');
+  user.value = acc.username || "";
+  user.placeholder = placeholder || "";
+  savedHint(row.querySelector('[data-k=password]'), acc.hasPassword);
+  initPwToggle(row.querySelector('[data-pw-toggle]'));
+  row.querySelector('[data-act=remove-acc]').onclick = () => row.remove();
+  card.querySelector(".acc-list").appendChild(row);
+}
+
+// 一张卡片对应一组角色与租户，卡片内账号按顺序就是执行时的实例顺序。
+function addRole(listId, group, isDefault, placeholder) {
+  group = group || { role: "", tenant: "", accounts: [] };
   const div = document.createElement("div");
   div.className = "role-item";
-  div.dataset.ref = acc.ref ? JSON.stringify(acc.ref) : "";
-  div.dataset.hasPassword = acc.hasPassword ? "1" : "";
   div.innerHTML =
     '<div class="row">' +
       '<label class="field"><span>角色</span><input type="text" data-k="role" placeholder="例如 admin"></label>' +
       '<label class="field"><span>租户 <span class="field-opt">（可选）</span></span><input type="text" data-k="tenant" placeholder="多租户系统才填"></label>' +
-      '<button type="button" class="shrink link link-danger" data-act="remove">删除</button>' +
+      (isDefault ? '<span class="shrink" aria-hidden="true"></span>' : '<button type="button" class="shrink link link-danger" data-act="remove">删除角色</button>') +
     '</div>' +
-    '<div class="row">' +
-      '<label class="field"><span>账号</span><input type="text" data-k="username"></label>' +
-      '<label class="field"><span>密码</span><span class="pw-wrap"><input type="password" data-k="password" autocomplete="new-password"><button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button></span></label>' +
-    '</div>';
-  for (const k of ["role", "tenant", "username"]) div.querySelector(`[data-k=${k}]`).value = acc[k] || "";
-  savedHint(div.querySelector('[data-k=password]'), acc.hasPassword);
-  initPwToggle(div.querySelector('[data-pw-toggle]'));
-  div.querySelector('[data-act=remove]').onclick = () => div.remove();
+    '<div class="acc-list"></div>' +
+    '<button type="button" class="link" data-act="add-acc">+ 添加账号</button>';
+  const role = div.querySelector('[data-k=role]');
+  role.value = isDefault ? "default" : group.role;
+  role.disabled = isDefault;
+  div.querySelector('[data-k=tenant]').value = group.tenant;
+  for (const acc of group.accounts.length ? group.accounts : [null]) addAccount(div, acc, placeholder);
+  div.querySelector('[data-act=add-acc]').onclick = () => {
+    addAccount(div, null, placeholder);
+    div.querySelector(".acc-row:last-child [data-k=username]").focus();
+  };
+  if (!isDefault) div.querySelector('[data-act=remove]').onclick = () => div.remove();
   $(listId).appendChild(div);
+}
+
+// 后端逐行返回账号，按角色与租户归组，保持首次出现的顺序。
+function groupAccounts(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = JSON.stringify([r.role, r.tenant]);
+    if (!groups.has(key)) groups.set(key, { role: r.role, tenant: r.tenant, accounts: [] });
+    groups.get(key).accounts.push(r);
+  }
+  return [...groups.values()];
+}
+
+function renderAccounts(rows, loginId, listId, placeholder) {
+  const groups = groupAccounts(rows), def = groups.find((g) => g.role === "default");
+  addRole(loginId, def, true, placeholder);
+  for (const g of groups) if (g !== def) addRole(listId, g, false);
 }
 
 function clearDeviceHint() {
@@ -1282,25 +1338,21 @@ function renderState(s) {
   $("defaultsLine").textContent = `当前默认：用例 ${fmt} · 人工评审用例${s.defaults.requireHumanCaseReview ? "开启" : "关闭"} · 串行执行 · 缺陷导出本地表格。修改请直接告诉 Argus。`;
   const p = s.privateData;
   if (s.sections.web) {
-    const w = p.web, def = defaultRow(w.accounts);
+    const w = p.web;
     $("secWeb").classList.remove("hidden");
     $("webBaseUrl").value = w.baseUrl;
     $("webAllowedHosts").value = w.allowedHosts.join(", ");
     $("webPublic").checked = w._exists && !w.accounts.length;
-    $("webUser").value = def ? def.username : "";
-    savedHint($("webPass"), def && def.hasPassword);
-    for (const acc of w.accounts) if (acc !== def) addRole("webRoles", acc);
+    renderAccounts(w.accounts, "webLogin", "webRoles", "例如 tester@example.com");
     $("webLogin").classList.toggle("hidden", $("webPublic").checked);
   }
   if (s.sections.mobile) {
-    const m = p.mobile, def = defaultRow(m.accounts);
+    const m = p.mobile;
     $("secMobile").classList.remove("hidden");
     $("mobileServiceUrl").value = m.service.baseUrl;
     $("appiumUrl").value = m.appium.serverUrl;
     (m.targets.length ? m.targets : [null]).forEach(addTarget);
-    $("mobileUser").value = def ? def.username : "";
-    savedHint($("mobilePass"), def && def.hasPassword);
-    for (const acc of m.accounts) if (acc !== def) addRole("mobileRoles", acc);
+    renderAccounts(m.accounts, "mobileLogin", "mobileRoles", "无需登录可留空");
   }
   if (s.sections.mysql) {
     const d = p.mysql;
@@ -1318,25 +1370,21 @@ function renderState(s) {
   $("btnSave").disabled = false;
 }
 
-function defaultRow(rows) {
-  return rows.find((r) => r.ref[0] === "accounts" && r.ref[1] === "default");
-}
-
-function account(role, tenant, ref, userInput, passInput, hasPassword) {
-  return { role, tenant, ref, username: userInput.value.trim(), password: passInput.value,
-           keepExistingPassword: Boolean(hasPassword && !passInput.value) };
-}
-
-// 默认账号在前，其余角色行按页面顺序；同角色多行由后端写入账号池。
-function accountRows(rows, userInput, passInput, listId) {
-  const def = defaultRow(rows) || {};
-  const out = [account("default", def.tenant || "", def.ref || null, userInput, passInput, def.hasPassword)];
-  for (const row of $(listId).children) {
-    const role = row.querySelector('[data-k=role]').value.trim();
+// 卡片拆回逐行提交：默认角色在前；空账号行跳过，但每张卡片至少保留第一行。
+function accountRows(loginId, listId) {
+  const out = [];
+  for (const card of [...$(loginId).children, ...$(listId).children]) {
+    const role = card.querySelector('[data-k=role]').value.trim();
     if (!role) continue;
-    out.push(account(role, row.querySelector('[data-k=tenant]').value.trim(),
-                     row.dataset.ref ? JSON.parse(row.dataset.ref) : null,
-                     row.querySelector('[data-k=username]'), row.querySelector('[data-k=password]'), row.dataset.hasPassword));
+    const tenant = card.querySelector('[data-k=tenant]').value.trim();
+    const rows = [...card.querySelectorAll(".acc-row")];
+    const filled = rows.filter((r, i) => i === 0 || r.querySelector('[data-k=username]').value.trim());
+    for (const r of filled) {
+      const pass = r.querySelector('[data-k=password]');
+      out.push({ role, tenant, ref: r.dataset.ref ? JSON.parse(r.dataset.ref) : null,
+                 username: r.querySelector('[data-k=username]').value.trim(), password: pass.value,
+                 keepExistingPassword: Boolean(r.dataset.hasPassword && !pass.value) });
+    }
   }
   return out;
 }
@@ -1344,7 +1392,7 @@ function accountRows(rows, userInput, passInput, listId) {
 function buildPayload() {
   const p = STATE.privateData, out = {};
   if (STATE.sections.web) {
-    const accounts = $("webPublic").checked ? [] : accountRows(p.web.accounts, $("webUser"), $("webPass"), "webRoles");
+    const accounts = $("webPublic").checked ? [] : accountRows("webLogin", "webRoles");
     out.web = {
       baseUrl: $("webBaseUrl").value.trim(),
       allowedHosts: $("webAllowedHosts").value.split(/[,，\s]+/).filter(Boolean),
@@ -1361,7 +1409,7 @@ function buildPayload() {
       appium: { serverUrl: $("appiumUrl").value.trim() },
       service: { baseUrl: $("mobileServiceUrl").value.trim() },
       targets,
-      accounts: accountRows(p.mobile.accounts, $("mobileUser"), $("mobilePass"), "mobileRoles"),
+      accounts: accountRows("mobileLogin", "mobileRoles"),
     };
   }
   if (STATE.sections.mysql && $("enableMysql").checked) {
@@ -1380,10 +1428,11 @@ function buildPayload() {
   return { privateData: out };
 }
 
+// 返回要提示的问题，空串表示可以保存。
 function validate() {
   let firstInvalid = null;
   const mark = (id, bad) => {
-    const el = $(id);
+    const el = typeof id === "string" ? $(id) : id;
     el.classList.toggle("invalid", bad);
     if (bad) {
       el.setAttribute("aria-invalid", "true");
@@ -1403,12 +1452,26 @@ function validate() {
     mark("mysqlUser", !$("mysqlUser").value.trim());
     mark("mysqlPass", !$("mysqlPass").value && !STATE.privateData.mysql.hasPassword);
   }
+  const dup = [];
+  for (const [on, loginId, listId] of [[STATE.sections.web && !$("webPublic").checked, "webLogin", "webRoles"],
+                                       [STATE.sections.mobile, "mobileLogin", "mobileRoles"]]) {
+    if (!on) continue;
+    const seen = new Set();
+    for (const card of [...$(loginId).children, ...$(listId).children]) {
+      const role = card.querySelector('[data-k=role]'), key = JSON.stringify([role.value.trim(), card.querySelector('[data-k=tenant]').value.trim()]);
+      const bad = Boolean(role.value.trim()) && seen.has(key);
+      if (!role.disabled) mark(role, bad);
+      if (bad) dup.push(role.value.trim());
+      seen.add(key);
+    }
+  }
   if (firstInvalid) {
     const details = firstInvalid.closest("details");
     if (details) details.open = true;
     firstInvalid.focus();
   }
-  return !firstInvalid;
+  if (dup.length) return `角色 ${[...new Set(dup)].join("、")} 已存在，请在原角色里点“添加账号”`;
+  return firstInvalid ? "请修正标红的字段：地址需为不含账号密码的 http(s) 地址；启用 MySQL 后主机、端口、数据库、账号和密码都要填写" : "";
 }
 
 function finish(title, items, ok) {
@@ -1504,7 +1567,8 @@ $("btnCancel").onclick = async () => {
 $("btnSave").onclick = async () => {
   if (!STATE) return;
   hideBanner();
-  if (!validate()) { showBanner("请修正标红的字段：地址需为不含账号密码的 http(s) 地址；启用 MySQL 后主机、端口、数据库、账号和密码都要填写"); return; }
+  const invalid = validate();
+  if (invalid) { showBanner(invalid); return; }
   const btn = $("btnSave");
   const prev = btn.textContent;
   btn.disabled = true;

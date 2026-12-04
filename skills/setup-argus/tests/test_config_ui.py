@@ -182,6 +182,27 @@ class ConfigUiTests(unittest.TestCase):
                          "向导只改默认账号，其他角色原样保留")
         self.assertEqual(web_file.stat().st_mode & 0o777, 0o600)
 
+    def test_wizard_edits_first_default_when_default_has_several_accounts(self):
+        web_file = self.project_dir / "web-private.json"
+        web_file.write_text(json.dumps({
+            "baseUrl": "https://w.example", "accounts": {},
+            "accountPools": {"default": {"": [{"username": "d1", "password": "P1"}, {"username": "d2", "password": "P2"}]}},
+        }))
+        web_file.chmod(0o600)
+        answers = iter(["https://w.example", "n", "d1-new", "n"])
+
+        class _Sink:
+            def write(self, _):
+                pass
+            def flush(self):
+                pass
+
+        config_ui.run_wizard(self.project, "claude", "execute", "web", self.runtime_dir, self.state_dir,
+                             input_fn=lambda: next(answers), getpass_fn=lambda _: "", out_stream=_Sink())
+        saved = json.loads(web_file.read_text())
+        self.assertEqual(saved["accountPools"]["default"][""],
+                         [{"username": "d1-new", "password": "P1"}, {"username": "d2", "password": "P2"}])
+
     def test_mobile_roles_are_listed_and_kept_on_save(self):
         mobile_file = self.project_dir / "mobile-private.json"
         mobile_file.write_text(json.dumps({
