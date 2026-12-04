@@ -26,6 +26,8 @@ class DbReviewTest(unittest.TestCase):
         self.root = Path(tmp.name).resolve()
         self.project = self.root / "project"
         self.project.mkdir()
+        (self.project / "mysql-private.json").write_text(
+            json.dumps({"host": "db", "database": "app", "username": "ro", "password": "p"}))
         self.run = self.new_run("run")
 
     def new_run(self, name, platforms=("web",)):
@@ -115,9 +117,21 @@ class DbReviewTest(unittest.TestCase):
         code, out = self.cli(run=app)
         self.assertEqual((code, out["unauthorizedPlatforms"]), (3, ["web"]))
         self.assertIn("跨端造数", out["question"])
+        self.assertEqual(out["missingConfig"], {"web": ["web-private.json"]})
+        self.assertEqual(out["configPlatform"], "both")
+        self.assertIn("Web 端跨端造数需要的配置未填完", out["question"])
+        self.assertNotIn("是否允许", out["question"], "配置未填完时先补配置，不先征求授权")
         self.assertEqual(self.confirm("--authorize-cross", run=app)[1]["status"], "BLOCKED", "目标地址未填不能授权")
 
-        (self.project / "web-private.json").write_text(json.dumps({"baseUrl": "https://test.example"}))
+        (self.project / "web-private.json").write_text(json.dumps(
+            {"baseUrl": "https://test.example", "accounts": {"admin": {"username": "a", "password": ""}}}))
+        out = self.cli(run=app)[1]
+        self.assertEqual(out["missingConfig"], {"web": ["accounts.admin.password"]})
+        (self.project / "web-private.json").write_text(json.dumps(
+            {"baseUrl": "https://test.example", "accounts": {"admin": {"username": "a", "password": "p"}}}))
+        out = self.cli(run=app)[1]
+        self.assertEqual(out["missingConfig"], {})
+        self.assertIn("是否允许本项目在 Web 端", out["question"])
         code, out = self.confirm("--authorize-cross", run=app)
         self.assertEqual((code, out["dataAuthorized"]), (0, [{"caseId": "C1", "index": 0, "platform": "web"}]), out)
         self.assertEqual(self.gaps(app), [])
@@ -127,6 +141,33 @@ class DbReviewTest(unittest.TestCase):
         self.assertEqual(self.confirm(run=again)[0], 0, "同项目后续 run 沿用授权")
         (self.project / "web-private.json").write_text(json.dumps({"baseUrl": "https://other.example"}))
         self.assertTrue(any("跨端造数" in g for g in self.gaps(again)), "目标地址变化后授权失效")
+
+    def test_required_cases_ask_for_mysql_until_configured_or_skipped(self):
+        self.write_checks({"C1": {"level": "required", "reason": "失效状态在库表"},
+                           "C2": {"level": "na", "reason": "回显由接口证明"}, "C3": {"level": "na", "reason": "输入校验"}})
+        self.cases = [c for c in self.cases if c["caseId"] != "C2"]
+        checks = json.loads((self.run / "cases/db-checks.json").read_text(encoding="utf-8"))["checks"]
+        del checks["C2"]
+        self.write_checks(checks)
+        (self.project / "mysql-private.json").write_text(json.dumps({"host": "db", "database": "app", "username": "ro"}))
+        code, out = db_review.check(self.run, self.cases)
+        self.assertEqual((code, out["mysql"]), (3, {"missing": ["password"], "cases": ["C1"]}))
+        self.assertIn("MySQL 配置未填完（缺 password）", out["question"])
+
+        self.assertEqual(self.confirm()[1]["status"], "READY", "人员回复跳过后放行，查库用例执行时记 blocked")
+        (self.project / "mysql-private.json").write_text(
+            json.dumps({"host": "db", "database": "app", "username": "ro", "password": "p"}))
+        code, out = db_review.check(self.run, self.cases)
+        self.assertEqual((code, out["mysql"]), (0, {}))
+
+    def test_no_required_case_needs_no_mysql(self):
+        self.write_checks({"C1": {"level": "na", "reason": "纯界面"}, "C2": {"level": "na", "reason": "回显由接口证明"},
+                           "C3": {"level": "na", "reason": "输入校验"}})
+        self.cases = [c for c in self.cases if c["caseId"] != "C2"]
+        checks = json.loads((self.run / "cases/db-checks.json").read_text(encoding="utf-8"))["checks"]
+        del checks["C2"]
+        self.write_checks(checks)
+        self.assertEqual(db_review.check(self.run, self.cases)[0], 0)
 
     def test_cli_blocks_before_approval(self):
         code, out = self.cli(approved=False)

@@ -58,6 +58,10 @@ def mobile_fields(data):
                                     f"accounts.{role}.")]]
 
 
+def mysql_fields(data):
+    return blank_fields(data, ["host", "database", "username", "password"])
+
+
 def private_file(project_dir, name, blocking, template=None, check=None, create_templates=True):
     path = project_dir / name
     entry = {"file": name, "path": str(path), "blocking": blocking}
@@ -89,7 +93,7 @@ def private_files(project_dir, stage, platform, create_templates=True):
                                   mobile_fields, create_templates=create_templates))
     if stage == "execute":
         files.append(private_file(project_dir, "mysql-private.json", False,
-                                  check=lambda data: blank_fields(data, ["host", "database", "username", "password"]),
+                                  check=mysql_fields,
                                   create_templates=False))
     return files
 

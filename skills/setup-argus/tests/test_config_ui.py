@@ -169,6 +169,35 @@ class ConfigUiTests(unittest.TestCase):
         self.assertEqual(saved["accounts"]["default"]["password"], "KEEP_ME")
         self.assertEqual(web_file.stat().st_mode & 0o777, 0o600)
 
+    def test_wizard_reasks_invalid_mysql_port(self):
+        answers = iter(["https://new.example", "y", "y", "db.test", "abc", "70000", "3307", "app", "ro"])
+        prompts = []
+
+        class _Sink:
+            def write(self, text):
+                prompts.append(text)
+            def flush(self):
+                pass
+
+        config_ui.run_wizard(self.project, "claude", "execute", "web", self.runtime_dir, self.state_dir,
+                             input_fn=lambda: next(answers), getpass_fn=lambda _: "pw", out_stream=_Sink())
+        saved = json.loads((self.project_dir / "mysql-private.json").read_text())
+        self.assertEqual((saved["host"], saved["port"], saved["database"]), ("db.test", 3307, "app"))
+        self.assertEqual(sum("端口需为 1-65535 的整数" in p for p in prompts), 2)
+
+    def test_disabling_mysql_removes_saved_config_and_verification(self):
+        for name in ("mysql-private.json", "mysql-verification.json"):
+            (self.project_dir / name).write_text(json.dumps({"host": "db"}))
+        receipt = config_ui.apply_submission(self.project, "claude", "execute", "web",
+                                             {"privateData": {"mysql": {"enabled": False}}},
+                                             self.runtime_dir, self.state_dir)
+        self.assertEqual(receipt["removedPrivateFiles"], ["mysql-private.json", "mysql-verification.json"])
+        self.assertFalse((self.project_dir / "mysql-private.json").exists())
+        self.assertFalse((self.project_dir / "mysql-verification.json").exists())
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn("{ enabled: false }", html)
+        self.assertIn('id="mysqlDisableHint"', html)
+
     def test_web_form_fallback_required_when_port_bind_denied_in_non_tty(self):
         with mock.patch.object(config_ui, "create_web_server", side_effect=PermissionError("sandbox")):
             with mock.patch.object(sys.stdin, "isatty", return_value=False):
@@ -199,6 +228,45 @@ class ConfigUiTests(unittest.TestCase):
         self.assertIn("/api/pick-file", html)
         for retired in ("secPrefs", "secPerf", "secSec", "caseFormat\"", "parallel"):
             self.assertNotIn(retired, html)
+
+    def test_mysql_probe_uses_saved_password_and_never_puts_it_in_argv(self):
+        (self.project_dir / "mysql-private.json").write_text(json.dumps({"password": "SAVED_SECRET"}))
+        app = config_ui.WebFormApp(self.project, "claude", "execute", "web",
+                                   self.runtime_dir, self.state_dir, port=43211)
+        form = {"host": "db.test", "port": 3306, "database": "app", "username": "ro", "password": "",
+                "keepExistingPassword": True, "tls": {"enabled": True, "caFile": "/ca.pem"}}
+
+        def probe(payload):
+            code, _, body, _ = app.handle("POST", f"/api/probe?token={app.token}",
+                                          {"Origin": "http://127.0.0.1:43211"},
+                                          json.dumps({"kind": "mysql", "mysql": payload}).encode())
+            self.assertEqual(code, 200)
+            return json.loads(body)
+
+        self.assertEqual(probe({**form, "keepExistingPassword": False})["status"], "NOT_CONFIGURED")
+        with mock.patch.object(config_ui.shutil, "which", return_value=None):
+            self.assertEqual(probe(form)["status"], "UNAVAILABLE")
+        done = mock.Mock(returncode=0, stdout="1\n", stderr="")
+        with mock.patch.object(config_ui.shutil, "which", return_value="/usr/bin/mysql"), \
+                mock.patch.object(config_ui.subprocess, "run", return_value=done) as run:
+            self.assertEqual(probe(form), {"ok": True, "status": "READY"})
+        argv, env = run.call_args.args[0], run.call_args.kwargs["env"]
+        self.assertNotIn("SAVED_SECRET", " ".join(argv))
+        self.assertEqual(env["MYSQL_PWD"], "SAVED_SECRET")
+        self.assertIn("--ssl-mode=VERIFY_IDENTITY", argv)
+        self.assertIn("--ssl-ca=/ca.pem", argv)
+        denied = mock.Mock(returncode=1, stdout="", stderr="ERROR 1045 (28000): Access denied for user 'ro'\n")
+        with mock.patch.object(config_ui.shutil, "which", return_value="/usr/bin/mysql"), \
+                mock.patch.object(config_ui.subprocess, "run", return_value=denied):
+            self.assertEqual(probe(form), {"ok": False, "status": "ERROR",
+                                           "error": "ERROR 1045 (28000): Access denied for user 'ro'"})
+
+    def test_config_ui_page_requires_mysql_fields_when_enabled(self):
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn('id="btnProbeMysql"', html)
+        self.assertIn('kind: "mysql"', html)
+        for field in ("mysqlHost", "mysqlDb", "mysqlUser", "mysqlPass", "mysqlPort"):
+            self.assertIn(f'mark("{field}"', html)
 
     def test_config_ui_page_clears_device_hint_when_target_removed(self):
         html = config_ui.PAGE_FILE.read_text(encoding="utf-8")

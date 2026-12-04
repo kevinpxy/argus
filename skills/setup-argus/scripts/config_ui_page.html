@@ -977,7 +977,7 @@ footer .inner {
       <div class="card-head">
         <h2 id="headingMobile">移动端</h2>
       </div>
-      <label class="field"><span>后端服务地址 <span class="field-opt">（可选）</span></span><input type="url" id="mobileServiceUrl" placeholder="https://api.staging.example.com"></label>
+      <label class="field"><span>后端服务地址</span><input type="url" id="mobileServiceUrl" placeholder="https://api.staging.example.com"></label>
 
       <div id="mobileTargets"></div>
 
@@ -1013,6 +1013,7 @@ footer .inner {
         <span class="card-tag">可选</span>
       </div>
       <label class="check check-solo"><input type="checkbox" id="enableMysql"><span>启用 MySQL 只读核验数据</span></label>
+      <div class="hint warn hidden" id="mysqlDisableHint" role="status">保存后将删除已保存的 MySQL 配置，需要查库的用例会记 blocked</div>
       <div id="mysqlFields" class="mysql-fields hidden">
         <div class="row">
           <label class="field"><span>主机</span><input type="text" id="mysqlHost" placeholder="127.0.0.1"></label>
@@ -1033,6 +1034,10 @@ footer .inner {
           <label class="field"><span>CA 证书路径 <span class="field-opt">（可选）</span></span><input type="text" id="mysqlCa"></label>
           <button type="button" class="shrink" id="btnPickCa">选择…</button>
         </div>
+        <div class="row row-inline">
+          <button type="button" class="shrink" id="btnProbeMysql">测试连接</button>
+        </div>
+        <div class="hint" id="mysqlProbeHint" role="status" aria-live="polite"></div>
       </div>
     </section>
   </form>
@@ -1286,7 +1291,7 @@ function renderState(s) {
   if (s.sections.mysql) {
     const d = p.mysql;
     $("secMysql").classList.remove("hidden");
-    $("enableMysql").checked = d._exists && Boolean(d.host);
+    $("enableMysql").checked = d._exists;
     $("mysqlFields").classList.toggle("hidden", !$("enableMysql").checked);
     $("mysqlHost").value = d.host;
     $("mysqlPort").value = d.port;
@@ -1350,16 +1355,16 @@ function buildPayload() {
       keepExistingPassword: Boolean(p.mysql.hasPassword && !$("mysqlPass").value),
       tls: { enabled: $("mysqlTls").checked, caFile: $("mysqlCa").value.trim() },
     };
+  } else if (STATE.sections.mysql && p.mysql._exists) {
+    out.mysql = { enabled: false };
   }
   return { privateData: out };
 }
 
 function validate() {
   let firstInvalid = null;
-  const check = (id, optional) => {
+  const mark = (id, bad) => {
     const el = $(id);
-    const v = el.value.trim();
-    const bad = !(optional && !v) && !isUrl(v);
     el.classList.toggle("invalid", bad);
     if (bad) {
       el.setAttribute("aria-invalid", "true");
@@ -1368,8 +1373,17 @@ function validate() {
       el.removeAttribute("aria-invalid");
     }
   };
-  if (STATE.sections.web) check("webBaseUrl", false);
-  if (STATE.sections.mobile) { check("mobileServiceUrl", true); check("appiumUrl", false); }
+  const check = (id) => mark(id, !isUrl($(id).value.trim()));
+  if (STATE.sections.web) check("webBaseUrl");
+  if (STATE.sections.mobile) { check("mobileServiceUrl"); check("appiumUrl"); }
+  if (STATE.sections.mysql && $("enableMysql").checked) {
+    mark("mysqlHost", !$("mysqlHost").value.trim());
+    const port = Number($("mysqlPort").value || 3306);
+    mark("mysqlPort", !(Number.isInteger(port) && port >= 1 && port <= 65535));
+    mark("mysqlDb", !$("mysqlDb").value.trim());
+    mark("mysqlUser", !$("mysqlUser").value.trim());
+    mark("mysqlPass", !$("mysqlPass").value && !STATE.privateData.mysql.hasPassword);
+  }
   if (firstInvalid) {
     const details = firstInvalid.closest("details");
     if (details) details.open = true;
@@ -1415,7 +1429,11 @@ document.addEventListener("keydown", (e) => {
 });
 
 $("webPublic").onchange = () => $("webLogin").classList.toggle("hidden", $("webPublic").checked);
-$("enableMysql").onchange = () => $("mysqlFields").classList.toggle("hidden", !$("enableMysql").checked);
+$("enableMysql").onchange = () => {
+  const on = $("enableMysql").checked;
+  $("mysqlFields").classList.toggle("hidden", !on);
+  $("mysqlDisableHint").classList.toggle("hidden", on || !STATE.privateData.mysql._exists);
+};
 $("btnAddWebRole").onclick = () => addRole("", null);
 $("btnAddTarget").onclick = () => addTarget(null);
 $("btnPickCa").onclick = (e) => pickFile("ca", $("mysqlCa"), e.currentTarget);
@@ -1439,6 +1457,25 @@ $("btnProbeWeb").onclick = async (e) => {
   }
 };
 
+$("btnProbeMysql").onclick = async (e) => {
+  const btn = e.currentTarget;
+  const hint = $("mysqlProbeHint");
+  const prev = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "连接中…";
+  try {
+    const r = await api("/api/probe", { kind: "mysql", mysql: buildPayload().privateData.mysql });
+    hint.className = "hint " + (r.ok ? "ok" : r.status === "UNAVAILABLE" ? "warn" : "err");
+    hint.textContent = r.ok ? "连接成功（SELECT 1 通过）" : `连接未通过：${r.error}`;
+  } catch (err) {
+    hint.className = "hint err";
+    hint.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = prev;
+  }
+};
+
 $("btnCancel").onclick = async () => {
   try { await api("/api/cancel", {}); } catch (_) {}
   finish("已取消", ["未保存任何修改。"], false);
@@ -1447,7 +1484,7 @@ $("btnCancel").onclick = async () => {
 $("btnSave").onclick = async () => {
   if (!STATE) return;
   hideBanner();
-  if (!validate()) { showBanner("请修正标红的地址：需为不含账号密码的 http(s) 地址"); return; }
+  if (!validate()) { showBanner("请修正标红的字段：地址需为不含账号密码的 http(s) 地址；启用 MySQL 后主机、端口、数据库、账号和密码都要填写"); return; }
   const btn = $("btnSave");
   const prev = btn.textContent;
   btn.disabled = true;

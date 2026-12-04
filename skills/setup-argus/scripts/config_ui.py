@@ -175,6 +175,7 @@ def apply_submission(project: Path, host: str, stage: str, platform: str | None,
     pid = paths["projectId"]
     pdir = paths["projectDir"]
     updated_private: list[str] = []
+    removed_private: list[str] = []
 
     priv = payload.get("privateData") or {}
     if isinstance(priv, dict):
@@ -224,7 +225,12 @@ def apply_submission(project: Path, host: str, stage: str, platform: str | None,
             _write_private_atomic(pdir / "mobile-private.json", merged)
             updated_private.append("mobile-private.json")
 
-        if "mysql" in priv and isinstance(priv["mysql"], dict):
+        if isinstance(priv.get("mysql"), dict) and priv["mysql"].get("enabled") is False:
+            for name in ("mysql-private.json", "mysql-verification.json"):
+                if (pdir / name).is_file():
+                    (pdir / name).unlink()
+                    removed_private.append(name)
+        elif "mysql" in priv and isinstance(priv["mysql"], dict):
             db = priv["mysql"]
             _, existing = _read_private_raw(pdir / "mysql-private.json")
             pw = str(db.get("password") or "")
@@ -252,6 +258,7 @@ def apply_submission(project: Path, host: str, stage: str, platform: str | None,
         "projectId": pid,
         "projectDir": str(pdir),
         "updatedPrivateFiles": updated_private,
+        "removedPrivateFiles": removed_private,
         "privateFiles": status_files,
     }
 
@@ -267,6 +274,38 @@ def probe_url(url: str) -> dict:
         return {"ok": True, "status": exc.code}
     except Exception as exc:
         return {"ok": False, "error": type(exc).__name__}
+
+
+def probe_mysql(db: dict, existing: dict) -> dict:
+    """用本机 mysql 客户端执行 SELECT 1；密码经环境变量传入，不进命令行，不写验证记录。"""
+    password = str(db.get("password") or "") or (str(existing.get("password") or "") if db.get("keepExistingPassword") else "")
+    values = {k: str(db.get(k) or "").strip() for k in ("host", "database", "username")}
+    missing = [k for k, v in {**values, "password": password}.items() if not v]
+    if missing:
+        return {"ok": False, "status": "NOT_CONFIGURED", "error": "缺少 " + "、".join(missing)}
+    client = shutil.which("mysql")
+    if not client:
+        return {"ok": False, "status": "UNAVAILABLE", "error": "本机未安装 mysql 客户端，无法在此检测"}
+    tls = db.get("tls") if isinstance(db.get("tls"), dict) else {}
+    cmd = [client, "--host", values["host"], "--port", str(int(db.get("port") or 3306)), "--user", values["username"],
+           "--database", values["database"], "--connect-timeout=5", "--batch", "--skip-column-names",
+           "--execute", "SELECT 1"]
+    if tls.get("enabled", True):
+        cmd.append("--ssl-mode=VERIFY_IDENTITY")
+        if str(tls.get("caFile") or "").strip():
+            cmd.append("--ssl-ca=" + str(tls["caFile"]).strip())
+    else:
+        cmd.append("--ssl-mode=DISABLED")
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=15, env={**os.environ, "MYSQL_PWD": password})
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "status": "ERROR", "error": "连接超时"}
+    except OSError as exc:
+        return {"ok": False, "status": "ERROR", "error": type(exc).__name__}
+    if out.returncode == 0 and out.stdout.strip() == "1":
+        return {"ok": True, "status": "READY"}
+    errors = [line for line in out.stderr.splitlines() if line.strip() and not line.startswith("mysql: [Warning]")]
+    return {"ok": False, "status": "ERROR", "error": (errors[0] if errors else f"退出码 {out.returncode}")[:200]}
 
 
 def probe_devices() -> list[dict]:
@@ -469,6 +508,14 @@ class WebFormApp:
                     return (*self._json_response(200, probe_url(str(body.get("url") or ""))), False)
                 if kind == "devices":
                     return (*self._json_response(200, {"devices": probe_devices()}), False)
+                if kind == "mysql" and isinstance(body.get("mysql"), dict):
+                    try:
+                        pdir = workspace_paths(self.project, self.host, self.runtime_dir, self.state_dir,
+                                               self.project_id, allocate=True)["projectDir"]
+                        result = probe_mysql(body["mysql"], _read_private_raw(pdir / "mysql-private.json")[1])
+                    except (ConfigError, ValueError):
+                        result = {"ok": False, "status": "ERROR", "error": "端口或本机配置目录无效"}
+                    return (*self._json_response(200, result), False)
                 return (*self._json_response(400, {"error": "unknown probe kind"}), False)
             if parsed.path == "/api/pick-file":
                 kind = str(body.get("kind") or "file")
@@ -602,7 +649,9 @@ def run_wizard(project: Path, host: str, stage: str, platform: str | None,
     if secs["mysql"] and ask_bool("\n是否配置 MySQL 只读核验 (mysql-private.json)", bool((state["privateData"].get("mysql") or {}).get("_exists"))):
         db = state["privateData"].get("mysql") or {}
         host_val = ask("MySQL host", db.get("host") or "")
-        port_val = int(ask("MySQL port", str(db.get("port") or 3306)))
+        while not ((raw := ask("MySQL port", str(db.get("port") or 3306))).isdigit() and 1 <= int(raw) <= 65535):
+            print("端口需为 1-65535 的整数", file=out_stream)
+        port_val = int(raw)
         db_name = ask("MySQL database", db.get("database") or "")
         db_user = ask("MySQL 只读 username", db.get("username") or "")
         db_pw, keep = ask_pw("MySQL password", bool(db.get("hasPassword")))

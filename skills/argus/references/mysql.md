@@ -17,7 +17,7 @@
 
 同一条目用 `data` 写造数计划，列出该用例每条 [`data` 前置](contracts.md#前置数据证据) 的来源：`"data":[{"index":1,"via":"ui","platform":"web","entry":"后台品牌管理新建品牌后归档"}]`。`via` 按优先级取 `ui` 或 `api`（`platform` 取被测端以外的一端即为跨端造数）、`sql`（确无造数入口，只读复用已有记录）、`none`（造不出，用例将记 blocked）；`entry` 写造数入口，`sql`/`none` 写原因。字段以 scripts 门禁输出为准。
 
-拿不准是否查库时标 `required`：多查一条只是只读查询，漏查才会削弱结论。写完运行 `python3 <argus>/scripts/db_review.py <runDir>`，规则能定的部分直接放行，例外以它的输出为准交人员处置。输出 `READY` 即可继续；输出 `NEEDS_CONFIRMATION` 时把其中的 `question` 原样交给人员。人员给出已有记录 ID 时，把该项改为 `sql` 并在 `entry` 写明 ID；判定有误就改清单。改完把原始回复存进 run，运行 `db_review.py <runDir> confirm --raw <回复> --actor <人员> --recorded-at <带时区时间> --source-ref <消息引用>`；人员同意跨端造数时加 `--authorize-cross`，授权存在项目级。何时需要重新询问、回执是否有效、脚本计划是否与造数计划一致，以 db_review.py 与 scripts 门禁输出为准。
+拿不准是否查库时标 `required`：多查一条只是只读查询，漏查才会削弱结论。写完运行 `python3 <argus>/scripts/db_review.py <runDir>`，规则能定的部分直接放行，例外以它的输出为准交人员处置。输出 `READY` 即可继续；输出 `NEEDS_CONFIRMATION` 时把其中的 `question` 原样交给人员，`missingConfig` 或 `mysql` 有缺项时同时拉起本机配置页：取 ensure-run 返回的 `configUi.webFormCommand`，`--platform` 换成输出的 `configPlatform`，`--stage` 用 `execute`。配置补齐后重新运行 db_review.py。人员给出已有记录 ID 时，把该项改为 `sql` 并在 `entry` 写明 ID；判定有误就改清单。改完把原始回复存进 run，运行 `db_review.py <runDir> confirm --raw <回复> --actor <人员> --recorded-at <带时区时间> --source-ref <消息引用>`；人员同意跨端造数时加 `--authorize-cross`，授权存在项目级。何时需要重新询问、回执是否有效、脚本计划是否与造数计划一致，以 db_review.py 与 scripts 门禁输出为准。
 
 `required` 用例要判 passed 必须有 SQL 核验通过回执，以 execution 门禁输出为准；MySQL 未就绪或无权限时该用例记 blocked 并写明缺项，业务断言照常执行、结果保留在证据里。需求含糊时标 `needs_clarification`。对需查库的用例绑定 caseId、AC、业务证据、页面观测状态、表与字段。前置记录确无造数入口时的只读取数见 [前置数据证据](contracts.md#前置数据证据)。
 
@@ -44,9 +44,9 @@ SQL agent 把任务标识、实际 agent ID、查询模板标识、预期/实际
 
 MySQL 与 Web、Mobile 共用同一个 projectDir，使用 `projectDir/mysql-private.json`。执行时用 host_config.py 返回的 projectDir；已有 run、Web 或 Mobile 上下文的 projectId 直接复用。上下文无法唯一确定且有多个候选时，展示可辨认的非敏感目标请用户选择，项目切换只按用户明确指定进行。
 
-ensure-run 的执行阶段只报告 MySQL 配置状态。用户要求配置时，文件缺失才创建权限 0600 的空模板：`{"host":"","port":3306,"database":"","username":"","password":"","tls":{"enabled":true,"caFile":""}}`。用户在本机填写，Agent 只报告绝对路径和缺失字段名。按实际环境设置 TLS，启用时验证服务器身份，需要指定 CA 时填 caFile。缺少配置只表示 MySQL 尚未就绪，不需要数据库的用例照常执行。
+ensure-run 的执行阶段只报告 MySQL 配置状态。db_review.py 报告 MySQL 缺项或用户要求配置时，用 [本机配置页](../../setup-argus/references/interaction.md#本机配置页优先默认) 填写并可点「测试连接」。配置页无法使用时，文件缺失才创建权限 0600 的空模板：`{"host":"","port":3306,"database":"","username":"","password":"","tls":{"enabled":true,"caFile":""}}`，用户在本机填写，Agent 只报告绝对路径和缺失字段名。按实际环境设置 TLS，启用时验证服务器身份，需要指定 CA 时填 caFile。缺少配置只表示 MySQL 尚未就绪，不需要数据库的用例照常执行。
 
-**连接验证的时机。** 只在显式 setup 中首次配置完整、连接信息变更后，或用户明确要求测试连接时执行；普通测试准备和 doctor 只检查本地配置完整性。用宿主 MySQL 工具，没有时用已安装的客户端或私有环境驱动执行 `SELECT 1`。配置不完整为 `NOT_CONFIGURED`，连接失败为 `ERROR`，实际连接与查询成功才为 `READY`。连通成功不代表账号只读，执行查库用例前由数据库侧确认权限。
+**连接验证的时机。** 只在显式 setup 中首次配置完整、连接信息变更后，或用户明确要求测试连接时执行；普通测试准备和 doctor 只检查本地配置完整性。用宿主 MySQL 工具，没有时用已安装的客户端或私有环境驱动执行 `SELECT 1`。配置页「测试连接」的结果只作即时反馈，验证记录仍按下文写入。配置不完整为 `NOT_CONFIGURED`，连接失败为 `ERROR`，实际连接与查询成功才为 `READY`。连通成功不代表账号只读，执行查库用例前由数据库侧确认权限。
 
 **验证记录。** 宿主在 `projectDir/mysql-verification.json`（0600）保存最近一次验证的 status、testedAt，以及配置文件和所引用 CA 文件的本地版本标识（绝对路径、inode、size、mtime_ns、ctime_ns）。检查前后版本一致才接受结果，无法证明未变时按待验证处理。setup 只在记录缺失、版本变化或用户要求时探测一次，失败保留 ERROR，用户明确重试后再验证。普通准备展示「配置完整，历史验证通过／待验证／历史验证失败」及时间；运行时 SQL agent 仍验证实际连接目标和只读授权。
 
