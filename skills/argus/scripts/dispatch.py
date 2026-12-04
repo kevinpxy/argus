@@ -11,8 +11,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_roles import ROLE_PURPOSES
-from case_contract import (CASES, load_cases, load_cases_file, require_judgeable)
-from case_reuse import evaluate_reuse
+from case_contract import (CASES, IMPORT_BASELINE, load_cases, load_cases_file, require_judgeable)
+from case_reuse import evaluate_reuse, import_diff, import_unchanged
 from common import file_hash, run_layout, safe_path, write_json_atomic
 
 INHERIT = {"inherit-parent", "auto", "host.default"}
@@ -207,8 +207,7 @@ def case_review_reuse_scope(run_dir, run_id, baseline):
     info = evaluate_reuse(run_dir, current_doc=locked_doc)
     status = info["status"]
     if status == "NOT_REUSED":
-        diff_path.unlink(missing_ok=True)
-        return {}
+        return import_review_scope(run_dir, run_id, baseline, locked_doc, diff_path, diff_ref)
     if status == "DELTA_REVIEW_REQUIRED":
         diff = info["diff"]
         parent = info["parent"]
@@ -242,6 +241,48 @@ def case_review_reuse_scope(run_dir, run_id, baseline):
         "reusedFrom": info["reusedFrom"],
         "reuseStatus": status,
         "reuseGaps": info.get("gaps") or [],
+    }
+
+
+def import_review_scope(run_dir, run_id, baseline, locked_doc, diff_path, diff_ref):
+    """外部接入的用例只评审相对原样转换稿改写或补充的部分；原样未改时记免评审回执，没有转换稿时全量评审。"""
+    found = import_diff(run_dir, locked_doc) if locked_doc is not None else None
+    if found is None:
+        diff_path.unlink(missing_ok=True)
+        return {}
+    import_hash, diff = found
+    if import_unchanged(diff):
+        diff_path.unlink(missing_ok=True)
+        receipt_ref = run_layout.rel(run_dir, "caseReviewReceipt")
+        write_json_atomic(safe_path(run_dir, receipt_ref), {
+            "schemaVersion": 1,
+            "role": "case_review",
+            "mode": "import_unchanged",
+            "importBaselineRef": IMPORT_BASELINE,
+            "importBaselineHash": import_hash,
+            "casesHashBeforeReview": baseline["casesHashBeforeReview"],
+            "casesHashAfterReview": baseline["casesHashBeforeReview"],
+            "status": "completed",
+            "disposition": "原样接入，无改写或补充，独立评审不适用",
+            "recordedAt": datetime.now(timezone.utc).isoformat(),
+        })
+        return {"reviewScope": "import_unchanged", "importBaselineRef": IMPORT_BASELINE,
+                "receiptRef": receipt_ref, "note": "用例与原样转换稿一致，已记录免评审回执，无需派发评审子 Agent"}
+    write_json_atomic(diff_path, {
+        "schemaVersion": 1,
+        "runId": run_id,
+        "importBaselineRef": IMPORT_BASELINE,
+        "importBaselineHash": import_hash,
+        "casesHashBeforeReview": baseline["casesHashBeforeReview"],
+        "diff": diff,
+    })
+    return {
+        "reviewScope": "delta",
+        "importBaselineRef": IMPORT_BASELINE,
+        "diffRef": diff_ref,
+        "changedCaseIds": diff["changedCaseIds"],
+        "affectedRuleIds": diff["affectedRuleIds"],
+        "unchangedCaseCount": len(diff["unchangedCaseIds"]),
     }
 
 

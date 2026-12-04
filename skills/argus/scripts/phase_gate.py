@@ -27,7 +27,7 @@ from mobile_kit import mobile_check_gaps
 from case_contract import (DB_CHECKS, DB_REVIEW, case_format, load_cases,
                            norm_text, review_artifact_matches, review_artifacts, summary, verify_survey)
 from publish_view import DISPLAY_REGRESSION_SKIP, publish
-from case_reuse import evaluate_reuse, verify_reused_case_review_receipt
+from case_reuse import evaluate_reuse, verify_import_unchanged_receipt, verify_reused_case_review_receipt
 
 LOCAL_HOSTS = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?")
 URL_HOST = re.compile(r"https?://([^/\s\"'`)]+)")
@@ -617,6 +617,8 @@ def case_review_gaps(run_dir: Path, manifest: dict | None = None) -> list[str]:
             return [f"{receipt_ref} 格式无效：{exc}"]
         if isinstance(existing_receipt, dict) and existing_receipt.get("mode") == "reused":
             return verify_reused_case_review_receipt(run_dir, manifest, existing_receipt)
+        if isinstance(existing_receipt, dict) and existing_receipt.get("mode") == "import_unchanged":
+            return verify_import_unchanged_receipt(run_dir, existing_receipt)
 
     baseline, gaps = case_review_baseline_gaps(run_dir, manifest)
     if not receipt_path.is_file():

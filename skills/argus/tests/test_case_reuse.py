@@ -117,8 +117,9 @@ class CaseReuseAndSnapshotTest(unittest.TestCase):
         write_json(run_dir / "manifest.json", manifest)
         return run_dir
 
-    def approve_run(self, run_dir: Path, doc: dict, *, fmt="xlsx", review_round=1, recorded_at="2026-11-27T10:00:00+08:00"):
-        write_cases(run_dir, doc=doc, fmt=fmt, reviewed=True)
+    def approve_run(self, run_dir: Path, doc: dict, *, fmt="xlsx", review_round=1, recorded_at="2026-11-27T10:00:00+08:00",
+                    reviewed=True):
+        write_cases(run_dir, doc=doc, fmt=fmt, reviewed=reviewed)
         self.assertEqual(phase_gate.complete_design(run_dir).gaps, [])
         raw_rel = f"cases/review/{review_round}/raw.json"
         write_json(run_dir / raw_rel, {"role": "user", "text": "用例评审通过，可以继续验证"})
@@ -478,6 +479,73 @@ class CaseReuseAndSnapshotTest(unittest.TestCase):
         self.assertEqual(app.returncode, 0, app.stdout)
         self.assertEqual(gate_gaps(ios, "review"), [])
         self.assertTrue((ios / "cases/review/1/snapshot/evidence/case-review-diff.json").is_file())
+
+    def test_imported_cases_review_only_rewritten_and_supplemented_cases(self):
+        imported = make_suite(count=10)
+        run = self.init_run("run-import", platforms=["mobile"])
+        write_json(run / "cases/import-baseline.json", imported)
+
+        current = copy.deepcopy(imported)
+        current["cases"][2]["expected"] = ["页面命中条数与当前卡片张数相同"]
+        current["cases"].append({**copy.deepcopy(imported["cases"][0]), "id": "TC-011", "group": "补充用例",
+                                 "title": "异常-关键词为空时提示输入"})
+        write_cases(run, doc=current, render=False, reviewed=False)
+
+        disp = run_cli("dispatch.py", str(run / "argus-model.json"), "case_review")
+        self.assertEqual(disp.returncode, 0, disp.stdout)
+        card = json.loads(disp.stdout)
+        self.assertEqual(card["reviewScope"], "delta")
+        self.assertEqual(card["changedCaseIds"], ["TC-003", "TC-011"])
+        self.assertEqual(card["unchangedCaseCount"], 9)
+        self.assertEqual(card["importBaselineRef"], "cases/import-baseline.json")
+        self.assertNotIn("reusedFrom", card)
+
+        write_json(run / "evidence/import-review.json", {"findings": []})
+        write_json(run / "evidence/import-dispositions.json", {"dispositions": []})
+        cr = run_cli(
+            "lifecycle.py", str(run), "case-review",
+            "--agent-id", "/root/case_review_import",
+            "--evidence", "evidence/import-review.json",
+            "--dispositions", "evidence/import-dispositions.json",
+        )
+        self.assertEqual(cr.returncode, 0, cr.stdout)
+        receipt = json.loads(phase_gate.run_layout.path(run, "caseReviewReceipt").read_text(encoding="utf-8"))
+        self.assertEqual(receipt["reviewScope"], "delta")
+
+        from cases_tool import main as cases_tool
+        self.assertEqual(cases_tool(["render", str(run / "cases/cases.json"), "--out", str(run / "cases"), "--format", "xlsx"]), 0)
+        self.assertEqual(phase_gate.complete_design(run).gaps, [])
+
+    def test_verbatim_import_skips_independent_review_until_cases_change(self):
+        imported = make_suite(count=4)
+        run = self.init_run("run-verbatim", platforms=["mobile"])
+        write_json(run / "cases/import-baseline.json", imported)
+        write_cases(run, doc=imported, reviewed=False)
+
+        disp = run_cli("dispatch.py", str(run / "argus-model.json"), "case_review")
+        self.assertEqual(disp.returncode, 0, disp.stdout)
+        card = json.loads(disp.stdout)
+        self.assertEqual(card["reviewScope"], "import_unchanged")
+        self.assertEqual(phase_gate.case_review_gaps(run), [])
+        self.assertEqual(phase_gate.complete_design(run).gaps, [])
+        self.approve_run(run, imported, reviewed=False)
+        child = self.init_run("run-verbatim-ios", reused_from="run-verbatim", platforms=["mobile"])
+        self.assertEqual(case_reuse.evaluate_reuse(child)["status"], "REUSABLE_EXACT")
+
+        edited = copy.deepcopy(imported)
+        edited["cases"][0]["expected"] = ["列表只展示一张查重卡片"]
+        write_cases(run, doc=edited, render=False, reviewed=False)
+        self.assertTrue(phase_gate.case_review_gaps(run))
+        disp = run_cli("dispatch.py", str(run / "argus-model.json"), "case_review")
+        self.assertEqual(json.loads(disp.stdout)["changedCaseIds"], ["TC-001"])
+
+    def test_cases_without_import_baseline_keep_full_review(self):
+        run = self.init_run("run-fresh", platforms=["mobile"])
+        write_cases(run, doc=make_suite(count=4), render=False, reviewed=False)
+        disp = run_cli("dispatch.py", str(run / "argus-model.json"), "case_review")
+        self.assertEqual(disp.returncode, 0, disp.stdout)
+        self.assertNotIn("reviewScope", json.loads(disp.stdout))
+        self.assertFalse(phase_gate.run_layout.path(run, "caseReviewDiff").exists())
 
     def test_scenario_3a_legacy_parent_passed_but_artifacts_changed_or_missing_blocks(self):
         doc = make_suite(count=10)

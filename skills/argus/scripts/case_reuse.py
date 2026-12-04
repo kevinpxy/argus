@@ -8,6 +8,7 @@ import re
 
 from case_contract import (
     CASES,
+    IMPORT_BASELINE,
     case_format,
     execution_cases,
     load_cases_file,
@@ -411,7 +412,10 @@ def _verify_parent_case_review(
     if receipt.get("casesHashAfterReview") != expected_cases_hash:
         gaps.append(f"{receipt_ref}: casesHashAfterReview 与已批准用例不一致")
 
-    if receipt.get("mode") == "reused":
+    if receipt.get("mode") == "import_unchanged":
+        if not HEX64.fullmatch(str(receipt.get("importBaselineHash") or "")):
+            gaps.append(f"{receipt_ref}: 原样接入回执缺少 importBaselineHash")
+    elif receipt.get("mode") == "reused":
         if not str(receipt.get("reusedFrom") or "").strip():
             gaps.append(f"{receipt_ref}: 复用型评审回执缺少 reusedFrom")
         if not HEX64.fullmatch(str(receipt.get("parentCaseReviewReceiptHash") or "")):
@@ -922,6 +926,42 @@ def verify_reused_case_review_receipt(run_dir: Path, manifest: dict | None, rece
         gaps.append(f"{receipt_ref}: parentCaseReviewReceiptHash 与来源 run 不一致")
     if receipt.get("parentCasesHash") != parent["approvedCasesSourceDigest"]:
         gaps.append(f"{receipt_ref}: parentCasesHash 与来源已批准用例不一致")
+    return gaps
+
+
+def import_diff(run_dir: Path, current_doc: dict) -> tuple[str, dict] | None:
+    """外部接入的原样转换稿哈希及其与当前用例的差异；没有转换稿时返回 None。"""
+    path = safe_path(run_dir, IMPORT_BASELINE)
+    if not path.is_file():
+        return None
+    return file_hash(path), diff_case_docs(load_cases_file(path, IMPORT_BASELINE), current_doc)
+
+
+def import_unchanged(diff: dict) -> bool:
+    return not diff["changedCaseIds"] and not diff["affectedRuleIds"]
+
+
+def verify_import_unchanged_receipt(run_dir: Path, receipt: dict) -> list[str]:
+    """原样接入免评审回执只在当前用例与转换稿的用例、规则都一致时有效。"""
+    receipt_ref = run_layout.rel(run_dir, "caseReviewReceipt")
+    cases_path = safe_path(run_dir, CASES)
+    try:
+        found = import_diff(run_dir, load_cases_file(cases_path, CASES))
+    except (OSError, ValueError) as exc:
+        return [f"{receipt_ref}: 无法比对原样转换稿（{exc}）"]
+    if found is None:
+        return [f"{receipt_ref}: mode=import_unchanged 需要 {IMPORT_BASELINE}"]
+    baseline_hash, diff = found
+    gaps = []
+    if receipt.get("importBaselineHash") != baseline_hash:
+        gaps.append(f"{receipt_ref}: importBaselineHash 与 {IMPORT_BASELINE} 不一致")
+    if receipt.get("casesHashAfterReview") != file_hash(cases_path):
+        gaps.append(f"{receipt_ref}: casesHashAfterReview 与当前 cases/cases.json 不一致")
+    if not import_unchanged(diff):
+        changed = "、".join(diff["changedCaseIds"]) or "无"
+        rules = "、".join(diff["affectedRuleIds"]) or "无"
+        gaps.append(f"{receipt_ref}: 用例已偏离原样转换稿（变更用例 {changed}，受影响规则 {rules}），"
+                    "须重新运行 dispatch.py case_review 对改动做独立评审")
     return gaps
 
 
