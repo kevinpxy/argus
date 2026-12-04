@@ -375,6 +375,22 @@ class ConfigUiTests(unittest.TestCase):
         self.assertIn("已全部填入", html)
         self.assertNotIn("已填第一台", html)
 
+    def test_config_ui_page_multi_role_cards_and_validation_guards(self):
+        html = config_ui.PAGE_FILE.read_text(encoding="utf-8")
+        for marker in (
+            'id="webRolesCount"',
+            'id="mobileRolesCount"',
+            'id="webPublicRolesHint"',
+            'data-act="toggle-tenant"',
+            "function syncRoleCard(card)",
+            "function syncWebPublicUI()",
+            "同角色多实例必须使用不同账号",
+            "缺少角色名",
+            "details.open = true",
+        ):
+            self.assertIn(marker, html)
+        self.assertNotIn("visibility: hidden", html)
+
     def test_state_exposes_local_project_dir_xmind_default_and_pick_file_endpoint(self):
         app = config_ui.WebFormApp(
             self.project, "claude", "execute", "mobile",

@@ -550,6 +550,7 @@ summary {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  max-width: calc(100% + 16px);
   cursor: pointer;
   color: var(--muted);
   font-size: 13px;
@@ -559,6 +560,11 @@ summary {
   border-radius: 6px;
   user-select: none;
   transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+summary > span:first-of-type {
+  min-width: 0;
+  text-wrap: balance;
 }
 
 summary::-webkit-details-marker {
@@ -636,66 +642,181 @@ details[open] > summary .chev {
 .role-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 .role-list:not(:empty) {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+}
+
+.role-list-custom {
+  counter-reset: role-card;
 }
 
 .role-item {
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sub);
-  padding: 12px 14px;
+  padding: 14px 16px;
+  transition: border-color 0.16s ease;
 }
 
-.role-item .row {
-  margin-bottom: 0;
+.role-list-custom > .role-item {
+  counter-increment: role-card;
 }
 
-.role-item .row + .row,
-.role-item .acc-list {
-  margin-top: 10px;
+.role-item.has-error {
+  border-color: var(--err-border);
 }
 
-.role-item .row > .shrink {
-  min-width: 80px;
-  justify-content: flex-end;
-}
-
-.role-item input:disabled {
-  background: var(--surface);
-  color: var(--muted);
-}
-
-.acc-list {
-  counter-reset: acc;
+.role-head {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
 }
 
-.acc-row {
-  counter-increment: acc;
+.role-head-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  min-width: 0;
 }
 
-.acc-list:has(> .acc-row:nth-child(2)) .acc-n::after {
-  content: " " counter(acc);
+.role-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.role-list-custom > .role-item .role-title::after {
+  content: " " counter(role-card);
   font-variant-numeric: tabular-nums;
 }
 
-.acc-list > .acc-row:only-child [data-act=remove-acc] {
-  visibility: hidden;
+.role-code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--fg-secondary);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0 6px;
+  line-height: 1.65;
 }
 
-.role-item > .link {
-  margin-top: 6px;
+.role-count,
+.summary-count {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+button.role-head-act {
+  min-height: 26px;
+  padding: 2px 8px;
+  margin-left: 0;
+  margin-right: -8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+button.role-head-act:hover:not(:disabled) {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.role-meta {
+  margin-bottom: 12px;
+}
+
+.role-tenant-wrap {
+  margin-bottom: 12px;
+}
+
+.role-item .acc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.role-item.has-meta .acc-list {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.acc-row + .acc-row {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.acc-row-head {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.role-item.is-multi .acc-row-head {
+  display: flex;
+}
+
+.acc-badge {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-remove {
+  min-height: 26px;
+  padding: 2px 8px;
+  margin-right: -8px;
+  font-size: 12px;
+}
+
+.acc-fields {
+  margin-bottom: 0;
+}
+
+.role-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 10px;
+}
+
+.role-foot-hint {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.card-err {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--err);
+  margin: 8px 0 0;
 }
 
 .role-hint {
   margin-top: 0;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   color: var(--muted);
 }
 
@@ -906,16 +1027,40 @@ footer .inner {
   .row > button.link {
     align-self: flex-start;
     height: auto;
-    min-height: 40px;
+    min-height: 44px;
   }
 
   button.link,
-  summary {
-    min-height: 40px;
+  summary,
+  .subcard-remove,
+  .acc-remove,
+  .role-head-act {
+    min-height: 44px;
+  }
+
+  .pw-wrap input {
+    padding-right: 44px;
+  }
+
+  .pw-toggle {
+    width: 38px;
+    height: 38px;
+    right: 3px;
+  }
+
+  .role-item,
+  .subcard {
+    padding: 14px;
+  }
+
+  .role-foot {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
   }
 
   .check {
-    min-height: 36px;
+    min-height: 44px;
   }
 
   footer {
@@ -957,7 +1102,8 @@ footer .inner {
   input,
   select,
   button,
-  summary {
+  summary,
+  .role-item {
     transition: none;
   }
 }
@@ -995,16 +1141,20 @@ footer .inner {
 
       <div class="role-list" id="webLogin"></div>
 
-      <details>
+      <details id="webMore">
         <summary>
           <svg class="chev" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span>更多（其他角色账号、允许跳转的域名）</span>
+          <span class="summary-count hidden" id="webRolesCount"></span>
         </summary>
-        <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，在该角色里点“添加账号”。租户只在多租户系统里填，其他留空。</p>
-        <div class="role-list" id="webRoles"></div>
-        <button type="button" class="link" id="btnAddWebRole">+ 添加角色</button>
+        <p class="hint warn role-hint hidden" id="webPublicRolesHint" role="status">已勾选公开访问，保存时不写入任何登录账号。</p>
+        <div id="webRolesArea">
+          <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，在该角色里点“添加账号”。租户只在多租户系统里填，其他留空。</p>
+          <div class="role-list role-list-custom" id="webRoles"></div>
+          <button type="button" class="link" id="btnAddWebRole"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>添加角色</span></button>
+        </div>
         <label class="field mt-sm"><span>允许跳转的域名 <span class="field-opt">（逗号分隔，如单点登录域名）</span></span><input type="text" id="webAllowedHosts" placeholder="sso.example.com, auth.example.com"></label>
       </details>
     </section>
@@ -1018,22 +1168,23 @@ footer .inner {
       <div id="mobileTargets"></div>
 
       <div class="action-bar">
-        <button type="button" class="link" id="btnAddTarget">+ 添加设备</button>
+        <button type="button" class="link" id="btnAddTarget"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>添加设备</span></button>
         <span class="hint hint-inline" id="deviceHint" role="status" aria-live="polite"></span>
       </div>
 
       <div class="role-list" id="mobileLogin"></div>
 
-      <details>
+      <details id="mobileMore">
         <summary>
           <svg class="chev" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
           <span>更多（其他角色账号、Appium 地址）</span>
+          <span class="summary-count hidden" id="mobileRolesCount"></span>
         </summary>
         <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，在该角色里点“添加账号”。租户只在多租户系统里填，其他留空。</p>
-        <div class="role-list" id="mobileRoles"></div>
-        <button type="button" class="link" id="btnAddMobileRole">+ 添加角色</button>
+        <div class="role-list role-list-custom" id="mobileRoles"></div>
+        <button type="button" class="link" id="btnAddMobileRole"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>添加角色</span></button>
         <label class="field mt-sm"><span>Appium 服务地址</span><input type="url" id="appiumUrl" placeholder="http://127.0.0.1:4723"></label>
       </details>
     </section>
@@ -1098,6 +1249,8 @@ const $ = (id) => document.getElementById(id);
 const EYE_SHOW = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M1.5 8s2.4-4 6.5-4 6.5 4 6.5 4-2.4 4-6.5 4-6.5-4-6.5-4Z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><circle cx="8" cy="8" r="1.8" stroke="currentColor" stroke-width="1.4"/></svg>';
 const EYE_HIDE = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 2l12 12M6.4 6.5a2 2 0 0 0 2.9 2.9M4.2 4.6C2.6 5.7 1.5 8 1.5 8s2.4 4 6.5 4c1.3 0 2.4-.3 3.4-.9M7.2 4.1c.3-.1.5-.1.8-.1 4.1 0 6.5 4 6.5 4s-.7 1.2-1.9 2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const CHEV_DOWN = '<svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.25 6.25L8 10L11.75 6.25" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const ICON_PLUS = '<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 3.25v9.5M3.25 8h9.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+let UID = 0;
 
 function esc(s) {
   return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -1155,49 +1308,185 @@ async function pickFile(kind, input, btn) {
   }
 }
 
+function syncRoleCard(card) {
+  const rows = [...card.querySelectorAll(".acc-row")];
+  const multi = rows.length > 1;
+  card.classList.toggle("is-multi", multi);
+  const countEl = card.querySelector(".role-count");
+  if (countEl) {
+    countEl.textContent = multi ? `${rows.length} 个实例` : "";
+    countEl.classList.toggle("hidden", !multi);
+  }
+  const footHint = card.querySelector(".role-foot-hint");
+  if (footHint) {
+    footHint.textContent = multi ? "按顺序分配给同角色多实例" : "同角色需多人并发或会签时添加";
+  }
+  rows.forEach((row, idx) => {
+    const n = idx + 1;
+    const badge = row.querySelector(".acc-badge");
+    if (badge) badge.textContent = `实例 ${n}`;
+    const rm = row.querySelector('[data-act=remove-acc]');
+    if (rm) rm.setAttribute("aria-label", `删除实例 ${n}`);
+  });
+}
+
+function syncRoleSummary(listId) {
+  const badgeId = listId === "webRoles" ? "webRolesCount" : listId === "mobileRoles" ? "mobileRolesCount" : "";
+  if (!badgeId) return;
+  const count = $(listId).children.length;
+  const hideForPublic = listId === "webRoles" && $("webPublic").checked;
+  const badge = $(badgeId);
+  badge.textContent = count ? `${count} 个角色` : "";
+  badge.classList.toggle("hidden", !count || hideForPublic);
+}
+
+function syncDefaultTenantUI(card) {
+  const wrap = card.querySelector(".role-tenant-wrap");
+  const toggle = card.querySelector('[data-act=toggle-tenant]');
+  if (!wrap || !toggle) return;
+  const tenantInput = wrap.querySelector('[data-k=tenant]');
+  const hasValue = Boolean(tenantInput.value.trim());
+  const open = !wrap.classList.contains("hidden");
+  card.classList.toggle("has-meta", open);
+  toggle.classList.toggle("hidden", open && hasValue);
+  toggle.textContent = open ? "收起租户" : "指定租户";
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+}
+
+function clearCardError(card) {
+  card.classList.remove("has-error");
+  const errEl = card.querySelector(".card-err");
+  if (errEl) {
+    errEl.textContent = "";
+    errEl.classList.add("hidden");
+  }
+  card.querySelectorAll("input.invalid, input[aria-describedby]").forEach((el) => {
+    el.classList.remove("invalid");
+    el.removeAttribute("aria-invalid");
+    if (errEl && el.getAttribute("aria-describedby") === errEl.id) {
+      el.removeAttribute("aria-describedby");
+    }
+  });
+}
+
+function setCardError(card, msg) {
+  card.classList.add("has-error");
+  const errEl = card.querySelector(".card-err");
+  if (errEl) {
+    errEl.textContent = msg;
+    errEl.classList.remove("hidden");
+    card.querySelectorAll("input.invalid").forEach((el) => el.setAttribute("aria-describedby", errEl.id));
+  }
+}
+
 function addAccount(card, acc, placeholder) {
   acc = acc || {};
   const row = document.createElement("div");
-  row.className = "row acc-row";
+  row.className = "acc-row";
   row.dataset.ref = acc.ref ? JSON.stringify(acc.ref) : "";
   row.dataset.hasPassword = acc.hasPassword ? "1" : "";
   row.innerHTML =
-    '<label class="field"><span class="acc-n">账号</span><input type="text" data-k="username"></label>' +
-    '<label class="field"><span>密码</span><span class="pw-wrap"><input type="password" data-k="password" autocomplete="new-password"><button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button></span></label>' +
-    '<button type="button" class="shrink link link-danger" data-act="remove-acc">删除</button>';
+    '<div class="acc-row-head">' +
+      '<span class="acc-badge">实例 1</span>' +
+      '<button type="button" class="link link-danger acc-remove" data-act="remove-acc">删除</button>' +
+    '</div>' +
+    '<div class="row acc-fields">' +
+      '<label class="field"><span>账号</span><input type="text" data-k="username"></label>' +
+      '<label class="field"><span>密码</span><span class="pw-wrap"><input type="password" data-k="password" autocomplete="new-password"><button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button></span></label>' +
+    '</div>';
   const user = row.querySelector('[data-k=username]');
   user.value = acc.username || "";
   user.placeholder = placeholder || "";
   savedHint(row.querySelector('[data-k=password]'), acc.hasPassword);
   initPwToggle(row.querySelector('[data-pw-toggle]'));
-  row.querySelector('[data-act=remove-acc]').onclick = () => row.remove();
+  row.querySelector('[data-act=remove-acc]').onclick = () => {
+    const prev = row.previousElementSibling;
+    const next = row.nextElementSibling;
+    row.remove();
+    syncRoleCard(card);
+    clearCardError(card);
+    const focusTarget = (prev || next)?.querySelector('[data-k=username]') || card.querySelector('[data-act=add-acc]');
+    if (focusTarget) focusTarget.focus();
+  };
   card.querySelector(".acc-list").appendChild(row);
+  syncRoleCard(card);
 }
 
 // 一张卡片对应一组角色与租户，卡片内账号按顺序就是执行时的实例顺序。
 function addRole(listId, group, isDefault, placeholder) {
   group = group || { role: "", tenant: "", accounts: [] };
   const div = document.createElement("div");
-  div.className = "role-item";
-  div.innerHTML =
-    '<div class="row">' +
-      '<label class="field"><span>角色</span><input type="text" data-k="role" placeholder="例如 admin"></label>' +
-      '<label class="field"><span>租户 <span class="field-opt">（可选）</span></span><input type="text" data-k="tenant" placeholder="多租户系统才填"></label>' +
-      (isDefault ? '<span class="shrink" aria-hidden="true"></span>' : '<button type="button" class="shrink link link-danger" data-act="remove">删除角色</button>') +
-    '</div>' +
-    '<div class="acc-list"></div>' +
-    '<button type="button" class="link" data-act="add-acc">+ 添加账号</button>';
-  const role = div.querySelector('[data-k=role]');
-  role.value = isDefault ? "default" : group.role;
-  role.disabled = isDefault;
-  div.querySelector('[data-k=tenant]').value = group.tenant;
+  const titleId = "roleTitle" + (++UID);
+  const errId = "roleErr" + UID;
+  const hasTenant = Boolean((group.tenant || "").trim());
+  div.className = "role-item" + (isDefault ? (hasTenant ? " has-meta" : "") : " has-meta");
+  div.setAttribute("role", "group");
+  div.setAttribute("aria-labelledby", titleId);
+  if (isDefault) {
+    div.innerHTML =
+      '<input type="hidden" data-k="role" value="default">' +
+      '<div class="role-head">' +
+        `<div class="role-head-main"><span class="role-title" id="${titleId}">默认角色</span><code class="role-code">default</code><span class="role-count hidden"></span></div>` +
+        '<button type="button" class="link role-head-act" data-act="toggle-tenant" aria-expanded="false">指定租户</button>' +
+      '</div>' +
+      `<div class="role-tenant-wrap${hasTenant ? "" : " hidden"}">` +
+        '<label class="field"><span>租户 <span class="field-opt">（可选，多租户系统才填）</span></span><input type="text" data-k="tenant" placeholder="例如 tenant-a"></label>' +
+      '</div>' +
+      '<div class="acc-list"></div>' +
+      `<p class="card-err hidden" id="${errId}" role="alert"></p>` +
+      '<div class="role-foot">' +
+        `<button type="button" class="link" data-act="add-acc">${ICON_PLUS}<span>添加账号</span></button>` +
+        '<span class="role-foot-hint">同角色需多人并发或会签时添加</span>' +
+      '</div>';
+  } else {
+    div.innerHTML =
+      '<div class="role-head">' +
+        `<div class="role-head-main"><span class="role-title" id="${titleId}">角色</span><span class="role-count hidden"></span></div>` +
+        '<button type="button" class="link link-danger subcard-remove" data-act="remove">删除角色</button>' +
+      '</div>' +
+      '<div class="row role-meta">' +
+        '<label class="field"><span>角色名</span><input type="text" data-k="role" placeholder="例如 admin、approver"></label>' +
+        '<label class="field"><span>租户 <span class="field-opt">（可选）</span></span><input type="text" data-k="tenant" placeholder="多租户系统才填"></label>' +
+      '</div>' +
+      '<div class="acc-list"></div>' +
+      `<p class="card-err hidden" id="${errId}" role="alert"></p>` +
+      '<div class="role-foot">' +
+        `<button type="button" class="link" data-act="add-acc">${ICON_PLUS}<span>添加账号</span></button>` +
+        '<span class="role-foot-hint">同角色需多人并发或会签时添加</span>' +
+      '</div>';
+    div.querySelector('[data-k=role]').value = group.role;
+  }
+  const tenantInput = div.querySelector('[data-k=tenant]');
+  tenantInput.value = group.tenant || "";
+  if (isDefault) {
+    syncDefaultTenantUI(div);
+    tenantInput.addEventListener("input", () => syncDefaultTenantUI(div));
+    div.querySelector('[data-act=toggle-tenant]').onclick = () => {
+      const wrap = div.querySelector(".role-tenant-wrap");
+      const willOpen = wrap.classList.contains("hidden");
+      wrap.classList.toggle("hidden", !willOpen);
+      syncDefaultTenantUI(div);
+      if (willOpen) tenantInput.focus();
+    };
+  } else {
+    div.querySelector('[data-act=remove]').onclick = () => {
+      const prev = div.previousElementSibling;
+      const next = div.nextElementSibling;
+      div.remove();
+      syncRoleSummary(listId);
+      const focusTarget = (prev || next)?.querySelector('[data-k=role]')
+        || $(listId === "webRoles" ? "btnAddWebRole" : "btnAddMobileRole");
+      if (focusTarget) focusTarget.focus();
+    };
+  }
   for (const acc of group.accounts.length ? group.accounts : [null]) addAccount(div, acc, placeholder);
   div.querySelector('[data-act=add-acc]').onclick = () => {
     addAccount(div, null, placeholder);
     div.querySelector(".acc-row:last-child [data-k=username]").focus();
   };
-  if (!isDefault) div.querySelector('[data-act=remove]').onclick = () => div.remove();
   $(listId).appendChild(div);
+  syncRoleSummary(listId);
+  return div;
 }
 
 // 后端逐行返回账号，按角色与租户归组，保持首次出现的顺序。
@@ -1214,7 +1503,25 @@ function groupAccounts(rows) {
 function renderAccounts(rows, loginId, listId, placeholder) {
   const groups = groupAccounts(rows), def = groups.find((g) => g.role === "default");
   addRole(loginId, def, true, placeholder);
-  for (const g of groups) if (g !== def) addRole(listId, g, false);
+  let otherCount = 0;
+  for (const g of groups) {
+    if (g !== def) {
+      addRole(listId, g, false);
+      otherCount++;
+    }
+  }
+  if (otherCount > 0) {
+    const details = $(listId).closest("details");
+    if (details) details.open = true;
+  }
+}
+
+function syncWebPublicUI() {
+  const pub = $("webPublic").checked;
+  $("webLogin").classList.toggle("hidden", pub);
+  $("webRolesArea").classList.toggle("hidden", pub);
+  $("webPublicRolesHint").classList.toggle("hidden", !pub);
+  syncRoleSummary("webRoles");
 }
 
 function clearDeviceHint() {
@@ -1344,7 +1651,7 @@ function renderState(s) {
     $("webAllowedHosts").value = w.allowedHosts.join(", ");
     $("webPublic").checked = w._exists && !w.accounts.length;
     renderAccounts(w.accounts, "webLogin", "webRoles", "例如 tester@example.com");
-    $("webLogin").classList.toggle("hidden", $("webPublic").checked);
+    syncWebPublicUI();
   }
   if (s.sections.mobile) {
     const m = p.mobile;
@@ -1378,7 +1685,8 @@ function accountRows(loginId, listId) {
     if (!role) continue;
     const tenant = card.querySelector('[data-k=tenant]').value.trim();
     const rows = [...card.querySelectorAll(".acc-row")];
-    const filled = rows.filter((r, i) => i === 0 || r.querySelector('[data-k=username]').value.trim());
+    const nonEmpty = rows.filter((r) => r.querySelector('[data-k=username]').value.trim());
+    const filled = nonEmpty.length ? nonEmpty : rows.slice(0, 1);
     for (const r of filled) {
       const pass = r.querySelector('[data-k=password]');
       out.push({ role, tenant, ref: r.dataset.ref ? JSON.parse(r.dataset.ref) : null,
@@ -1452,17 +1760,61 @@ function validate() {
     mark("mysqlUser", !$("mysqlUser").value.trim());
     mark("mysqlPass", !$("mysqlPass").value && !STATE.privateData.mysql.hasPassword);
   }
-  const dup = [];
+  const dupRoles = [], dupUsers = [];
+  let missingRole = false, missingUser = false;
   for (const [on, loginId, listId] of [[STATE.sections.web && !$("webPublic").checked, "webLogin", "webRoles"],
                                        [STATE.sections.mobile, "mobileLogin", "mobileRoles"]]) {
     if (!on) continue;
-    const seen = new Set();
+    const seenRoles = new Set();
     for (const card of [...$(loginId).children, ...$(listId).children]) {
-      const role = card.querySelector('[data-k=role]'), key = JSON.stringify([role.value.trim(), card.querySelector('[data-k=tenant]').value.trim()]);
-      const bad = Boolean(role.value.trim()) && seen.has(key);
-      if (!role.disabled) mark(role, bad);
-      if (bad) dup.push(role.value.trim());
-      seen.add(key);
+      clearCardError(card);
+      const roleEl = card.querySelector('[data-k=role]');
+      const tenantEl = card.querySelector('[data-k=tenant]');
+      const roleVal = roleEl.value.trim();
+      const tenantVal = tenantEl.value.trim();
+      const isCustom = roleEl.type !== "hidden";
+      const accRows = [...card.querySelectorAll(".acc-row")];
+      const hasAnyData = Boolean(tenantVal) || accRows.some((r) =>
+        r.querySelector('[data-k=username]').value.trim() ||
+        r.querySelector('[data-k=password]').value ||
+        r.dataset.hasPassword
+      );
+      if (isCustom && !roleVal && hasAnyData) {
+        mark(roleEl, true);
+        setCardError(card, "请填写角色名，或删除不需要的卡片");
+        missingRole = true;
+        continue;
+      }
+      const key = JSON.stringify([roleVal, tenantVal]);
+      if (roleVal && seenRoles.has(key)) {
+        if (isCustom) mark(roleEl, true);
+        if (tenantVal) mark(tenantEl, true);
+        setCardError(card, `角色“${roleVal}”${tenantVal ? `（租户 ${tenantVal}）` : ""}已存在，请在原角色卡片中点“添加账号”`);
+        dupRoles.push(roleVal);
+        continue;
+      }
+      if (roleVal) seenRoles.add(key);
+
+      const seenUsers = new Set();
+      let cardErr = "";
+      for (const r of accRows) {
+        const userEl = r.querySelector('[data-k=username]');
+        const passEl = r.querySelector('[data-k=password]');
+        const u = userEl.value.trim();
+        const uKey = u.toLowerCase();
+        if (!u && (passEl.value || r.dataset.hasPassword)) {
+          mark(userEl, true);
+          missingUser = true;
+          if (!cardErr) cardErr = "已填写密码的实例缺少账号名，请补全或删除该实例";
+        } else if (u && seenUsers.has(uKey)) {
+          mark(userEl, true);
+          dupUsers.push(roleVal || "default");
+          if (!cardErr) cardErr = "同一角色的多个实例不能共用相同账号，请使用不同账号";
+        } else if (u) {
+          seenUsers.add(uKey);
+        }
+      }
+      if (cardErr) setCardError(card, cardErr);
     }
   }
   if (firstInvalid) {
@@ -1470,7 +1822,10 @@ function validate() {
     if (details) details.open = true;
     firstInvalid.focus();
   }
-  if (dup.length) return `角色 ${[...new Set(dup)].join("、")} 已存在，请在原角色里点“添加账号”`;
+  if (dupRoles.length) return `角色 ${[...new Set(dupRoles)].join("、")} 重复，请在原角色卡片里点“添加账号”`;
+  if (dupUsers.length) return `角色 ${[...new Set(dupUsers)].join("、")} 下存在重复账号，同角色多实例必须使用不同账号`;
+  if (missingRole) return "有已填写内容的角色卡片缺少角色名，请补全或删除空卡片";
+  if (missingUser) return "有实例已填密码但未填账号，请补全账号或删除该实例";
   return firstInvalid ? "请修正标红的字段：地址需为不含账号密码的 http(s) 地址；启用 MySQL 后主机、端口、数据库、账号和密码都要填写" : "";
 }
 
@@ -1499,6 +1854,10 @@ document.addEventListener("input", (e) => {
   if (e.target && e.target.classList) {
     e.target.classList.remove("invalid");
     e.target.removeAttribute("aria-invalid");
+    const roleCard = e.target.closest(".role-item");
+    if (roleCard && roleCard.classList.contains("has-error")) {
+      clearCardError(roleCard);
+    }
   }
 });
 
@@ -1510,14 +1869,20 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-$("webPublic").onchange = () => $("webLogin").classList.toggle("hidden", $("webPublic").checked);
+$("webPublic").onchange = syncWebPublicUI;
 $("enableMysql").onchange = () => {
   const on = $("enableMysql").checked;
   $("mysqlFields").classList.toggle("hidden", !on);
   $("mysqlDisableHint").classList.toggle("hidden", on || !STATE.privateData.mysql._exists);
 };
-$("btnAddWebRole").onclick = () => addRole("webRoles", null);
-$("btnAddMobileRole").onclick = () => addRole("mobileRoles", null);
+$("btnAddWebRole").onclick = () => {
+  const card = addRole("webRoles", null, false);
+  card.querySelector('[data-k=role]').focus();
+};
+$("btnAddMobileRole").onclick = () => {
+  const card = addRole("mobileRoles", null, false);
+  card.querySelector('[data-k=role]').focus();
+};
 $("btnAddTarget").onclick = () => addTarget(null);
 $("btnPickCa").onclick = (e) => pickFile("ca", $("mysqlCa"), e.currentTarget);
 
