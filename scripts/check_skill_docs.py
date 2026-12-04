@@ -19,6 +19,14 @@ SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
 HTML_LINK = re.compile(r"""(?:href|src)=["']([^"'\s]+)["']""")
 PY_ANCHOR = re.compile(r"skills/([\w\-/]+\.md)#([^\"'\s)]+)")
+FENCED_CODE = re.compile(r"```.*?```", re.S)
+BACKTICK_TERM = re.compile(r"`([A-Za-z_][A-Za-z0-9_.\-\[\]()]{2,})`")
+PROSE_DELTA_THRESHOLD = 100
+GENERIC_TERMS = {
+    "HEAD", "PASS", "FAIL", "PASSED", "BLOCKED", "READY", "JSON", "json", "md", "py", "ts",
+    "web", "mobile", "ui", "api", "sql", "none", "data", "state", "passed", "failed", "blocked",
+    "error", "flaky", "skipped", "runDir", "caseId", "cases.json", "manifest.json", "results.json",
+}
 
 
 def slug(heading):
@@ -135,8 +143,30 @@ def _git(root, *args):
     )
 
 
+def _strip_code_blocks(text):
+    return FENCED_CODE.sub("", text)
+
+
+def _is_skill_doc(rel):
+    return rel.startswith(("skills/", ".agents/skills/"))
+
+
+def _added_terms(before, after):
+    """提取在非代码块的新增行中新引入的反引号符号（排除旧行已有与通用词）。"""
+    old_lines = _strip_code_blocks(before).splitlines()
+    new_lines = _strip_code_blocks(after).splitlines()
+    old_terms, new_terms = set(), set()
+    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(None, old_lines, new_lines).get_opcodes():
+        if tag in ("insert", "replace"):
+            for line in old_lines[i1:i2]:
+                old_terms.update(BACKTICK_TERM.findall(line))
+            for line in new_lines[j1:j2]:
+                new_terms.update(BACKTICK_TERM.findall(line))
+    return sorted(t for t in (new_terms - old_terms) if t not in GENERIC_TERMS)
+
+
 def diff_metrics(root, base="HEAD"):
-    """统计相对 base 改动过的 Markdown 文档字符数、否定句数及新增否定句行。"""
+    """统计相对 base 改动过的 Markdown 文档字符数、正文净增、否定句数及新增符号。"""
     probe = _git(root, "rev-parse", "--verify", base)
     if probe.returncode != 0:
         return []
@@ -171,25 +201,55 @@ def diff_metrics(root, base="HEAD"):
                                 if tag == "replace" and i1 + offset < i2 else 0)
                     if new_hits > old_hits:
                         added_neg.append((j1 + offset + 1, line.strip()))
+        prose_delta = len(_strip_code_blocks(after)) - len(_strip_code_blocks(before))
         rows.append({
             "path": rel,
             "beforeChars": len(before),
             "afterChars": len(after),
+            "proseDelta": prose_delta,
             "beforeNeg": before_neg,
             "afterNeg": after_neg,
             "addedNegLines": added_neg,
+            "addedTerms": _added_terms(before, after) if _is_skill_doc(rel) else [],
         })
     return rows
 
 
-def main():
-    root = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
+def review_signals(metrics, prose_threshold=PROSE_DELTA_THRESHOLD):
+    """输出需要独立原则审查重点核对的信号：正文净增超阈值、跨文档新增重复符号、新增否定句。"""
+    signals = []
+    term_files = {}
+    for row in metrics:
+        rel = row["path"]
+        if _is_skill_doc(rel) and row.get("proseDelta", 0) > prose_threshold:
+            signals.append(
+                f"[净增审查] {rel}: 正文净增 +{row['proseDelta']} 字符（不含代码块），核对原则 7/8 是否复述脚本规则或可压缩"
+            )
+        for lineno, text in row.get("addedNegLines") or []:
+            signals.append(f"[新增否定句] {rel}:L{lineno}: {text}")
+        for term in row.get("addedTerms") or []:
+            term_files.setdefault(term, []).append(rel)
+    for term, files in sorted(term_files.items()):
+        if len(files) >= 2:
+            signals.append(
+                f"[跨文件重复] `{term}` 同时新增于：{'、'.join(files)}（核对原则 6/9 单一事实来源，其余处改留链接）"
+            )
+    return signals
+
+
+def main(argv=None):
+    import argparse
+    parser = argparse.ArgumentParser(description="检查 Skill 文档、链接锚点与变更审查信号。")
+    parser.add_argument("root", nargs="?", default=None)
+    parser.add_argument("--base", default="HEAD")
+    args = parser.parse_args(argv)
+    root = Path(args.root if args.root else Path(__file__).resolve().parent.parent).resolve()
     errors, negations = check(root)
     for count, rel in negations[:10]:
         print(f"否定句 {count:3d}  {rel}")
-    metrics = diff_metrics(root)
+    metrics = diff_metrics(root, args.base)
     if metrics:
-        print("变更度量（相对 HEAD）：")
+        print(f"变更度量（相对 {args.base}）：")
         for row in metrics:
             delta = row["afterChars"] - row["beforeChars"]
             sign = "+" if delta > 0 else ""
@@ -197,6 +257,11 @@ def main():
                   f"  否定句 {row['beforeNeg']} -> {row['afterNeg']}")
             for lineno, text in row["addedNegLines"]:
                 print(f"    [新增否定句] L{lineno}: {text}")
+        signals = review_signals(metrics)
+        if signals:
+            print("REVIEW_NEEDED（交独立子 Agent 按 lessons.md 逐条核对）：")
+            for item in signals:
+                print(f"  {item}")
     for error in errors:
         print("错误：" + error)
     print("PASSED" if not errors else f"BLOCKED：{len(errors)} 个错误")

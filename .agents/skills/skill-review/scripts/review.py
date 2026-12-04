@@ -41,9 +41,16 @@ def changed_skills(root, base):
     return sorted(found)
 
 
+def changed_skill_docs(root, base):
+    """相对 base 有改动的 Skill Markdown 文档列表。"""
+    paths = (_git(root, 'diff', '--name-only', base, '--', 'skills/**/*.md', '.agents/skills/**/*.md')
+             + _git(root, 'ls-files', '--others', '--exclude-standard', '--', 'skills/**/*.md', '.agents/skills/**/*.md')).split()
+    return sorted(set(paths))
+
+
 def steps(root, base):
     py = [sys.executable, '-B']
-    yield '文档门禁', py + ['scripts/check_skill_docs.py', str(root)], True
+    yield '文档门禁', py + ['scripts/check_skill_docs.py', str(root), '--base', base], True
     yield '标识保留', py + ['scripts/check_kept_terms.py', str(root), base], True
     for d in UNITTEST_DIRS:
         yield f'unittest {d}', py + ['-m', 'unittest', 'discover', '-s', d, '-p', 'test_*.py'], False
@@ -71,6 +78,8 @@ def main(argv=None):
     for cache in ROOT.rglob('__pycache__'):
         if '.git' not in cache.parts:
             shutil.rmtree(cache, ignore_errors=True)
+    if not failed and changed_skill_docs(ROOT, args.base):
+        print('NEXT  已改动 Skill 文档，须派全新只读子 Agent 按 lessons.md 完成第 2 步原则审查并输出第 3 步四栏汇报')
     print('ALL PASSED' if not failed else f"FAILED：{'、'.join(failed)}")
     return 1 if failed else 0
 

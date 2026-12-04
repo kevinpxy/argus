@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_skill_docs import check, diff_metrics
+from check_skill_docs import check, diff_metrics, review_signals
 
 GOOD_SKILL = "---\nname: demo\ndescription: Does a thing. Use when someone wants it.\n---\n\n# Demo\n\n## 1. 步骤\n"
 
@@ -111,6 +111,36 @@ class CheckSkillDocsTest(unittest.TestCase):
         self.assertEqual(row["afterChars"] - row["beforeChars"], len("最新") + len("禁止跳过此步。\n"))
         self.assertEqual((row["beforeNeg"], row["afterNeg"]), (1, 2))
         self.assertEqual(row["addedNegLines"], [(10, "禁止跳过此步。")])
+
+    def test_review_signals_flag_prose_bloat_and_cross_file_duplication(self):
+        root = make_repo({
+            "skills/demo/SKILL.md": GOOD_SKILL + "见 [规则](references/a.md#规则)。\n",
+            "skills/demo/references/a.md": "# A\n\n## 规则\n旧说明。\n",
+        })
+        env = {**os.environ, "GIT_CONFIG_GLOBAL": "/dev/null",
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@e.com",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@e.com"}
+        for cmd in (["git", "init"], ["git", "add", "."], ["git", "commit", "-m", "init"]):
+            subprocess.run(cmd, cwd=root, check=True, capture_output=True, env=env)
+
+        # 大段代码块本身不触发正文净增审查
+        (root / "skills/demo/references/a.md").write_text(
+            "# A\n\n## 规则\n旧说明。\n```ts\n" + "const x = 1;\n" * 20 + "```\n", encoding="utf-8"
+        )
+        self.assertEqual(review_signals(diff_metrics(root)), [])
+
+        # 正文净增超阈值 + 同一反引号符号同时新增于两篇文档 → 两者均被标出
+        (root / "skills/demo/SKILL.md").write_text(
+            GOOD_SKILL + "见 [规则](references/a.md#规则)。新增 `recordActor` 与 `json`。\n", encoding="utf-8"
+        )
+        (root / "skills/demo/references/a.md").write_text(
+            "# A\n\n## 规则\n" + "这是一段很长的重复说明文字" * 12 + "，调用 `recordActor` 与 `json`。\n",
+            encoding="utf-8",
+        )
+        signals = review_signals(diff_metrics(root))
+        self.assertTrue(any("[净增审查]" in s and "references/a.md" in s for s in signals), signals)
+        self.assertTrue(any("[跨文件重复]" in s and "`recordActor`" in s for s in signals), signals)
+        self.assertFalse(any("`json`" in s for s in signals), signals)
 
 
 if __name__ == "__main__":

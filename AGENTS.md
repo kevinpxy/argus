@@ -16,7 +16,7 @@ plugin.json         # 插件元数据（与 .claude-plugin/ 保持同步）
 
 - **相对路径与清单一致**：技能间通过相对路径互相引用；新增、重命名或迁移技能时，同步检查相关 `SKILL.md` 引用及插件清单（由 `check_skill_docs.py` 校验）。
 - **文档与脚本语言**：面向用户和 Agent 的说明、提示词与注释以简洁准确的中文为主；代码符号、配置键与 CLI 参数保持英文原名。
-- **改写 Skill 文档**：新增或修改 `SKILL.md`、`references/`、门禁脚本前，按 [lessons.md](lessons.md) 的原则改写；改完按 [skill-review](.agents/skills/skill-review/SKILL.md) 跑检查并逐条修复到对齐原则。
+- **改写 Skill 文档**：新增或修改 `SKILL.md`、`references/`、门禁脚本前，按 [lessons.md](lessons.md#原则) 改写；改完按 [skill-review](.agents/skills/skill-review/SKILL.md) 完成检查、修复并汇报。本地可将 [pre-commit](scripts/pre-commit) 装入 `.git/hooks/pre-commit` 在提交前自动拦截。
 - **测试验证**：修改 `scripts/` 或门禁逻辑后，运行对应技能的 `pytest`（如 `pytest skills/argus/tests`、`pytest skills/prd-to-cases/tests`）并确认全部通过。
 - **验收分层**：包验收（`check_skill_docs.py` 与脚本自测通过、宿主安装文件可读）、宿主验收（新会话能发现并触发 Skill、运行工具、区分默认模型与会话模型）、集成验收（UI/API 正常与权限链路、失败 screenshot/trace、表格增查改与附件，性能/安全按所选范围）三层分别报告，包验收通过只代表包本身。
 - **敏感数据隔离**：`.env*`、测试账号及运行产物保存在私有工作区，严禁提交到仓库。
