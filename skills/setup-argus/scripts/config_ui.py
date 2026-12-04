@@ -15,6 +15,7 @@ import threading
 import urllib.error
 import urllib.request
 import webbrowser
+from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -66,37 +67,75 @@ def _read_private_raw(path: Path) -> tuple[bool, dict]:
         return True, {}
 
 
-def _sanitize_accounts(accounts: dict) -> dict:
-    out = {}
-    for role, acc in (accounts or {}).items():
-        if not isinstance(acc, dict):
-            continue
-        item = {"username": str(acc.get("username") or ""), "hasPassword": bool(acc.get("password"))}
-        if acc.get("tenant"):
-            item["tenant"] = str(acc["tenant"])
-        out[str(role)] = item
-    return out
+def _account_rows(data: dict) -> list[tuple[str, str, list, dict]]:
+    """私有文件里的账号逐个展开：(role, tenant, ref, entry)；ref 是账号在文件里的位置，保存时据此找回原密码。"""
+    rows = []
+    accounts = data.get("accounts") if isinstance(data.get("accounts"), dict) else {}
+    for role, entry in accounts.items():
+        if isinstance(entry, dict):
+            rows.append((str(role), str(entry.get("tenant") or ""), ["accounts", role], entry))
+    pools = data.get("accountPools") if isinstance(data.get("accountPools"), dict) else {}
+    for role, tenants in pools.items():
+        for tenant, entries in (tenants.items() if isinstance(tenants, dict) else ()):
+            for index, entry in enumerate(entries if isinstance(entries, list) else ()):
+                if isinstance(entry, dict):
+                    rows.append((str(role), str(tenant), ["accountPools", role, tenant, index], entry))
+    return rows
 
 
-def _merge_accounts(submitted: dict, existing: dict) -> dict:
-    result = {}
-    existing = existing if isinstance(existing, dict) else {}
-    for role, item in (submitted or {}).items():
-        role = str(role).strip()
-        if not role or not isinstance(item, dict):
+def _sanitize_accounts(data: dict) -> list[dict]:
+    return [{"role": role, "tenant": tenant, "username": str(entry.get("username") or ""),
+             "hasPassword": bool(entry.get("password")), "ref": ref}
+            for role, tenant, ref, entry in _account_rows(data)]
+
+
+def _merge_accounts(submitted: list, existing: dict) -> tuple[dict, dict]:
+    """按行写回：角色只有一行进 accounts，同角色多行进 accountPools；已有行凭 ref 保留原密码与其他字段。"""
+    known = {json.dumps(ref): entry for _, _, ref, entry in _account_rows(existing)}
+    rows = []
+    for item in submitted if isinstance(submitted, list) else ():
+        role = str(item.get("role") or "").strip() if isinstance(item, dict) else ""
+        if not role:
             continue
-        prev = existing.get(role) if isinstance(existing.get(role), dict) else {}
+        prev = known.get(json.dumps(item.get("ref")), {})
         pw = str(item.get("password") or "")
         if not pw and item.get("keepExistingPassword") and prev.get("password"):
             pw = str(prev["password"])
         entry = {k: v for k, v in prev.items() if k not in {"username", "password", "tenant"}}
         entry["username"] = str(item.get("username") or "").strip()
         entry["password"] = pw
-        tenant = str(item.get("tenant") or "").strip()
-        if tenant:
-            entry["tenant"] = tenant
-        result[role] = entry
-    return result
+        rows.append((role, str(item.get("tenant") or "").strip(), entry))
+    counts = Counter(role for role, _, _ in rows)
+    accounts, pools = {}, {}
+    for role, tenant, entry in rows:
+        if counts[role] == 1:
+            accounts[role] = {**entry, **({"tenant": tenant} if tenant else {})}
+        else:
+            pools.setdefault(role, {}).setdefault(tenant, []).append(entry)
+    return accounts, pools
+
+
+def _put_accounts(merged: dict, submitted: list, existing: dict) -> None:
+    merged["accounts"], pools = _merge_accounts(submitted, existing)
+    if pools:
+        merged["accountPools"] = pools
+    else:
+        merged.pop("accountPools", None)
+
+
+DEFAULT_REF = ["accounts", "default"]
+
+
+def _default_row(rows: list[dict]) -> dict:
+    return next((r for r in rows if r["ref"] == DEFAULT_REF), {})
+
+
+def _with_default(rows: list[dict], default: dict | None) -> list[dict]:
+    """终端向导只改默认账号，其他角色行原样带回。"""
+    others = [{**r, "password": "", "keepExistingPassword": True} for r in rows if r["ref"] != DEFAULT_REF]
+    if default is None:
+        return others
+    return [{"role": "default", "tenant": _default_row(rows).get("tenant", ""), "ref": DEFAULT_REF, **default}, *others]
 
 
 def sections_for(stage: str, platform: str | None) -> dict[str, bool]:
@@ -125,7 +164,7 @@ def load_form_state(project: Path, host: str, stage: str, platform: str | None,
             "_exists": exists,
             "baseUrl": str(raw.get("baseUrl") or ""),
             "allowedHosts": list(raw.get("allowedHosts") or []),
-            "accounts": _sanitize_accounts(raw.get("accounts") if isinstance(raw.get("accounts"), dict) else {}),
+            "accounts": _sanitize_accounts(raw),
         }
     if secs["mobile"]:
         exists, raw = _read_private_raw(pdir / "mobile-private.json")
@@ -134,7 +173,7 @@ def load_form_state(project: Path, host: str, stage: str, platform: str | None,
             "appium": {"serverUrl": str((raw.get("appium") or {}).get("serverUrl") or "http://127.0.0.1:4723")},
             "service": {"baseUrl": str((raw.get("service") or {}).get("baseUrl") or "")},
             "targets": list(raw.get("targets") or []),
-            "accounts": _sanitize_accounts(raw.get("accounts") if isinstance(raw.get("accounts"), dict) else {}),
+            "accounts": _sanitize_accounts(raw),
         }
     if secs["mysql"]:
         exists, raw = _read_private_raw(pdir / "mysql-private.json")
@@ -185,12 +224,12 @@ def apply_submission(project: Path, host: str, stage: str, platform: str | None,
             if base_url and not is_url(base_url):
                 raise ConfigError("Web baseUrl 无效或包含凭据，请填合法 http(s) 地址")
             _, existing = _read_private_raw(pdir / "web-private.json")
-            merged = {k: v for k, v in existing.items() if k not in {"baseUrl", "accounts", "allowedHosts"}}
+            merged = {k: v for k, v in existing.items() if k not in {"baseUrl", "accounts", "accountPools", "allowedHosts"}}
             merged["baseUrl"] = base_url
             hosts = [str(h).strip() for h in (w.get("allowedHosts") or []) if str(h).strip()]
             if hosts:
                 merged["allowedHosts"] = hosts
-            merged["accounts"] = _merge_accounts(w.get("accounts") or {}, existing.get("accounts") or {})
+            _put_accounts(merged, w.get("accounts"), existing)
             _write_private_atomic(pdir / "web-private.json", merged)
             updated_private.append("web-private.json")
 
@@ -221,7 +260,7 @@ def apply_submission(project: Path, host: str, stage: str, platform: str | None,
                     base_t.pop("appPath", None)
                 new_targets.append(base_t)
             merged["targets"] = new_targets
-            merged["accounts"] = _merge_accounts(m.get("accounts") or {}, existing.get("accounts") or {})
+            _put_accounts(merged, m.get("accounts"), existing)
             _write_private_atomic(pdir / "mobile-private.json", merged)
             updated_private.append("mobile-private.json")
 
@@ -617,12 +656,12 @@ def run_wizard(project: Path, host: str, stage: str, platform: str | None,
         print("\n--- Web 私有配置 (web-private.json) ---", file=out_stream)
         base_url = ask("测试站点地址 baseUrl (https://...)", w.get("baseUrl") or "")
         public_only = ask_bool("是否为无需登录的公开页面", False)
-        accounts = {}
+        accounts = []
         if not public_only:
-            cur_def = (w.get("accounts") or {}).get("default") or {}
+            cur_def = _default_row(w.get("accounts") or [])
             user = ask("默认测试账号 username", cur_def.get("username") or "")
             pw, keep = ask_pw("默认测试账号 password", bool(cur_def.get("hasPassword")))
-            accounts["default"] = {"username": user, "password": pw, "keepExistingPassword": keep}
+            accounts = _with_default(w.get("accounts") or [], {"username": user, "password": pw, "keepExistingPassword": keep})
         priv_payload["web"] = {"baseUrl": base_url, "allowedHosts": w.get("allowedHosts") or [], "accounts": accounts}
 
     if secs["mobile"]:
@@ -633,12 +672,13 @@ def run_wizard(project: Path, host: str, stage: str, platform: str | None,
         dev_id = ask("设备 ID / UDID", first.get("deviceId") or "")
         app_id = ask("应用包名 / Bundle ID", first.get("appId") or "")
         svc_url = ask("业务服务地址 service.baseUrl", (m.get("service") or {}).get("baseUrl") or "")
-        cur_def = (m.get("accounts") or {}).get("default") or {}
+        cur_def = _default_row(m.get("accounts") or [])
         user = ask("移动端默认账号 username（无需登录可留空）", cur_def.get("username") or "")
-        accounts = {}
+        default = None
         if user:
             pw, keep = ask_pw("移动端默认账号 password", bool(cur_def.get("hasPassword")))
-            accounts["default"] = {"username": user, "password": pw, "keepExistingPassword": keep}
+            default = {"username": user, "password": pw, "keepExistingPassword": keep}
+        accounts = _with_default(m.get("accounts") or [], default)
         priv_payload["mobile"] = {
             "appium": {"serverUrl": (m.get("appium") or {}).get("serverUrl") or "http://127.0.0.1:4723"},
             "service": {"baseUrl": svc_url},

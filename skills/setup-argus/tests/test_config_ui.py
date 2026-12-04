@@ -58,7 +58,10 @@ class ConfigUiTests(unittest.TestCase):
         body = state_bytes.decode("utf-8")
         self.assertNotIn("SUPER_SECRET_PASSWORD", body)
         state = json.loads(body)
-        self.assertTrue(state["privateData"]["web"]["accounts"]["default"]["hasPassword"])
+        rows = state["privateData"]["web"]["accounts"]
+        self.assertEqual([(r["role"], r["tenant"], r["username"], r["hasPassword"], r["ref"]) for r in rows],
+                         [("default", "", "alice", True, ["accounts", "default"]),
+                          ("admin", "", "pool1", True, ["accountPools", "admin", "", 0])])
         self.assertEqual(set(state["sections"]), {"web", "mobile", "mysql"})
         self.assertEqual(state["defaults"], {"caseFormat": "xmind", "requireHumanCaseReview": True})
         self.assertNotIn("prefs", state)
@@ -69,7 +72,7 @@ class ConfigUiTests(unittest.TestCase):
         )
         self.assertEqual(code, 403)
 
-        bad_payload = json.dumps({"privateData": {"web": {"baseUrl": "https://user:pass@bad.example", "accounts": {}}}}).encode()
+        bad_payload = json.dumps({"privateData": {"web": {"baseUrl": "https://user:pass@bad.example", "accounts": []}}}).encode()
         bad_code, _, bad_bytes, _ = app.handle(
             "POST", f"/api/save?token={token}",
             {"Origin": base}, bad_payload,
@@ -82,10 +85,14 @@ class ConfigUiTests(unittest.TestCase):
                 "web": {
                     "baseUrl": "https://staging.example",
                     "allowedHosts": ["sso.example"],
-                    "accounts": {
-                        "default": {"username": "alice", "password": "", "keepExistingPassword": True},
-                        "admin": {"username": "bob", "password": "NEW_ADMIN_SECRET", "keepExistingPassword": False},
-                    },
+                    "accounts": [
+                        {"role": "default", "username": "alice", "password": "", "keepExistingPassword": True,
+                         "ref": ["accounts", "default"]},
+                        {"role": "admin", "username": "pool1", "password": "", "keepExistingPassword": True,
+                         "ref": ["accountPools", "admin", "", 0]},
+                        {"role": "admin", "username": "bob", "password": "NEW_ADMIN_SECRET"},
+                        {"role": "auditor", "tenant": "t1", "username": "carol", "password": "C"},
+                    ],
                 },
             },
         }
@@ -105,9 +112,12 @@ class ConfigUiTests(unittest.TestCase):
         saved_web = json.loads(web_file.read_text())
         self.assertEqual(web_file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(saved_web["baseUrl"], "https://staging.example")
-        self.assertEqual(saved_web["accounts"]["default"]["password"], "SUPER_SECRET_PASSWORD")
-        self.assertEqual(saved_web["accounts"]["admin"]["password"], "NEW_ADMIN_SECRET")
-        self.assertIn("accountPools", saved_web)
+        self.assertEqual(saved_web["accounts"], {
+            "default": {"username": "alice", "password": "SUPER_SECRET_PASSWORD"},
+            "auditor": {"username": "carol", "password": "C", "tenant": "t1"}})
+        self.assertEqual(saved_web["accountPools"], {"admin": {"": [
+            {"username": "pool1", "password": "p1"}, {"username": "bob", "password": "NEW_ADMIN_SECRET"}]}},
+            "同角色多行写入账号池，已有行按 ref 保留原密码")
         self.assertFalse((self.runtime_dir / "argus-model.json").exists(), "配置页只写私有文件，不写偏好")
 
     def test_web_form_cancel_sets_cancelled_receipt_and_shutdown(self):
@@ -125,7 +135,7 @@ class ConfigUiTests(unittest.TestCase):
         receipt = config_ui.apply_submission(
             self.project, "claude", "execute", "web",
             {"prefs": {"caseFormat": "csv"},
-             "privateData": {"web": {"baseUrl": "https://test.example", "accounts": {}}}},
+             "privateData": {"web": {"baseUrl": "https://test.example", "accounts": []}}},
             self.runtime_dir, self.state_dir,
         )
         self.assertEqual(receipt["status"], "SAVED")
@@ -136,7 +146,8 @@ class ConfigUiTests(unittest.TestCase):
         web_file = self.project_dir / "web-private.json"
         web_file.write_text(json.dumps({
             "baseUrl": "https://old.example",
-            "accounts": {"default": {"username": "alice", "password": "KEEP_ME"}},
+            "accounts": {"default": {"username": "alice", "password": "KEEP_ME"},
+                         "admin": {"username": "bob", "password": "ADMIN", "principalId": "u-2"}},
         }))
         web_file.chmod(0o600)
 
@@ -167,7 +178,37 @@ class ConfigUiTests(unittest.TestCase):
         saved = json.loads(web_file.read_text())
         self.assertEqual(saved["baseUrl"], "https://new.example")
         self.assertEqual(saved["accounts"]["default"]["password"], "KEEP_ME")
+        self.assertEqual(saved["accounts"]["admin"], {"username": "bob", "password": "ADMIN", "principalId": "u-2"},
+                         "向导只改默认账号，其他角色原样保留")
         self.assertEqual(web_file.stat().st_mode & 0o777, 0o600)
+
+    def test_mobile_roles_are_listed_and_kept_on_save(self):
+        mobile_file = self.project_dir / "mobile-private.json"
+        mobile_file.write_text(json.dumps({
+            "service": {"baseUrl": "https://api.example"}, "targets": [],
+            "accounts": {"default": {"username": "u", "password": "P0"}},
+            "accountPools": {"approver": {"": [{"username": "a1", "password": "P1"}, {"username": "a2", "password": "P2"}]}},
+        }))
+        mobile_file.chmod(0o600)
+        state = config_ui.load_form_state(self.project, "claude", "execute", "mobile", self.runtime_dir, self.state_dir)
+        rows = state["privateData"]["mobile"]["accounts"]
+        self.assertEqual([(r["role"], r["username"]) for r in rows], [("default", "u"), ("approver", "a1"), ("approver", "a2")])
+        keep = [{**r, "password": "", "keepExistingPassword": True} for r in rows]
+        config_ui.apply_submission(self.project, "claude", "execute", "mobile",
+                                   {"privateData": {"mobile": {"service": {"baseUrl": "https://api.example"},
+                                                               "targets": [], "accounts": keep}}},
+                                   self.runtime_dir, self.state_dir)
+        saved = json.loads(mobile_file.read_text())
+        self.assertEqual(saved["accounts"], {"default": {"username": "u", "password": "P0"}})
+        self.assertEqual(saved["accountPools"]["approver"][""][1], {"username": "a2", "password": "P2"})
+
+        config_ui.apply_submission(self.project, "claude", "execute", "mobile",
+                                   {"privateData": {"mobile": {"service": {"baseUrl": "https://api.example"},
+                                                               "targets": [], "accounts": keep[:2]}}},
+                                   self.runtime_dir, self.state_dir)
+        saved = json.loads(mobile_file.read_text())
+        self.assertNotIn("accountPools", saved, "删到只剩一个时回到 accounts")
+        self.assertEqual(saved["accounts"]["approver"], {"username": "a1", "password": "P1"})
 
     def test_wizard_reasks_invalid_mysql_port(self):
         answers = iter(["https://new.example", "y", "y", "db.test", "abc", "70000", "3307", "app", "ro"])

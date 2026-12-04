@@ -88,6 +88,6 @@ python3 <setup-argus>/scripts/migrate_layout.py <产物根>/projects/<projectId>
 }
 ```
 
-公开页面无需账号时 `accounts` 设为 `{}`；多角色时按角色增加账号项，可加 `tenant`。默认只访问 `baseUrl` 的精确主机，确需跨主机跳转时再添加 `allowedHosts` 数组，目标仍需授权。缺失字段与权限状态以 ensure-run 返回的 `privateFiles` 为准，目标授权由 web-e2e-test 执行时校验。文件内容只供本机执行进程读取。
+公开页面无需账号时 `accounts` 设为 `{}`；多角色时按角色增加账号项。`tenant` 只在被测系统是多租户（同一角色分属不同租户或组织）时填写，其他留空。同一角色需要多个账号见 [账号池](../../argus/references/execution-planning.md#账号池)。默认只访问 `baseUrl` 的精确主机，确需跨主机跳转时再添加 `allowedHosts` 数组，目标仍需授权。缺失字段与权限状态以 ensure-run 返回的 `privateFiles` 为准，目标授权由 web-e2e-test 执行时校验。文件内容只供本机执行进程读取。
 
 旧版的 `playwright-private.json` 不再读取。项目目录里只有旧文件时，告知用户把内容填入新生成的 `web-private.json`，旧文件由用户自行删除。

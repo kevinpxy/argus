@@ -633,13 +633,13 @@ details[open] > summary .chev {
   font-size: 12px;
 }
 
-#webRoles {
+.role-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-#webRoles:not(:empty) {
+.role-list:not(:empty) {
   margin-bottom: 10px;
 }
 
@@ -652,6 +652,16 @@ details[open] > summary .chev {
 
 .role-item .row {
   margin-bottom: 0;
+}
+
+.role-item .row + .row {
+  margin-top: 10px;
+}
+
+.role-hint {
+  margin-top: 0;
+  margin-bottom: 10px;
+  color: var(--muted);
 }
 
 .action-bar {
@@ -967,7 +977,8 @@ footer .inner {
           </svg>
           <span>更多（其他角色账号、允许跳转的域名）</span>
         </summary>
-        <div id="webRoles"></div>
+        <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，按相同角色名多加几行。租户只在多租户系统里填，其他留空。</p>
+        <div class="role-list" id="webRoles"></div>
         <button type="button" class="link" id="btnAddWebRole">+ 添加角色账号</button>
         <label class="field mt-sm"><span>允许跳转的域名 <span class="field-opt">（逗号分隔，如单点登录域名）</span></span><input type="text" id="webAllowedHosts" placeholder="sso.example.com, auth.example.com"></label>
       </details>
@@ -1001,9 +1012,12 @@ footer .inner {
           <svg class="chev" width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M6 3.5L10.5 8L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
-          <span>更多（Appium 地址）</span>
+          <span>更多（其他角色账号、Appium 地址）</span>
         </summary>
-        <label class="field"><span>Appium 服务地址</span><input type="url" id="appiumUrl" placeholder="http://127.0.0.1:4723"></label>
+        <p class="hint role-hint">同一角色需要多个账号（如两人会签）时，按相同角色名多加几行。租户只在多租户系统里填，其他留空。</p>
+        <div class="role-list" id="mobileRoles"></div>
+        <button type="button" class="link" id="btnAddMobileRole">+ 添加角色账号</button>
+        <label class="field mt-sm"><span>Appium 服务地址</span><input type="url" id="appiumUrl" placeholder="http://127.0.0.1:4723"></label>
       </details>
     </section>
 
@@ -1124,25 +1138,27 @@ async function pickFile(kind, input, btn) {
   }
 }
 
-function addRole(role, acc) {
+function addRole(listId, acc) {
   acc = acc || {};
   const div = document.createElement("div");
   div.className = "role-item";
-  div.dataset.tenant = acc.tenant || "";
+  div.dataset.ref = acc.ref ? JSON.stringify(acc.ref) : "";
   div.dataset.hasPassword = acc.hasPassword ? "1" : "";
   div.innerHTML =
     '<div class="row">' +
       '<label class="field"><span>角色</span><input type="text" data-k="role" placeholder="例如 admin"></label>' +
+      '<label class="field"><span>租户 <span class="field-opt">（可选）</span></span><input type="text" data-k="tenant" placeholder="多租户系统才填"></label>' +
+      '<button type="button" class="shrink link link-danger" data-act="remove">删除</button>' +
+    '</div>' +
+    '<div class="row">' +
       '<label class="field"><span>账号</span><input type="text" data-k="username"></label>' +
       '<label class="field"><span>密码</span><span class="pw-wrap"><input type="password" data-k="password" autocomplete="new-password"><button type="button" class="pw-toggle" data-pw-toggle aria-label="显示密码" aria-pressed="false"></button></span></label>' +
-      '<button type="button" class="shrink link link-danger" data-act="remove">删除</button>' +
     '</div>';
-  div.querySelector('[data-k=role]').value = role || "";
-  div.querySelector('[data-k=username]').value = acc.username || "";
+  for (const k of ["role", "tenant", "username"]) div.querySelector(`[data-k=${k}]`).value = acc[k] || "";
   savedHint(div.querySelector('[data-k=password]'), acc.hasPassword);
   initPwToggle(div.querySelector('[data-pw-toggle]'));
   div.querySelector('[data-act=remove]').onclick = () => div.remove();
-  $("webRoles").appendChild(div);
+  $(listId).appendChild(div);
 }
 
 function clearDeviceHint() {
@@ -1266,27 +1282,25 @@ function renderState(s) {
   $("defaultsLine").textContent = `当前默认：用例 ${fmt} · 人工评审用例${s.defaults.requireHumanCaseReview ? "开启" : "关闭"} · 串行执行 · 缺陷导出本地表格。修改请直接告诉 Argus。`;
   const p = s.privateData;
   if (s.sections.web) {
-    const w = p.web, accounts = Object.assign({}, w.accounts), def = accounts.default;
-    delete accounts.default;
+    const w = p.web, def = defaultRow(w.accounts);
     $("secWeb").classList.remove("hidden");
     $("webBaseUrl").value = w.baseUrl;
     $("webAllowedHosts").value = w.allowedHosts.join(", ");
-    $("webPublic").checked = w._exists && !def && !Object.keys(accounts).length;
+    $("webPublic").checked = w._exists && !w.accounts.length;
     $("webUser").value = def ? def.username : "";
-    $("webUser").dataset.tenant = def && def.tenant || "";
     savedHint($("webPass"), def && def.hasPassword);
-    for (const [role, acc] of Object.entries(accounts)) addRole(role, acc);
+    for (const acc of w.accounts) if (acc !== def) addRole("webRoles", acc);
     $("webLogin").classList.toggle("hidden", $("webPublic").checked);
   }
   if (s.sections.mobile) {
-    const m = p.mobile, def = m.accounts.default;
+    const m = p.mobile, def = defaultRow(m.accounts);
     $("secMobile").classList.remove("hidden");
     $("mobileServiceUrl").value = m.service.baseUrl;
     $("appiumUrl").value = m.appium.serverUrl;
     (m.targets.length ? m.targets : [null]).forEach(addTarget);
     $("mobileUser").value = def ? def.username : "";
-    $("mobileUser").dataset.tenant = def && def.tenant || "";
     savedHint($("mobilePass"), def && def.hasPassword);
+    for (const acc of m.accounts) if (acc !== def) addRole("mobileRoles", acc);
   }
   if (s.sections.mysql) {
     const d = p.mysql;
@@ -1304,27 +1318,33 @@ function renderState(s) {
   $("btnSave").disabled = false;
 }
 
-function account(userInput, passInput, hasPassword) {
-  const acc = { username: userInput.value.trim(), password: passInput.value, keepExistingPassword: Boolean(hasPassword && !passInput.value) };
-  if (userInput.dataset.tenant) acc.tenant = userInput.dataset.tenant;
-  return acc;
+function defaultRow(rows) {
+  return rows.find((r) => r.ref[0] === "accounts" && r.ref[1] === "default");
+}
+
+function account(role, tenant, ref, userInput, passInput, hasPassword) {
+  return { role, tenant, ref, username: userInput.value.trim(), password: passInput.value,
+           keepExistingPassword: Boolean(hasPassword && !passInput.value) };
+}
+
+// 默认账号在前，其余角色行按页面顺序；同角色多行由后端写入账号池。
+function accountRows(rows, userInput, passInput, listId) {
+  const def = defaultRow(rows) || {};
+  const out = [account("default", def.tenant || "", def.ref || null, userInput, passInput, def.hasPassword)];
+  for (const row of $(listId).children) {
+    const role = row.querySelector('[data-k=role]').value.trim();
+    if (!role) continue;
+    out.push(account(role, row.querySelector('[data-k=tenant]').value.trim(),
+                     row.dataset.ref ? JSON.parse(row.dataset.ref) : null,
+                     row.querySelector('[data-k=username]'), row.querySelector('[data-k=password]'), row.dataset.hasPassword));
+  }
+  return out;
 }
 
 function buildPayload() {
   const p = STATE.privateData, out = {};
   if (STATE.sections.web) {
-    const accounts = {};
-    if (!$("webPublic").checked) {
-      const def = p.web.accounts.default;
-      accounts.default = account($("webUser"), $("webPass"), def && def.hasPassword);
-      for (const row of $("webRoles").children) {
-        const role = row.querySelector('[data-k=role]').value.trim();
-        if (!role) continue;
-        const user = row.querySelector('[data-k=username]');
-        user.dataset.tenant = row.dataset.tenant;
-        accounts[role] = account(user, row.querySelector('[data-k=password]'), row.dataset.hasPassword);
-      }
-    }
+    const accounts = $("webPublic").checked ? [] : accountRows(p.web.accounts, $("webUser"), $("webPass"), "webRoles");
     out.web = {
       baseUrl: $("webBaseUrl").value.trim(),
       allowedHosts: $("webAllowedHosts").value.split(/[,，\s]+/).filter(Boolean),
@@ -1332,7 +1352,6 @@ function buildPayload() {
     };
   }
   if (STATE.sections.mobile) {
-    const def = p.mobile.accounts.default;
     const targets = [...$("mobileTargets").children].map((row) => {
       const t = {};
       for (const k of ["platform", "deviceId", "appId", "appPath"]) t[k] = row.querySelector(`[data-k=${k}]`).value.trim();
@@ -1342,7 +1361,7 @@ function buildPayload() {
       appium: { serverUrl: $("appiumUrl").value.trim() },
       service: { baseUrl: $("mobileServiceUrl").value.trim() },
       targets,
-      accounts: { default: account($("mobileUser"), $("mobilePass"), def && def.hasPassword) },
+      accounts: accountRows(p.mobile.accounts, $("mobileUser"), $("mobilePass"), "mobileRoles"),
     };
   }
   if (STATE.sections.mysql && $("enableMysql").checked) {
@@ -1434,7 +1453,8 @@ $("enableMysql").onchange = () => {
   $("mysqlFields").classList.toggle("hidden", !on);
   $("mysqlDisableHint").classList.toggle("hidden", on || !STATE.privateData.mysql._exists);
 };
-$("btnAddWebRole").onclick = () => addRole("", null);
+$("btnAddWebRole").onclick = () => addRole("webRoles", null);
+$("btnAddMobileRole").onclick = () => addRole("mobileRoles", null);
 $("btnAddTarget").onclick = () => addTarget(null);
 $("btnPickCa").onclick = (e) => pickFile("ca", $("mysqlCa"), e.currentTarget);
 
