@@ -73,29 +73,29 @@ class PrefixAndCalibrationTest(unittest.TestCase):
         prefix = fixtures.make_prefix(lambda p: seen.append(p) or len(seen) < 3)
         self.assertEqual(len(seen), 3)
         self.assertEqual(prefix, seen[-1])
-        self.assertRegex(prefix, r"^at[0-9a-f]{6}$")
+        self.assertRegex(prefix, r"^ag-\d{4}-[0-9a-f]{4}$")
         with self.assertRaisesRegex(ValueError, "collide"):
             fixtures.make_prefix(lambda p: True, attempts=2)
 
     def test_calibration_picks_first_candidate_meeting_target_and_records_version_and_prefix(self):
-        evaluate = {"at1a2b3c品牌A": 59, "at1a2b3c品牌B": 60}.get
-        result = fixtures.calibrate(["at1a2b3c品牌A", "at1a2b3c品牌B"], evaluate, lambda v: v >= 60, "v3", "at1a2b3c")
-        self.assertEqual(result, {"input": "at1a2b3c品牌B", "observed": 60, "algorithmVersion": "v3",
-                                  "prefix": "at1a2b3c", "tried": 2})
+        evaluate = {"ag-1203-1a2b-品牌A": 59, "ag-1203-1a2b-品牌B": 60}.get
+        result = fixtures.calibrate(["ag-1203-1a2b-品牌A", "ag-1203-1a2b-品牌B"], evaluate, lambda v: v >= 60, "v3", "ag-1203-1a2b")
+        self.assertEqual(result, {"input": "ag-1203-1a2b-品牌B", "observed": 60, "algorithmVersion": "v3",
+                                  "prefix": "ag-1203-1a2b", "tried": 2})
         with self.assertRaisesRegex(ValueError, "no candidate"):
-            fixtures.calibrate(["at1a2b3c品牌A"], evaluate, lambda v: v > 100, "v3", "at1a2b3c")
+            fixtures.calibrate(["ag-1203-1a2b-品牌A"], evaluate, lambda v: v > 100, "v3", "ag-1203-1a2b")
         with self.assertRaisesRegex(ValueError, "prefix"):
-            fixtures.calibrate(["品牌B"], evaluate, lambda v: v >= 60, "v3", "at1a2b3c")
+            fixtures.calibrate(["品牌B"], evaluate, lambda v: v >= 60, "v3", "ag-1203-1a2b")
 
     def test_frozen_calibration_is_reused_until_algorithm_or_prefix_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             run = Path(tmp)
-            fixtures.freeze_calibration(run, "threshold", {"input": "at1a2b3c品牌B", "observed": 60,
-                                                           "algorithmVersion": "v3", "prefix": "at1a2b3c", "tried": 2})
-            self.assertEqual(fixtures.frozen_calibration(run, "threshold", "v3", "at1a2b3c")["input"], "at1a2b3c品牌B")
-            self.assertIsNone(fixtures.frozen_calibration(run, "threshold", "v4", "at1a2b3c"))
-            self.assertIsNone(fixtures.frozen_calibration(run, "threshold", "v3", "at9f9f9f"))
-            self.assertIsNone(fixtures.frozen_calibration(run, "other", "v3", "at1a2b3c"))
+            fixtures.freeze_calibration(run, "threshold", {"input": "ag-1203-1a2b-品牌B", "observed": 60,
+                                                           "algorithmVersion": "v3", "prefix": "ag-1203-1a2b", "tried": 2})
+            self.assertEqual(fixtures.frozen_calibration(run, "threshold", "v3", "ag-1203-1a2b")["input"], "ag-1203-1a2b-品牌B")
+            self.assertIsNone(fixtures.frozen_calibration(run, "threshold", "v4", "ag-1203-1a2b"))
+            self.assertIsNone(fixtures.frozen_calibration(run, "threshold", "v3", "ag-1203-9f9f"))
+            self.assertIsNone(fixtures.frozen_calibration(run, "other", "v3", "ag-1203-1a2b"))
 
     def test_wait_visible_polls_until_found_then_reports_wait(self):
         now, answers = [0.0], iter([None, [], ["B-7"]])

@@ -33,7 +33,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 ## 3. 隔离认证与测试数据
 
 - 每个角色实例/租户/worker/case 独立认证和 Context，可变资源按 runId+worker+attempt+caseId 隔离。同一用例的角色会话可同时保留，账号选择、生命周期及脱敏按 [多角色用例编排](../argus/references/multi-role.md)；角色会话不跨用例复用。
-- 按 [前置数据证据](../argus/references/contracts.md#前置数据证据) 走真实业务流程准备带 runId 前缀的 fixtures 并登记精确资源 ID；`data` 前置由脚本按 [前置记录 ID](references/harness.md#前置记录-id) 读取。
+- 按 [前置数据证据](../argus/references/contracts.md#前置数据证据) 走真实业务流程准备带运行前缀的 fixtures 并登记精确资源 ID；`data` 前置由脚本按 [前置记录 ID](references/harness.md#前置记录-id) 读取。
 - 造数计划中由 App 端造的数据按 [跨端造数任务](../argus/references/execution-planning.md#跨端造数任务) 在 App 端 Appium harness 中先行准备，缺项按 [跨端数据配合](../argus/references/contracts.md#跨端数据配合) 询问。
 - 测试级 fixture 管可变对象，worker 级只共享安全连接/只读资源。
 

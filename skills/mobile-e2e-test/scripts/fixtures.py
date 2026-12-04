@@ -62,9 +62,9 @@ def business_locks(spec, case_ids):
 
 
 def make_prefix(exists, attempts=5):
-    """Run-level random prefix; exists(prefix) asks the target system whether data already uses it."""
+    """Run-level prefix ag-MMDD-xxxx; exists(prefix) asks the target system whether data already uses it."""
     for _ in range(attempts):
-        prefix = "at" + secrets.token_hex(3)
+        prefix = f"ag-{time.strftime('%m%d')}-{secrets.token_hex(2)}"
         if not exists(prefix):
             return prefix
     raise ValueError(f"every generated prefix collided with existing data after {attempts} attempts")
