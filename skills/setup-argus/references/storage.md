@@ -18,6 +18,7 @@ Argus 按本机单用户使用，所有配置与产物都在 Git 仓库之外，
   mysql-private.json
   performance-private.json
   security-private.json
+  data-authorization.json  # 跨端造数的项目级授权，见 argus mysql.md
   suites/<用例方案>/runs/<runId>/
     run-config.json      # 运行快照（runConfigPath），只读
     manifest.json

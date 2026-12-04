@@ -17,7 +17,7 @@
 
 同一条目用 `data` 写造数计划，列出该用例每条 [`data` 前置](contracts.md#前置数据证据) 的来源：`"data":[{"index":1,"via":"ui","platform":"web","entry":"后台品牌管理新建品牌后归档"}]`。`via` 按优先级取 `ui` 或 `api`（`platform` 取被测端以外的一端即为跨端造数）、`sql`（确无造数入口，只读复用已有记录）、`none`（造不出，用例将记 blocked）；`entry` 写造数入口，`sql`/`none` 写原因。字段以 scripts 门禁输出为准。
 
-模型的判断只是初稿，关键词和文本推断都会漏判误判，所以清单由人员定稿：写完后在后台运行 `python3 <argus>/scripts/db_review.py <runDir>` 拉起本机确认页，请人员核对查库项、补充遗漏并核对造数计划后保存，等进程退出；无桌面环境时把它打印的本机地址交给人员打开。造数计划有误时人员取消并说明，改清单后重开确认页。保存即授权其中的跨端造数（回执 `dataAuthorized`）。确认是否仍有效、脚本计划是否与造数计划一致，以 scripts 门禁输出为准。
+拿不准是否查库时标 `required`：多查一条只是只读查询，漏查才会削弱结论。写完运行 `python3 <argus>/scripts/db_review.py <runDir>`，规则能定的部分直接放行，例外以它的输出为准交人员处置。输出 `READY` 即可继续；输出 `NEEDS_CONFIRMATION` 时把其中的 `question` 原样交给人员。人员给出已有记录 ID 时，把该项改为 `sql` 并在 `entry` 写明 ID；判定有误就改清单。改完把原始回复存进 run，运行 `db_review.py <runDir> confirm --raw <回复> --actor <人员> --recorded-at <带时区时间> --source-ref <消息引用>`；人员同意跨端造数时加 `--authorize-cross`，授权存在项目级。何时需要重新询问、回执是否有效、脚本计划是否与造数计划一致，以 db_review.py 与 scripts 门禁输出为准。
 
 `required` 用例要判 passed 必须有 SQL 核验通过回执，以 execution 门禁输出为准；MySQL 未就绪或无权限时该用例记 blocked 并写明缺项，业务断言照常执行、结果保留在证据里。需求含糊时标 `needs_clarification`。对需查库的用例绑定 caseId、AC、业务证据、页面观测状态、表与字段。前置记录确无造数入口时的只读取数见 [前置数据证据](contracts.md#前置数据证据)。
 

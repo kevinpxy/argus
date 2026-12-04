@@ -19,7 +19,7 @@
 }
 ```
 
-数据库只读，造数与清理走真实业务流程，`ref` 指向 run 内说明操作步骤或接口的文件；`create.platform` 与已确认的造数计划一致，跨端造数按 [跨端造数任务](../../argus/references/execution-planning.md#跨端造数任务) 执行。字段校验以 `python3 <this-skill>/scripts/fixtures.py check <runDir>` 输出为准。
+数据库只读，造数与清理走真实业务流程，`ref` 指向 run 内说明操作步骤或接口的文件；`create.platform` 与已核对的造数计划一致，跨端造数按 [跨端造数任务](../../argus/references/execution-planning.md#跨端造数任务) 执行。字段校验以 `python3 <this-skill>/scripts/fixtures.py check <runDir>` 输出为准。
 
 完成条件：`check` 输出 `VALID`。
 

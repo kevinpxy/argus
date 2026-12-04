@@ -245,8 +245,8 @@ def inspect_run(run_dir: Path) -> dict:
             if gaps:
                 return step(
                     "db_review",
-                    f"逐条判断已批准用例是否查库、data 前置从哪端造，写 cases/db-checks.json，再后台运行 python3 <argus>/scripts/db_review.py "
-                    f"{run_dir}，请人员在本机确认页核对、补充并保存",
+                    f"按规则判断已批准用例是否查库、data 前置从哪端造，写 cases/db-checks.json，再运行 python3 <argus>/scripts/db_review.py "
+                    f"{run_dir}；输出 NEEDS_CONFIRMATION 时把 question 交人员，按回复改清单后运行 confirm 记录",
                     "skills/argus/references/mysql.md#1-判断是否查库",
                     gaps,
                 )

@@ -66,7 +66,7 @@ python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventor
 
 ## 跨端造数任务
 
-造数计划确认回执 `cases/db-review.json` 的 `dataAuthorized` 非空时，冻结执行计划前为每个配合端加一个造数任务，与被测端用例任务分开：
+造数计划核对回执 `cases/db-review.json` 的 `dataAuthorized` 非空时，冻结执行计划前为每个配合端加一个造数任务，与被测端用例任务分开：
 
 - 造数任务 `platform` 取配合端，`caseIds` 为空，`accountRequirements` 写造数所需角色。inventory 同时列出配合端路线（Web 浏览器槽位或已授权设备），`execution.py` 同时传两端私有文件。
 - 被测端用例任务用 `dependsOn` 依赖造数任务。

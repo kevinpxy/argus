@@ -657,7 +657,7 @@ class LifecycleTests(unittest.TestCase):
         items[0]["status"] = "blocked"
         self.assertEqual(db_assert_gaps(self.run, items), [])
         self.write("cases/db-checks.json", {"schemaVersion": 1, "checks": {"C1": {"level": "na", "reason": "事后改判"}}})
-        self.assertTrue(any("确认后被改动" in g for g in db_assert_gaps(self.run, items)))
+        self.assertTrue(any("核对后被改动" in g for g in db_assert_gaps(self.run, items)))
 
     def test_scripts_gate_blocks_missing_or_extra_discovered_cases(self):
         for tid in ("T1", "T2"):

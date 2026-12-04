@@ -261,17 +261,6 @@ def load_db_checks(run_dir) -> dict:
     return checks if isinstance(checks, dict) else {}
 
 
-def confirmed_db_review(run_dir, cases) -> dict | None:
-    """人员在查库确认页保存的回执；已批准用例或清单在确认后变动时视为未确认。"""
-    run_dir = Path(run_dir)
-    review = read_json(safe_path(run_dir, DB_REVIEW))
-    checks = safe_path(run_dir, DB_CHECKS)
-    if (isinstance(review, dict) and review.get("actorType") == "human" and checks.is_file()
-            and review.get("casesHash") == digest(cases) and review.get("checksHash") == file_hash(checks)):
-        return review
-    return None
-
-
 DATA_VIA = {"ui", "api", "sql", "none"}
 
 
@@ -324,14 +313,14 @@ def data_plan(run_dir) -> dict[str, dict[int, dict]]:
 
 
 def data_plan_kind_gaps(run_dir, tasks) -> list[str]:
-    """脚本计划标为 data 的前置须与人员确认的造数计划一一对应。"""
+    """脚本计划标为 data 的前置须与核对过的造数计划一一对应。"""
     plan = {cid: set(items) for cid, items in data_plan(run_dir).items() if items}
     declared = {cid: {i for i, kind in enumerate(kinds) if kind == "data"}
                 for task in tasks for cid, kinds in (task.get("preconditionKinds") or {}).items()
                 if isinstance(kinds, list)}
     declared = {cid: idx for cid, idx in declared.items() if idx}
-    return [f"{cid}: preconditionKinds 的 data 前置 {sorted(declared.get(cid, ()))} 与已确认造数计划 "
-            f"{sorted(plan.get(cid, ()))} 不一致，改脚本计划或改 {DB_CHECKS} 后重新确认"
+    return [f"{cid}: preconditionKinds 的 data 前置 {sorted(declared.get(cid, ()))} 与已核对造数计划 "
+            f"{sorted(plan.get(cid, ()))} 不一致，改脚本计划或改 {DB_CHECKS} 后重新核对"
             for cid in sorted(set(plan) | set(declared)) if plan.get(cid) != declared.get(cid)]
 
 
@@ -352,17 +341,30 @@ def data_plan_receipt_gaps(run_dir, items, platforms) -> list[str]:
                 continue
             if got.get("source") == "sql":
                 gaps.append(f"{cid}: 前置 {idx} 计划走 {planned['platform']} 端真实流程造数，回执却用 sql 复用；"
-                            f"造不出时改 {DB_CHECKS} 后重新确认")
+                            f"造不出时改 {DB_CHECKS} 后重新核对")
             elif planned["platform"] not in platforms and got.get("platform") != planned["platform"]:
                 gaps.append(f"{cid}: 前置 {idx} 计划由 {planned['platform']} 端造数，回执须标 platform={planned['platform']}")
     return gaps
 
 
 def db_review_gaps(run_dir, cases) -> list[str]:
-    """端测前查库清单须覆盖已批准用例，并经人员在确认页保存。"""
-    gaps = db_check_gaps(cases, load_db_checks(run_dir))
-    if not gaps and confirmed_db_review(run_dir, cases) is None:
-        gaps.append("查库清单未经人员确认或确认后有变动：运行 db_review.py <runDir> 由人员在确认页核对保存")
+    """端测前查库清单须覆盖已批准用例并经 db_review.py 核对；例外须经人员处置，跨端造数须有项目级授权。"""
+    from db_review import exceptions, unauthorized_platforms
+    run_dir = Path(run_dir)
+    checks = load_db_checks(run_dir)
+    gaps = db_check_gaps(cases, checks)
+    if gaps:
+        return gaps
+    review = read_json(safe_path(run_dir, DB_REVIEW))
+    ex = exceptions(cases, checks)
+    if not (isinstance(review, dict) and review.get("casesHash") == digest(cases)
+            and review.get("checksHash") == file_hash(safe_path(run_dir, DB_CHECKS))
+            and review.get("exceptionsHash") == digest(ex)
+            and (review.get("confirmation") or not (ex["sensitive"] or ex["none"]))):
+        gaps.append("查库与造数清单未核对或核对后有变动：运行 db_review.py <runDir>，有例外时把它输出的 question 交人员回复")
+    platforms = unauthorized_platforms(run_dir, checks)
+    if platforms:
+        gaps.append(f"跨端造数缺少项目级授权或目标地址已变：{'、'.join(platforms)}；询问人员后运行 db_review.py <runDir> confirm --authorize-cross")
     return gaps
 
 
@@ -372,13 +374,13 @@ def required_db_cases(run_dir) -> set[str]:
 
 
 def db_assert_gaps(run_dir, items) -> list[str]:
-    """查库清单须与人员确认回执一致；level=required 的用例判 passed/flaky 前，须有本用例独立 SQL agent 写下的 passed 回执。"""
+    """查库清单须与核对回执一致；level=required 的用例判 passed/flaky 前，须有本用例独立 SQL agent 写下的 passed 回执。"""
     required = required_db_cases(run_dir)
     gaps = []
     checks = safe_path(Path(run_dir), DB_CHECKS)
     review = read_json(safe_path(Path(run_dir), DB_REVIEW))
     if checks.is_file() and not (isinstance(review, dict) and review.get("checksHash") == file_hash(checks)):
-        gaps.append(f"{DB_CHECKS} 在人员确认后被改动：重新运行 db_review.py <runDir> 确认")
+        gaps.append(f"{DB_CHECKS} 在核对后被改动：重新运行 db_review.py <runDir>")
     for item in items:
         cid = item.get("caseId") or "<no-id>"
         if cid not in required or item.get("status") not in ("passed", "flaky"):

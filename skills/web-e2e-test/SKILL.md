@@ -45,7 +45,7 @@ description: Executes supplied test cases or an existing Argus baseline on Web, 
 
 - UI 断言按真实用户操作路径验证业务行为；API 验证 HTTP、业务码、契约和后置状态。依据业务规则审查生成代码后执行，mock 依赖单独标注。
 - 验证「只改输入、不提交时列表保持原样、不发新查询」这类预期，用 `page.on('request')` 统计对应接口的请求次数没有增加，并比对操作前后的完整业务 ID 列表（虚拟滚动表格需滚动采集或取接口响应）。视口内可见的行会随滚动和虚拟列表回收变化，只作佐证。
-- `cases/db-checks.json` 标为 `required` 的用例（端测前按 [判断是否查库](../argus/references/mysql.md#1-判断是否查库) 经人员确认），由主 Agent 调度独立 SQL agent 并汇总回执，业务 runner 保留业务断言并传递业务 ID 与页面观测状态。
+- `cases/db-checks.json` 标为 `required` 的用例（端测前按 [判断是否查库](../argus/references/mysql.md#1-判断是否查库) 核对，例外经人员处置），由主 Agent 调度独立 SQL agent 并汇总回执，业务 runner 保留业务断言并传递业务 ID 与页面观测状态。
 - 多角色用例先核对 [步骤计划与依赖](../argus/references/multi-role.md#步骤计划与依赖) 与批准用例一致，完整链在一个 test/Playwright worker 内执行；等待前置业务状态，只并行经确认独立的批次。前置失败阻断后继，收齐已启动独立分支结果后汇总一个用例结果，必需断言全部完成才 passed。
 
 ### 页面探针

@@ -50,7 +50,7 @@ python3 <本目录>/scripts/phase_gate.py <runDir> --phase review
 
 ## 4. 探索页面并生成脚本
 
-1. 按 [判断是否查库](references/mysql.md#1-判断是否查库) 写查库清单与造数计划，并请人员在本机确认页定稿。
+1. 按 [判断是否查库](references/mysql.md#1-判断是否查库) 写查库清单与造数计划，运行 `db_review.py` 核对，有例外时交人员处置。
 2. 确定测试平台与矩阵：`manifest` 缺少 `platforms` 或 `requiredMatrix` 时，按 [平台路由](../decision-router/references/platform-routing.md) 补写 `platforms`（`["web"]`、`["mobile"]` 或两者，纯 API 用 `["web"]`）与 `requiredMatrix`。
 3. 首次访问被测目标前按 [目标冻结](references/gates.md#目标冻结第-4-阶段首次访问目标前) 探测目标，运行 `phase_gate.py --phase target`。
 4. 按 [新 run 执行规划](references/execution-planning.md#新-run-执行规划必需) 运行 `execution.py`，冻结串行执行计划与 bindings。

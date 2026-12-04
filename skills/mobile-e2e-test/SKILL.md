@@ -66,7 +66,7 @@ python3 <this-skill>/scripts/validate_config.py <projectDir>/mobile-private.json
 - 按 [测试数据](references/fixtures.md) 与 [前置数据证据](../argus/references/contracts.md#前置数据证据) 走真实业务流程准备、隔离、登记和回滚数据，取得 `data` 前置记录 ID；造数计划中由 Web 端造的数据按 [跨端造数任务](../argus/references/execution-planning.md#跨端造数任务) 在 Web 端 Playwright harness 中先行准备。
 - 按 [列表对账](references/assertions.md#列表对账) 核对列表；存在 `<runDir>/network-rules.json` 时按 [启动与运行](references/harness.md#启动与运行) 同启同停代理，规则与恢复细节见 [网络](references/network.md)。
 - 执行每条真机 UI 路径时按[主动观察用户操作](references/assertions.md#主动观察用户操作)查看真实操作过程。已批准的精确展示要求按[文案、遮挡与对齐](references/assertions.md#文案遮挡与对齐)断言。再通过接口核验最终业务状态，异步结果等到终态。
-- `cases/db-checks.json` 标为 `required` 的用例（端测前按 [判断是否查库](../argus/references/mysql.md#1-判断是否查库) 经人员确认），由主代理派发独立 SQL agent 并合并回执，业务 runner 保留业务断言并传递业务 ID 与页面观测状态。
+- `cases/db-checks.json` 标为 `required` 的用例（端测前按 [判断是否查库](../argus/references/mysql.md#1-判断是否查库) 核对，例外经人员处置），由主代理派发独立 SQL agent 并合并回执，业务 runner 保留业务断言并传递业务 ID 与页面观测状态。
 
 ## 6. 保存 attempt 证据
 
