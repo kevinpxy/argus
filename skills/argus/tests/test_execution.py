@@ -226,6 +226,43 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(failed.returncode, 2)
         self.assertNotIn('TEST-SECRET', failed.stdout + failed.stderr)
 
+    def test_freeze_rejects_account_requirements_missing_declared_actors(self):
+        case_actors = {'TC-012': [
+            {'alias': '发起人', 'role': 'user', 'tenant': 't'},
+            {'alias': '甲', 'role': 'admin', 'tenant': 't'},
+            {'alias': '乙', 'role': 'admin', 'tenant': 't'},
+        ]}
+        raw = dict(schemaVersion=1, runId='r', inputHash='a'*64, generationConcurrency=2, executionConcurrency=4,
+                   tasks=[{**task('a', login=True, accountRequirements=[{'role': 'admin', 'tenant': 't'}]),
+                           'caseIds': ['TC-012']}])
+        with self.assertRaisesRegex(ValueError, 'accountRequirements missing actor instances'):
+            freeze(raw, {}, self.inventory, self.private, case_actors=case_actors)
+
+        raw['tasks'][0]['accountRequirements'] = [
+            {'role': 'user', 'tenant': 't'}, {'role': 'admin', 'tenant': 't'}, {'role': 'admin', 'tenant': 't'},
+        ]
+        frozen = freeze(raw, {}, self.inventory, self.private, case_actors=case_actors)
+        self.assertIsNone(frozen['tasks'][0]['blockedReason'])
+        refs = frozen['tasks'][0]['bindings'][0]['accountRefs']
+        self.assertEqual(len(refs), 3)
+        self.assertNotEqual(refs[1], refs[2])
+
+        # CLI --cases 与 --db-checks 同样阻断缺角色实例的计划
+        (self.root / 'cases.json').write_text(json.dumps([{'caseId': 'TC-012', 'actors': case_actors['TC-012']}]))
+        (self.root / 'db-checks.json').write_text(json.dumps({'schemaVersion': 1, 'checks': {}}))
+        bad_plan = dict(raw, tasks=[{**task('a', login=True, accountRequirements=[{'role': 'admin', 'tenant': 't'}]),
+                                     'caseIds': ['TC-012']}])
+        for name, value in [('bad-plan', bad_plan), ('cfg', {}), ('inv', self.inventory)]:
+            (self.root / name).write_text(json.dumps(value))
+        priv = self.root / 'web-priv.json'
+        priv.write_text(json.dumps(self.private['web']))
+        priv.chmod(0o600)
+        cmd = [sys.executable, '-B', str(Path(__file__).resolve().parents[1] / 'scripts/execution.py'),
+               str(self.root / 'bad-plan'), str(self.root / 'cfg'), str(self.root / 'inv'), str(self.root / 'out.json'),
+               '--web-private', str(priv), '--cases', str(self.root / 'cases.json'),
+               '--db-checks', str(self.root / 'db-checks.json')]
+        self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

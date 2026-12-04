@@ -327,13 +327,21 @@ class HarnessTest(unittest.TestCase):
 
             @pytest.mark.case("C-1")
             def test_two_admins(login_as):
-                login_as("admin")
-                login_as("admin", instance=1)
+                login_as("admin", actor="甲")
+                login_as("admin", instance=1, actor="乙")
                 assert app_login.LOGINS == ["a2", "a1"]
         '''))
         run("-m", "pytest", "-q", "-p", "no:cacheprovider", f"--binding={self.run_dir / 'binding.json'}", cwd=self.harness)
-        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
-        self.assertEqual(raw["runs"][0]["tests"][0]["outcome"], "passed", raw)
+        raw_text = (self.run_dir / "evidence/appium-results.json").read_text()
+        self.assertNotIn("TEST-SECRET", raw_text)
+        self.assertNotIn('"a1"', raw_text)
+        self.assertNotIn('"a2"', raw_text)
+        raw = json.loads(raw_text)
+        test_row = raw["runs"][0]["tests"][0]
+        self.assertEqual(test_row["outcome"], "passed", raw)
+        self.assertEqual([a["alias"] for a in test_row["actors"]], ["甲", "乙"])
+        self.assertEqual(test_row["actors"][0]["identities"], account_resources(pool[1]))
+        self.assertEqual(test_row["actors"][1]["identities"], account_resources(pool[0]))
 
     def test_precondition_ids_fixture_records_receipt_or_blocks(self):
         receipt = self.run_dir / "evidence/preconditions/C-DATA.json"

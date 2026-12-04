@@ -169,11 +169,21 @@ def mobile_state(pytestconfig):
 
 
 @pytest.fixture
-def login_as(driver, accounts, mobile_state):
-    """login_as(role, tenant="", instance=0) runs the app-specific tests/app_login.py login(driver, account)."""
-    def login(role, tenant="", instance=0):
+def login_as(request, driver, accounts, mobile_state):
+    """login_as(role, tenant="", instance=0, actor=None) runs app_login.login and records redacted actor identity."""
+    def login(role, tenant="", instance=0, actor=None):
+        from execution import account_resources
         mobile_state.invalidate()
-        importlib.import_module("app_login").login(driver, accounts[(role, tenant)][instance])
+        account = accounts[(role, tenant)][instance]
+        importlib.import_module("app_login").login(driver, account)
+        records = getattr(request.node, "argus_actors", None)
+        if records is None:
+            records = []
+            request.node.argus_actors = records
+        records.append({
+            "alias": actor or "", "role": role, "tenant": tenant,
+            "instance": instance, "identities": account_resources(account),
+        })
     return login
 
 
@@ -349,6 +359,8 @@ def pytest_runtest_makereport(item, call):
                               or bool(cached and cached[0] is not None))
     if hasattr(item, "argus_precondition_hash"):
         record["preconditionHash"] = item.argus_precondition_hash
+    if hasattr(item, "argus_actors"):
+        record["actors"] = item.argus_actors
     if record["uiDriverUsed"] and hasattr(item, "argus_dir"):
         record["evidenceDir"] = str(item.argus_dir.relative_to(RUN))
     required = mobile_kit.required_checks(item)

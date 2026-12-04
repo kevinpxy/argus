@@ -65,7 +65,7 @@ description: "Turns a PRD into human-review test cases (Excel, XMind or CSV) in 
 }
 ```
 
-`version` 取 PRD 版本历史里的最新版本，读不到就省略。`suite` 可选，取 `ui`（默认）、`api`、`performance`、`security`，只在后续要自动化执行时有用。
+`version` 取 PRD 版本历史里的最新版本，读不到就省略。`suite` 可选，取 `ui`（默认）、`api`、`performance`、`security`，只在后续要自动化执行时有用；多角色或同角色多实例可补 `actors`（每项 `alias`、`role`，可选 `tenant`），以 lint 输出为准。
 
 主 Agent 统一编写用例、去重并编号，保持跨组业务链路与预期口径一致。
 

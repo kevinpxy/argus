@@ -194,6 +194,116 @@ class DbReviewTest(unittest.TestCase):
         code, out = self.cli(approved=False)
         self.assertEqual((code, out["status"]), (2, "BLOCKED"))
 
+    def test_multi_actor_detection_requires_actors_or_human_confirmed_single_actor_reason(self):
+        run = self.root / "multi"
+        run.mkdir()
+        (run / "manifest.json").write_text(json.dumps({"runId": "multi", "gates": {}, "platforms": ["web"]}))
+        (run / "argus-model.json").write_text(json.dumps({"runId": "multi", "sources": {"projectDir": str(self.project)}}))
+        tc12 = {
+            "id": "TC-012", "group": "多人节点", "title": "正向-多人节点任意一人审批即推进", "priority": "P0",
+            "rules": ["R1"],
+            "preconditions": ["C 节点审批人为甲、乙，审批方式为会签", "甲驳回并选择从当前节点继续审批"],
+            "steps": ["发起人再次提交", "乙在待办中审批通过"],
+            "expected": ["乙审批通过后流程进入 C 的下一节点，不再等待甲审批"],
+        }
+        tc_pair = {
+            "id": "TC-013", "group": "并发", "title": "正向-双人编辑提示冲突", "priority": "P1",
+            "rules": ["R1"],
+            "preconditions": ["采购员1与采购员2进入同一订单"],
+            "steps": ["采购员1保存", "采购员2保存"],
+            "expected": ["采购员2收到版本冲突提示"],
+        }
+        doc = dict(DOC, cases=[tc12, tc_pair])
+        write_cases(run, doc)
+        (run / "cases/raw.json").write_text(json.dumps({"text": "确认"}), encoding="utf-8")
+        self.cases = execution_cases(doc)
+
+        # 未声明 actors 且未写 singleActorReason 时阻断，防止静默退化成单账号
+        self.write_checks({
+            "TC-012": {"level": "na", "reason": "界面可见"},
+            "TC-013": {"level": "na", "reason": "界面可见"},
+        }, run=run)
+        code, out = self.cli(run=run)
+        self.assertEqual((code, out["status"]), (2, "BLOCKED"), out)
+        self.assertTrue(any("TC-012" in g and "actors" in g for g in out["gaps"]), out)
+        self.assertTrue(any("TC-013" in g and "采购员1、采购员2" in g for g in out["gaps"]), out)
+
+        # 改写 singleActorReason 时必须交人确认，不能私自绕过
+        self.write_checks({
+            "TC-012": {"level": "na", "reason": "界面可见", "singleActorReason": "仅后台配置"},
+            "TC-013": {"level": "na", "reason": "界面可见", "singleActorReason": "测试跳过"},
+        }, run=run)
+        code, out = self.cli(run=run)
+        self.assertEqual((code, out["status"]), (3, "NEEDS_CONFIRMATION"), out)
+        self.assertEqual([s["caseId"] for s in out["exceptions"]["singleActor"]], ["TC-012", "TC-013"])
+        self.assertIn("单账号执行", out["question"])
+        self.assertEqual(self.confirm(run=run)[0], 0)
+        self.assertEqual(self.gaps(run), [])
+
+    def test_same_role_multi_instance_requires_distinct_account_pool_and_data_actor(self):
+        run = self.root / "pool"
+        run.mkdir()
+        (run / "manifest.json").write_text(json.dumps({"runId": "pool", "gates": {}, "platforms": ["web"]}))
+        (run / "argus-model.json").write_text(json.dumps({"runId": "pool", "sources": {"projectDir": str(self.project)}}))
+        tc12 = {
+            "id": "TC-012", "group": "多人节点", "title": "正向-多人节点任意一人审批即推进", "priority": "P0",
+            "rules": ["R1"],
+            "preconditions": ["C 节点审批人为甲、乙，审批方式为会签", "甲驳回并选择从当前节点继续审批"],
+            "steps": ["发起人再次提交", "乙在待办中审批通过"],
+            "expected": ["乙审批通过后流程进入 C 的下一节点，不再等待甲审批"],
+        }
+        doc = dict(DOC, cases=[tc12])
+        write_cases(run, doc)
+        self.cases = execution_cases(doc)
+        actors = [
+            {"alias": "发起人", "role": "applicant"},
+            {"alias": "甲", "role": "approver"},
+            {"alias": "乙", "role": "approver"},
+        ]
+
+        # 同角色多实例（approver）造数未写 actor 别名时阻断
+        self.write_checks({"TC-012": {
+            "level": "na", "reason": "界面可见", "actors": actors,
+            "data": [{"index": 1, "via": "ui", "platform": "web", "role": "approver", "entry": "驳回"}],
+        }}, run=run)
+        self.assertEqual(self.cli(run=run)[0], 2, "同角色多实例造数须写明 actor 别名")
+
+        # 写明 actor 但与声明角色不符时阻断
+        self.write_checks({"TC-012": {
+            "level": "na", "reason": "界面可见", "actors": actors,
+            "data": [{"index": 1, "via": "ui", "platform": "web", "role": "applicant", "actor": "甲", "entry": "驳回"}],
+        }}, run=run)
+        self.assertEqual(self.cli(run=run)[0], 2)
+
+        # 合法声明 actors 与 data.actor，检查私有账号池是否具备 2 个互异 approver 账号
+        self.write_checks({"TC-012": {
+            "level": "na", "reason": "界面可见", "actors": actors,
+            "data": [{"index": 1, "via": "ui", "platform": "web", "role": "approver", "actor": "甲", "entry": "甲驳回"}],
+        }}, run=run)
+        (self.project / "web-private.json").write_text(json.dumps({
+            "baseUrl": "https://test.example",
+            "accounts": {"applicant": {"username": "req1", "password": "p"}},
+            "accountPools": {"approver": {"": [
+                {"username": "app1", "password": "p", "principalId": "same-person"},
+                {"username": "app1-alias", "password": "p", "principalId": "same-person"},
+            ]}},
+        }))
+        code, out = self.cli(run=run)
+        self.assertEqual((code, out["status"]), (3, "NEEDS_CONFIRMATION"), out)
+        self.assertIn("accountPools.approver（需 2 个不同账号，当前 1 个）", out["missingConfig"]["web"])
+
+        (self.project / "web-private.json").write_text(json.dumps({
+            "baseUrl": "https://test.example",
+            "accounts": {"applicant": {"username": "req1", "password": "p"}},
+            "accountPools": {"approver": {"": [
+                {"username": "app1", "password": "p", "principalId": "p1"},
+                {"username": "app2", "password": "p", "principalId": "p2"},
+            ]}},
+        }))
+        code, out = self.cli(run=run)
+        self.assertEqual((code, out["status"]), (0, "READY"), out)
+        self.assertEqual(self.gaps(run), [])
+
 
 if __name__ == "__main__":
     unittest.main()

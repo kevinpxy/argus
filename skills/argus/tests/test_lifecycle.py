@@ -13,9 +13,9 @@ sys.path.insert(0, str(SCRIPTS))
 import lifecycle
 from case_contract import execution_cases, review_artifacts
 from test_design import confirm_db_checks
-from phase_gate import (Gate, consumed_preconditions, data_plan_kind_gaps, data_plan_receipt_gaps, db_assert_gaps,
-                        db_check_gaps, precondition_consumption_gaps,
-                        precondition_evidence_gaps, precondition_kind_gaps,
+from phase_gate import (Gate, actor_execution_gaps, consumed_preconditions, data_plan_kind_gaps,
+                        data_plan_receipt_gaps, db_assert_gaps, db_check_gaps, executed_actors,
+                        precondition_consumption_gaps, precondition_evidence_gaps, precondition_kind_gaps,
                         unrepaired_script_defect_gaps)
 from metrics import summarize
 
@@ -740,6 +740,79 @@ class LifecycleTests(unittest.TestCase):
         gate.publish("T1")
         self.assertTrue(gate.gaps)
         self.assertFalse((self.run / "harness").exists())
+
+    def test_actor_execution_gaps_enforces_distinct_real_accounts_across_precondition_and_test(self):
+        from execution import account_resources
+        actors = [
+            {"alias": "发起人", "role": "applicant"},
+            {"alias": "甲", "role": "approver"},
+            {"alias": "乙", "role": "approver"},
+        ]
+        cases = [{"caseId": "TC-012", "actors": actors}]
+        self.write("cases/db-checks.json", {"schemaVersion": 1, "checks": {
+            "TC-012": {
+                "level": "na", "reason": "界面可见", "actors": actors,
+                "data": [{"index": 1, "via": "ui", "platform": "web", "role": "approver", "actor": "甲", "entry": "甲驳回"}],
+            },
+        }})
+        items = [{"caseId": "TC-012", "status": "passed"}]
+        id_req = account_resources({"username": "req1"})
+        id_a = account_resources({"username": "app1", "principalId": "p1"})
+        id_b = account_resources({"username": "app2", "principalId": "p2"})
+        id_a_alias = account_resources({"username": "app1-other", "principalId": "p1"})
+
+        # 前置回执缺 actor 标注时被 data_plan_receipt_gaps 阻断
+        self.write("evidence/preconditions/TC-012.json", {"schemaVersion": 1, "caseId": "TC-012", "items": [
+            {"index": 1, "source": "ui", "ids": ["APP-1"], "evidenceRefs": [], "identities": id_a},
+        ]})
+        self.assertTrue(any("actor=甲" in g for g in data_plan_receipt_gaps(self.run, items, {"web"})))
+
+        # 补上 actor=甲 与脱敏 identities；测试内只跑了发起人（漏了乙）仍阻断
+        self.write("evidence/preconditions/TC-012.json", {"schemaVersion": 1, "caseId": "TC-012", "items": [
+            {"index": 1, "source": "ui", "actor": "甲", "ids": ["APP-1"], "evidenceRefs": [], "identities": id_a},
+        ]})
+        self.assertEqual(data_plan_receipt_gaps(self.run, items, {"web"}), [])
+
+        def pw_raw(notes):
+            return {"web": {"suites": [{"specs": [{"tests": [{"results": [
+                {"status": "passed", "annotations": [
+                    {"type": "argus-actor", "description": json.dumps({"caseId": "TC-012", **n}, ensure_ascii=False)}
+                    for n in notes
+                ]}
+            ]}]}]}]}}
+
+        missing_b = pw_raw([{"alias": "发起人", "role": "applicant", "tenant": "", "identities": id_req}])
+        gaps = actor_execution_gaps(self.run, cases, items, executed_actors(missing_b))
+        self.assertTrue(any("缺：乙" in g for g in gaps), gaps)
+
+        # 乙冒用甲的别名账号（同一 principalId）被阻断
+        cheat_alias = pw_raw([
+            {"alias": "发起人", "role": "applicant", "tenant": "", "identities": id_req},
+            {"alias": "乙", "role": "approver", "tenant": "", "identities": id_a_alias},
+        ])
+        gaps = actor_execution_gaps(self.run, cases, items, executed_actors(cheat_alias))
+        self.assertTrue(any("共用了同一账号" in g for g in gaps), gaps)
+
+        # 前置由甲（p1）造数、测试内发起人（req1）与乙（p2）真实登录，全部互异 → 通过
+        real_web = pw_raw([
+            {"alias": "发起人", "role": "applicant", "tenant": "", "identities": id_req},
+            {"alias": "乙", "role": "approver", "tenant": "", "identities": id_b},
+        ])
+        self.assertEqual(actor_execution_gaps(self.run, cases, items, executed_actors(real_web)), [])
+
+        # Appium 原始输出同样校验全部角色互异
+        real_mobile = {"mobile": {"runs": [{"tests": [{"caseId": "TC-012", "outcome": "passed", "actors": [
+            {"alias": "发起人", "role": "applicant", "tenant": "", "identities": id_req},
+            {"alias": "乙", "role": "approver", "tenant": "", "identities": id_b},
+        ]}]}]}}
+        self.assertEqual(actor_execution_gaps(self.run, cases, items, executed_actors(real_mobile)), [])
+
+        # 明文用户名而非脱敏哈希直接拒收
+        plaintext = pw_raw([
+            {"alias": "发起人", "role": "applicant", "tenant": "", "identities": ["req1"]},
+            {"alias": "乙", "role": "approver", "tenant": "", "identities": id_b},
+        ])
+        self.assertTrue(actor_execution_gaps(self.run, cases, items, executed_actors(plaintext)))
 
 
 if __name__ == "__main__":

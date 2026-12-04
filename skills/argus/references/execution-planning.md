@@ -7,7 +7,7 @@
 **冻结执行计划。** 实际任务已知后、首次执行 claim 前运行：
 
 ```text
-python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventory.json> <queue/plan.json> --web-private <projectDir/web-private.json> --mobile-private <projectDir/mobile-private.json>
+python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventory.json> <queue/plan.json> --web-private <projectDir/web-private.json> --mobile-private <projectDir/mobile-private.json> --cases <runDir>/cases/execution-cases.json --db-checks <runDir>/cases/db-checks.json
 ```
 
 只传范围内存在的私有文件。当前阶段执行固定串行（executionConcurrency=1），随队列哈希冻结，同时记录 bindings 和缺资源任务的 blockedReason。资源不足时阻塞对应任务。命令只做规划，不启动 runner，也不代表门禁通过。

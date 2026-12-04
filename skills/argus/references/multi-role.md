@@ -1,6 +1,6 @@
-# Web 多角色用例编排
+# 多角色与同角色多实例编排
 
-审批、会签、通知这类跨角色业务链的设计、生成与执行约定。scheduler 只调度用例任务，不执行用例内部的步骤 DAG；生成 Agent 把依赖编译成测试代码，由 Playwright 执行。
+审批、会签、通知、多人协作这类跨角色或同角色多实例业务链的设计、生成与执行约定。Web 端由 Playwright 在单个 worker 内用独立 Context 编排步骤 DAG，移动端在单台真机上按序切换实例。scheduler 只调度用例任务，不执行用例内部的步骤 DAG。
 
 ## 术语
 
@@ -34,14 +34,15 @@
 
 ## 账号、证据与收尾
 
-- **账号。** accountRequirements 按角色实例列全；同角色多账号重复列相同 role/tenant，按顺序映射 `binding.accountRefs`。各实例身份互异由 `execution.py` 冻结和 runner 内存核对保证，以脚本输出为准；重复绑定就阻断交协调者，不直接运行。同角色账号少于实例数时按 [账号池](execution-planning.md#账号池) 补账号；没有完整可用组合就 blocked 或等待，不共享账号抢会话。
+- **角色声明与账号。** 在 `cases.json` 或 `cases/db-checks.json` 用 `actors` 声明各登录身份（确只需单账号时在 `db-checks.json` 写 `singleActorReason` 交人员确认），同角色多实例造数在 `data` 项标 `actor`。`accountRequirements` 按实例列全，同角色重复列相同 role/tenant 按顺序映射 `binding.accountRefs`；账号不足时按 [账号池](execution-planning.md#账号池) 补齐，缺组合时 blocked 或等待。字段、账号池人数与身份互异以 `db_review.py`、`execution.py` 及 runner 输出为准。
+- **登录证据。** 各实例真实登录后记录脱敏指纹：Web 调 [recordActor](../../web-e2e-test/references/harness.md#角色登录证据)，移动端调 `login_as(..., actor=...)`，前置阶段完成动作的角色按 [前置数据证据](contracts.md#前置数据证据) 写入回执；以 execution 门禁输出为准。
 - **租约。** 建 Context 前确认 binding 覆盖全部角色账号及资源。租约持有到全部 Context 关闭。用例内并行不扩大冻结资源或授权，Context 数不计 worker 槽位。
 - **步骤明细。** 每个 attempt 的步骤明细存隔离证据目录，由 results.json 的 evidence 引用。每节点记录 caseId、matrixId、attempt、脱敏角色、Context 别名、节点 ID、原步骤引用、dependsOn、batchId、起止时间、状态、脱敏错误和证据。blocked 节点时间为 null 并列出阻断前置；已启动后取消记 cancelled。
 - **脱敏。** 凭据、Cookie、Authorization、token、storageState 不进日志、报告或附件。登录阶段关闭截图、trace 和网络正文采集；已认证 trace 只在确认移除认证信息后保留，否则记 evidence_missing。
 - **判定。** 全部必需节点及断言 passed 且证据齐全，整条才 passed。断言失败记 failed，基础设施故障记 error，前置缺失记 blocked，取消记 cancelled。步骤数、角色数不进通过分母。
 - **收尾。** 正常、失败、取消都先安全采证，再在 test 级 finally 或 fixture teardown 关闭所有已建 Context（含部分初始化失败），逐项记录关闭失败。业务数据按登记的精确 ID 回收；会话未证实停止不释放租约。
 
-计划沿用 notesFile，运行明细沿用 evidence，不给 cases.json、脚本 plan/result 或 execution-cases.json 加必填字段。通用门禁不自动证明 DAG、并行安全或脱敏有效，须核对实际脚本和执行证据。
+计划沿用 notesFile，运行明细沿用 evidence，不给脚本 plan/result 加必填字段。DAG 顺序、并行安全与脱敏仍须核对实际脚本和执行证据。
 
 ## 验收检查
 

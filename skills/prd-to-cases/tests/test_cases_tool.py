@@ -726,3 +726,26 @@ def test_render_carries_format_across_version_bump_and_flags_old_version(tmp_pat
     assert not (tmp_path / '审批驳回后重新发起用例(V0.4).xlsx').exists()
     assert 'WARN' in out and '审批驳回后重新发起用例(V0.3).xmind' in out
     assert (tmp_path / '审批驳回后重新发起用例(V0.3)-评审版.xlsx').read_bytes() == b'user file'
+
+
+def test_actors_validation_covers_multi_role_and_same_role_instances():
+    data = copy.deepcopy(VALID)
+    data['cases'][1]['actors'] = [
+        {'alias': '发起人', 'role': 'applicant'},
+        {'alias': 'A', 'role': 'approver'},
+        {'alias': 'B', 'role': 'approver', 'tenant': 't1'},
+    ]
+    assert lint(data) == ([], [])
+
+    data['cases'][1]['actors'] = [{'alias': 'A', 'role': 'approver'}]
+    assert any('两个及以上' in e for e in lint(data)[0])
+
+    data['cases'][1]['actors'] = [{'alias': 'A', 'role': 'approver'}, {'alias': 'A', 'role': 'approver'}]
+    assert any('重复' in e for e in lint(data)[0])
+
+    data['cases'][1]['actors'] = [{'alias': 'A', 'role': 'approver'}, {'alias': '丙', 'role': 'approver'}]
+    assert any('未出现' in e for e in lint(data)[0])
+
+    data['cases'][1]['actors'] = [{'alias': 'A', 'role': 'approver', 'extra': 'x'}, {'alias': 'B', 'role': 'approver'}]
+    assert any('须写 alias 与账号角色 role' in e for e in lint(data)[0])
+

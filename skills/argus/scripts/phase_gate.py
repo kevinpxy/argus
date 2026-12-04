@@ -208,6 +208,24 @@ STRONG_DATA_PRECONDITION = re.compile(r"负责|归属|各有\s*\d+\s*条|命中\
 STATE_PRECONDITION = re.compile(r"登录|打开|进入|页面|首次|尚未|未搜索|输入框|视口|网络|接口|慢响应|弱网|超时|异常|"
                                 r"相似度为|阈值为|名称为|为空")
 PRECONDITION_ANNOTATION = "argus-precondition"
+ACTOR_ANNOTATION = "argus-actor"
+MULTI_INSTANCE_SIGNAL = re.compile(
+    r"会签|或签|加签|转签|多人节点|多人审批|多人协作|同角色多|多实例|"
+    r"不同账号|不同用户|多个账号|多个用户|两个账号|两名|两位|"
+    r"(?:另一|其他)(?:个|名|位)?(?:账号|用户|审批人|审核人|复核人|成员|管理员|处理人|操作员)|"
+    r"他人|非本人|越权|跨账号|并发编辑|同时编辑|同时操作|同时审批|"
+    r"[甲乙丙丁](?:、|和|与|及)[甲乙丙丁]|(?<![A-Za-z])[A-D](?:、|和|与|及)[A-D](?![A-Za-z])"
+)
+NUMBERED_ACTOR = re.compile(
+    r"(审批人|审核人|复核人|申请人|发起人|用户|账号|成员|管理员|销售|客服|采购员|财务|店长|操作员)\s*([1-9一二三四AB甲乙丙丁])"
+)
+ROLE_GROUPS = (
+    ("发起/申请方", re.compile(r"发起人|申请人|提交人|创建人|报销人|请假人|下单人|买家|普通用户")),
+    ("审批/复核方", re.compile(r"审批人|审核人|复核人|签批人")),
+    ("抄送/通知方", re.compile(r"抄送人|知会人|被通知人")),
+    ("管理/配置方", re.compile(r"系统管理员|超级管理员|超管|管理员|流程配置人|运营人员")),
+    ("处理/经办方", re.compile(r"处理人|经办人|被转交人|被指派人|受让人|财务|卖家|商家|供应商")),
+)
 SCRIPT_DEFECT_DIAGNOSIS = re.compile(
     r"脚本未滚完|未滚完列表|没有滚完|只看首屏|脚本只读取|只读取当前可见|未翻页|"
     r"定位器?过宽|定位器?(?:错误|失效|匹配多个)|等待(?:条件)?(?:提前|不足)|观察窗口短于|"
@@ -264,16 +282,118 @@ def load_db_checks(run_dir) -> dict:
 DATA_VIA = {"ui", "api", "sql", "none"}
 
 
+def case_text(case) -> str:
+    """拼接用例标题、前置、步骤与预期文本，供角色识别与别名校验复用。"""
+    parts = [str(case.get("title") or "")]
+    parts.extend(str(x) for x in case.get("fixtures") or case.get("preconditions") or [])
+    for step in case.get("steps") or []:
+        parts.append(str(step.get("action", "")) if isinstance(step, dict) else str(step))
+    for item in case.get("assertions") or case.get("expected") or []:
+        parts.append(str(item.get("expected", "")) if isinstance(item, dict) else str(item))
+    return "\n".join(parts)
+
+
+def multi_actor_signal(case) -> str | None:
+    """从前置、步骤、预期识别多角色或同角色多实例信号；命中时返回触发依据。"""
+    text = case_text(case)
+    hit = MULTI_INSTANCE_SIGNAL.search(text)
+    if hit:
+        return hit.group(0)
+    by_role: dict[str, list[str]] = {}
+    for role, suffix in NUMBERED_ACTOR.findall(text):
+        seen = by_role.setdefault(role, [])
+        if suffix not in seen:
+            seen.append(suffix)
+        if len(seen) >= 2:
+            return f"{role}{seen[0]}、{role}{seen[1]}"
+    groups = [name for name, pattern in ROLE_GROUPS if pattern.search(text)]
+    if len(groups) >= 2:
+        return "、".join(groups[:2])
+    return None
+
+
+def _normalize_actors(raw) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    result = []
+    for item in raw:
+        if (isinstance(item, dict) and set(item) <= {"alias", "role", "tenant"}
+                and all(isinstance(item.get(k), str) and item[k].strip() for k in ("alias", "role"))
+                and isinstance(item.get("tenant", ""), str)):
+            result.append({"alias": item["alias"].strip(), "role": item["role"].strip(),
+                           "tenant": item.get("tenant", "")})
+    return result
+
+
+def effective_actors(case, entry=None) -> list[dict]:
+    """用例生效的角色实例清单：db-checks.json 可补写或映射 role/tenant，缺省沿用 cases.json。"""
+    if isinstance(entry, dict) and "actors" in entry:
+        return _normalize_actors(entry.get("actors"))
+    return _normalize_actors(case.get("actors") if isinstance(case, dict) else None)
+
+
+def _actor_list_gaps(raw, cid: str, text: str) -> list[str]:
+    if not (isinstance(raw, list) and len(raw) >= 2):
+        return [f"{cid}: actors 须为至少 2 个登录身份的数组（每项含 alias、role，可选 tenant）"]
+    gaps, aliases = [], set()
+    for i, item in enumerate(raw):
+        alias = item.get("alias") if isinstance(item, dict) else None
+        if not (isinstance(item, dict) and set(item) <= {"alias", "role", "tenant"}
+                and all(isinstance(item.get(k), str) and item[k].strip() for k in ("alias", "role"))
+                and isinstance(item.get("tenant", ""), str)):
+            gaps.append(f"{cid}: actors[{i}] 须写非空 alias 与 role（可选 tenant）")
+        elif alias in aliases:
+            gaps.append(f"{cid}: actors 别名「{alias}」重复，同角色多实例用不同别名")
+        elif text and alias not in text:
+            gaps.append(f"{cid}: actors 别名「{alias}」未出现在用例前置、步骤或预期中")
+        aliases.add(alias)
+    return gaps
+
+
+def actor_declaration_gaps(case, entry) -> list[str]:
+    """多角色或同角色多实例用例须显式声明 actors；确只需单账号时写 singleActorReason 交人员核对。"""
+    cid = case["caseId"]
+    text = case_text(case)
+    entry = entry if isinstance(entry, dict) else {}
+    gaps = []
+    if "actors" in entry:
+        gaps.extend(_actor_list_gaps(entry.get("actors"), cid, text))
+        base = {a["alias"] for a in _normalize_actors(case.get("actors"))}
+        declared = {a["alias"] for a in _normalize_actors(entry.get("actors"))}
+        dropped = sorted(base - declared)
+        if dropped:
+            gaps.append(f"{cid}: {DB_CHECKS} 的 actors 遗漏了用例已声明的角色实例：{'、'.join(dropped)}")
+    elif case.get("actors") is not None:
+        gaps.extend(_actor_list_gaps(case.get("actors"), cid, text))
+    if gaps:
+        return gaps
+
+    actors = effective_actors(case, entry)
+    reason = entry.get("singleActorReason")
+    if actors and reason is not None:
+        return [f"{cid}: 已声明 actors 时不要同时写 singleActorReason"]
+    if reason is not None and not (isinstance(reason, str) and reason.strip()):
+        return [f"{cid}: singleActorReason 须为非空说明"]
+    if not actors:
+        signal = multi_actor_signal(case)
+        if signal and not reason:
+            return [f"{cid}: 用例涉及多角色或同角色多实例（命中「{signal}」），须在 {DB_CHECKS}（或 cases.json）声明 actors；"
+                    f"确只需单账号时写 singleActorReason 说明理由"]
+    return []
+
+
 def _data_item_ok(item, count: int, seen: set) -> bool:
     if not isinstance(item, dict):
         return False
     idx, via, platform, note = item.get("index"), item.get("via"), item.get("platform"), item.get("entry")
-    role, tenant = item.get("role"), item.get("tenant", "")
+    role, tenant, actor = item.get("role"), item.get("tenant", ""), item.get("actor")
     real = via in ("ui", "api")
+    actor_ok = (actor is None or isinstance(actor, str) and bool(actor.strip())) if real else "actor" not in item
     return (type(idx) is int and 0 <= idx < count and idx not in seen and via in DATA_VIA
             and (platform in PRECONDITION_PLATFORMS if real else platform is None)
             and (isinstance(role, str) and bool(role.strip()) and isinstance(tenant, str) if real
                  else "role" not in item and "tenant" not in item)
+            and actor_ok
             and isinstance(note, str) and bool(note.strip()))
 
 
@@ -283,11 +403,27 @@ def data_plan_gaps(case, entry) -> list[str]:
     plan = entry.get("data", []) if isinstance(entry, dict) else []
     if not isinstance(plan, list):
         return [f"{cid}: {DB_CHECKS} 的 data 须为数组"]
+    actors = effective_actors(case, entry)
+    by_alias = {a["alias"]: (a["role"], a["tenant"]) for a in actors}
+    role_counts: dict[tuple[str, str], int] = {}
+    for a in actors:
+        key = (a["role"], a["tenant"])
+        role_counts[key] = role_counts.get(key, 0) + 1
     seen = set()
     for item in plan:
         if not _data_item_ok(item, count, seen):
             return [f"{cid}: {DB_CHECKS} 的 data 项须写不重复的前置 index（0..{count - 1}）、via（ui/api/sql/none）与 entry，"
-                    f"仅 ui/api 写 platform（web/mobile）与造数所用账号 role（可选 tenant）"]
+                    f"仅 ui/api 写 platform（web/mobile）与造数所用账号 role（可选 tenant、actor）"]
+        if item["via"] in ("ui", "api"):
+            key = (item["role"], item.get("tenant", ""))
+            actor = item.get("actor")
+            if actor is not None:
+                if actor not in by_alias:
+                    return [f"{cid}: 前置 {item['index']} 的造数 actor「{actor}」不在本用例 actors 中"]
+                if by_alias[actor] != key:
+                    return [f"{cid}: 前置 {item['index']} 的造数 role/tenant 与 actor「{actor}」声明不一致"]
+            elif role_counts.get(key, 0) >= 2:
+                return [f"{cid}: 前置 {item['index']} 使用同角色多实例（{key[0]}），须在 data 项写明造数 actor 别名"]
         seen.add(item["index"])
     return []
 
@@ -306,6 +442,7 @@ def db_check_gaps(cases, checks) -> list[str]:
         reason = entry.get("reason") if isinstance(entry, dict) else None
         if level not in DB_LEVELS or not (isinstance(reason, str) and reason.strip()):
             gaps.append(f"{cid}: {DB_CHECKS} 须写 level（required 或 na）与 reason")
+        gaps.extend(actor_declaration_gaps(case, entry))
         gaps.extend(data_plan_gaps(case, entry))
     return gaps
 
@@ -348,6 +485,8 @@ def data_plan_receipt_gaps(run_dir, items, platforms) -> list[str]:
                             f"造不出时改 {DB_CHECKS} 后重新核对")
             elif planned["platform"] not in platforms and got.get("platform") != planned["platform"]:
                 gaps.append(f"{cid}: 前置 {idx} 计划由 {planned['platform']} 端造数，回执须标 platform={planned['platform']}")
+            if planned.get("actor") and got.get("actor") != planned["actor"]:
+                gaps.append(f"{cid}: 前置 {idx} 计划由角色实例「{planned['actor']}」造数，回执须标 actor={planned['actor']}")
     return gaps
 
 
@@ -364,7 +503,7 @@ def db_review_gaps(run_dir, cases) -> list[str]:
     if not (isinstance(review, dict) and review.get("casesHash") == digest(cases)
             and review.get("checksHash") == file_hash(safe_path(run_dir, DB_CHECKS))
             and review.get("exceptionsHash") == digest(ex)
-            and (review.get("confirmation") or not (ex["sensitive"] or ex["none"]))):
+            and (review.get("confirmation") or not (ex["sensitive"] or ex["none"] or ex.get("singleActor")))):
         gaps.append("查库与造数清单未核对或核对后有变动：运行 db_review.py <runDir>，有例外时把它输出的 question 交人员回复")
     platforms = unauthorized_platforms(run_dir, checks)
     if platforms:
@@ -523,6 +662,133 @@ def precondition_consumption_gaps(run_dir, tasks, items, consumed) -> list[str]:
         if cid in data and item.get("status") in ("passed", "flaky") and receipt.is_file():
             if file_hash(receipt) not in consumed.get(cid, set()):
                 gaps.append(f"{cid}: 通过的执行未读取当前前置记录 ID（脚本用 precondition_ids 取 ID 比对后重跑）")
+    return gaps
+
+
+def _valid_identities(raw) -> set[str]:
+    if not isinstance(raw, list) or not raw:
+        return set()
+    out = set()
+    for v in raw:
+        if not isinstance(v, str):
+            return set()
+        parts = v.split(":", 2)
+        if len(parts) != 3 or parts[0] != "account" or parts[1] not in ("user", "principal") or not HEX64.match(parts[2]):
+            return set()
+        out.add(v)
+    return out
+
+
+def executed_actors(raw_outputs) -> dict[str, list[list[dict]]]:
+    """从 runner 原始输出收集每次通过执行中实际登录的脱敏角色记录：Appium 记 actors，Playwright 记 argus-actor。"""
+    attempts: dict[str, list[list[dict]]] = {}
+    mobile = raw_outputs.get("mobile")
+    for run in mobile.get("runs") or [] if isinstance(mobile, dict) else []:
+        for test in run.get("tests") or []:
+            if test.get("outcome") == "passed" and test.get("caseId"):
+                records = [r for r in test.get("actors") or [] if isinstance(r, dict)]
+                attempts.setdefault(test["caseId"], []).append(records)
+
+    def walk(node):
+        if isinstance(node, list):
+            for child in node:
+                walk(child)
+        elif isinstance(node, dict):
+            results = node.get("results")
+            if isinstance(results, list):
+                base_notes = [a for a in node.get("annotations") or [] if isinstance(a, dict)]
+                for result in results:
+                    if not (isinstance(result, dict) and result.get("status") == "passed"):
+                        continue
+                    by_case: dict[str, list[dict]] = {}
+                    for note in base_notes + [a for a in result.get("annotations") or [] if isinstance(a, dict)]:
+                        if note.get("type") != ACTOR_ANNOTATION:
+                            continue
+                        try:
+                            payload = json.loads(str(note.get("description", "")))
+                        except ValueError:
+                            continue
+                        if isinstance(payload, dict) and isinstance(payload.get("caseId"), str) and payload["caseId"]:
+                            by_case.setdefault(payload["caseId"], []).append(payload)
+                    for cid, recs in by_case.items():
+                        attempts.setdefault(cid, []).append(recs)
+            for child in node.values():
+                walk(child)
+
+    walk(raw_outputs.get("web"))
+    return attempts
+
+
+def _precondition_actor_records(run_dir, cid: str, planned_data: dict[int, dict]) -> list[dict]:
+    """从 precondition.json 收集带 actor 与脱敏 identities 的前置造数登录证据。"""
+    receipt = read_json(safe_path(Path(run_dir), run_layout.rel(run_dir, "precondition", case=cid)))
+    entries = receipt.get("items") if isinstance(receipt, dict) and receipt.get("caseId") == cid else None
+    records = []
+    for entry in entries or []:
+        if not isinstance(entry, dict) or not entry.get("actor"):
+            continue
+        planned = planned_data.get(entry.get("index")) or {}
+        role = entry.get("role") or planned.get("role")
+        tenant = entry.get("tenant") if isinstance(entry.get("tenant"), str) else planned.get("tenant", "")
+        if isinstance(role, str) and role:
+            records.append({"alias": entry["actor"], "role": role, "tenant": tenant,
+                            "identities": entry.get("identities")})
+    return records
+
+
+def _attempt_actor_gaps(cid: str, declared: list[dict], records: list[dict]) -> list[str]:
+    """核对单次通过执行（含前置造数）是否用互异的真实账号覆盖全部声明角色实例。"""
+    by_alias: dict[str, set[str]] = {}
+    declared_map = {a["alias"]: (a["role"], a["tenant"]) for a in declared}
+    for rec in records:
+        alias = rec.get("alias")
+        if alias not in declared_map:
+            continue
+        role, tenant = declared_map[alias]
+        if rec.get("role") != role or rec.get("tenant", "") != tenant:
+            continue
+        ids = _valid_identities(rec.get("identities"))
+        if not ids:
+            continue
+        if alias in by_alias and not (by_alias[alias] & ids):
+            return [f"{cid}: 角色实例「{alias}」在前置与步骤间切换了不同账号，请保持同一实例身份一致"]
+        by_alias.setdefault(alias, set()).update(ids)
+    missing = [a["alias"] for a in declared if a["alias"] not in by_alias]
+    if missing:
+        return [f"{cid}: 声明的角色实例未全部实际登录执行（缺：{'、'.join(missing)}），"
+                f"Web 用 recordActor、移动端用 login_as(..., actor=...) 记录后重跑"]
+    seen_list = [(a["alias"], by_alias[a["alias"]]) for a in declared]
+    for i, (a1, id1) in enumerate(seen_list):
+        for a2, id2 in seen_list[i + 1:]:
+            if id1 & id2:
+                return [f"{cid}: 角色实例「{a1}」与「{a2}」共用了同一账号，多角色或同角色多实例须使用互异账号重跑"]
+    return []
+
+
+def actor_execution_gaps(run_dir, cases, items, executed: dict[str, list[list[dict]]]) -> list[str]:
+    """多角色或同角色多实例用例判 passed/flaky 前，须证实全部角色实例以互异账号实际登录执行。"""
+    checks = load_db_checks(run_dir)
+    plans = data_plan(run_dir)
+    case_map = {c.get("caseId"): c for c in cases if isinstance(c, dict) and c.get("caseId")}
+    gaps = []
+    for item in items:
+        cid = item.get("caseId")
+        if not cid or item.get("status") not in ("passed", "flaky"):
+            continue
+        declared = effective_actors(case_map.get(cid) or {}, checks.get(cid))
+        if not declared:
+            continue
+        pre_records = _precondition_actor_records(run_dir, cid, plans.get(cid) or {})
+        attempts = executed.get(cid) or [[]]
+        best = None
+        for attempt_records in attempts:
+            err = _attempt_actor_gaps(cid, declared, pre_records + attempt_records)
+            if not err:
+                best = []
+                break
+            best = err
+        if best:
+            gaps.extend(best)
     return gaps
 
 
@@ -1178,6 +1444,9 @@ class Gate:
         if raw_outputs:
             self.gaps.extend(precondition_consumption_gaps(
                 self.run_dir, plan.get("tasks") or [], items, consumed_preconditions(raw_outputs)))
+            bound_cases = read_json(self.run_dir / "cases/execution-cases.json") or []
+            self.gaps.extend(actor_execution_gaps(
+                self.run_dir, bound_cases, items, executed_actors(raw_outputs)))
 
     # --- 本地交付与读回 ---
     def delivery(self) -> None:

@@ -22,6 +22,29 @@ export function preconditionIds(runDir: string, caseId: string): Record<number, 
 }
 ```
 
+## 角色登录证据
+
+多角色或同角色多实例用例在各实例登录后调用 `recordActor`，把脱敏账号指纹写进 test annotation，供 execution 门禁核对。
+
+```ts
+export function recordActor(
+  caseId: string,
+  actor: { alias: string; role: string; tenant?: string },
+  account: { username: string; principalId?: string },
+): void {
+  const digest = (s: string) =>
+    createHash('sha256').update(JSON.stringify(s.trim().toLowerCase())).digest('hex');
+  const identities = [`account:user:${digest(account.username)}`];
+  if (account.principalId) identities.push(`account:principal:${digest(account.principalId)}`);
+  test.info().annotations.push({
+    type: 'argus-actor',
+    description: JSON.stringify({
+      caseId, alias: actor.alias, role: actor.role, tenant: actor.tenant ?? '', identities,
+    }),
+  });
+}
+```
+
 ## 证据与原始输出
 
 产物视图只从 `evidence/<caseId>/` 取失败证据，所以 Playwright 的截图、trace 和录屏要按用例归档到这里。每个 test 加 `{ annotation: { type: 'argus-case', description: '<caseId>' } }`，harness 放下面的 reporter；未按预期结束的执行把附件复制到 `evidence/<caseId>/<轮次>/`。它同时把每次调用的 json 报告追加进 `raw/playwright-results.json` 的 `runs`，定向重跑记为新一轮。缺口以 execution 门禁输出为准；确实无法安全留存的证据在诊断中标 `evidence_missing`。

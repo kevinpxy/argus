@@ -132,10 +132,15 @@ def execution_cases(doc):
     result = []
     for case in doc['cases']:
         steps = [{'id': f'S{i}', 'action': text} for i, text in enumerate(case['steps'], 1)]
-        result.append({
+        item = {
             'caseId': case['id'], 'title': case['title'], 'group': case['group'],
             'priority': case['priority'], 'suite': case.get('suite', 'ui'),
             'ruleIds': case['rules'], 'fixtures': case['preconditions'], 'steps': steps,
             'assertions': [{'stepId': steps[-1]['id'], 'expected': text} for text in case['expected']],
-        })
+        }
+        if case.get('actors'):
+            item['actors'] = [{'alias': a['alias'], 'role': a['role'],
+                               **({'tenant': a['tenant']} if a.get('tenant') else {})}
+                              for a in case['actors']]
+        result.append(item)
     return result

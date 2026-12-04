@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Freeze execution capacity and credential-free resource alternatives for a new run."""
 import argparse
+from collections import Counter
 import copy
 import itertools
 import json
@@ -84,7 +85,37 @@ def conflicts(resources, occupied):
                 'execution:serial' in occupied and any(r.startswith('execution:active:') for r in resources))
 
 
-def freeze(plan, config, inventory, private):
+def _declared_actors(case_actors, case_ids):
+    """返回任务内各用例声明的 (role, tenant) 单用例最大实例数。"""
+    needed = {}
+    for cid in case_ids:
+        actors = case_actors.get(cid) or []
+        per_case = Counter((a['role'], a.get('tenant', '')) for a in actors)
+        for key, count in per_case.items():
+            needed[key] = max(needed.get(key, 0), count)
+    return needed
+
+
+def load_case_actors(cases_path=None, db_checks_path=None):
+    """合并 execution-cases.json 与 db-checks.json 的角色实例声明，db-checks 覆盖同名用例。"""
+    actors = {}
+    if cases_path:
+        raw = json.loads(cases_path.read_text())
+        require(isinstance(raw, list), 'invalid execution cases')
+        for case in raw:
+            if isinstance(case, dict) and case.get('caseId') and case.get('actors'):
+                actors[case['caseId']] = case['actors']
+    if db_checks_path:
+        raw = json.loads(db_checks_path.read_text())
+        checks = raw.get('checks') if isinstance(raw, dict) else None
+        require(isinstance(checks, dict), 'invalid db checks')
+        for cid, entry in checks.items():
+            if isinstance(entry, dict) and entry.get('actors'):
+                actors[cid] = entry['actors']
+    return actors
+
+
+def freeze(plan, config, inventory, private, case_actors=None):
     result = copy.deepcopy(plan)
     slots = inventory.get('hostSlots', [])
     require(isinstance(slots, list) and all(isinstance(s, str) and s for s in slots), 'invalid host slots')
@@ -107,6 +138,14 @@ def freeze(plan, config, inventory, private):
                     all(isinstance(v, str) for v in requirement.values()), 'invalid account requirement')
             choices.append([entry for entry in catalogs.get(task['platform'], [])
                             if entry[:2] == (requirement['role'], requirement['tenant'])])
+        if case_actors and task.get('caseIds'):
+            needed = _declared_actors(case_actors, task['caseIds'])
+            if needed:
+                require(task.get('requiresLogin', True), 'multi-actor task requires login')
+                provided = Counter((r['role'], r['tenant']) for r in requirements)
+                for (role, tenant), count in needed.items():
+                    require(provided[(role, tenant)] >= count,
+                            f'accountRequirements missing actor instances for {role}/{tenant}')
         combinations = list(itertools.product(*choices)) if choices else [()]
         if task.get('requiresLogin', True) and not requirements:
             combinations = []
@@ -166,13 +205,16 @@ def main():
         parser.add_argument(name, type=Path)
     parser.add_argument('--web-private', type=Path)
     parser.add_argument('--mobile-private', type=Path)
+    parser.add_argument('--cases', type=Path)
+    parser.add_argument('--db-checks', type=Path)
     args = parser.parse_args()
     try:
         config = json.loads(args.config.read_text())
         private = {p: private_file(path) for p, path in
                    [('web', args.web_private), ('mobile', args.mobile_private)] if path}
+        case_actors = load_case_actors(args.cases, args.db_checks) if (args.cases or args.db_checks) else None
         result = freeze(json.loads(args.plan.read_text()), config.get('config', config),
-                        json.loads(args.inventory.read_text()), private)
+                        json.loads(args.inventory.read_text()), private, case_actors=case_actors)
         from scheduler import validate
         validate(result)
         # Exclusive creation preserves historical plans, including on an accidental rerun.

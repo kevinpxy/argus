@@ -65,6 +65,29 @@ def _strings(value):
     return isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value)
 
 
+def actor_errors(case, where):
+    """actors 声明用例需要的每个登录身份：同角色多人各列一项，别名须出现在前置、步骤或预期里。"""
+    actors = case.get('actors')
+    if actors is None:
+        return []
+    if not (isinstance(actors, list) and len(actors) >= 2):
+        return [f'{where}: actors 只在需要两个及以上登录身份时填写，每个身份一项']
+    text = ''.join(str(t) for f in ('preconditions', 'steps', 'expected') for t in case.get(f) or [])
+    errors, aliases = [], set()
+    for j, actor in enumerate(actors):
+        alias = actor.get('alias') if isinstance(actor, dict) else None
+        if not (isinstance(actor, dict) and set(actor) <= {'alias', 'role', 'tenant'}
+                and all(isinstance(actor.get(k), str) and actor[k].strip() for k in ('alias', 'role'))
+                and isinstance(actor.get('tenant', ''), str)):
+            errors.append(f'{where}: actors[{j}] 须写 alias 与账号角色 role（可选 tenant）')
+        elif alias in aliases:
+            errors.append(f'{where}: actors 别名「{alias}」重复，同角色多人用不同别名')
+        elif alias not in text:
+            errors.append(f'{where}: actors 别名「{alias}」未出现在前置、步骤或预期中')
+        aliases.add(alias)
+    return errors
+
+
 def vague_expected(data):
     """编写与评审修订时的措辞门禁；已审批 run 的下游读取不重跑，避免新规则回溯阻断。"""
     errors = []
@@ -127,6 +150,7 @@ def lint(data):
                 errors.append(f'{where}: {field} 必须是非空字符串列表')
         if not isinstance(case.get('preconditions'), list):
             errors.append(f'{where}: preconditions 必须是列表（可为空）')
+        errors.extend(actor_errors(case, where))
         for text in case.get('expected') or []:
             if isinstance(text, str) and EVASIVE.search(text):
                 errors.append(f'{where}: 预期「{text}」含回避判定的措辞；按工作假设写明确结果，分歧写进 questions')
