@@ -597,8 +597,11 @@ class LifecycleTests(unittest.TestCase):
     def test_data_plan_names_source_platform_or_why_it_cannot_be_built(self):
         cases = [{"caseId": "C1", "fixtures": ["已登录", "存在归档品牌"]}]
         na = {"level": "na", "reason": "纯界面交互"}
-        web = {"index": 1, "via": "ui", "platform": "web", "entry": "后台品牌管理新建后归档"}
-        for data, ok in (([], True), ([web], True),
+        web = {"index": 1, "via": "ui", "platform": "web", "role": "admin", "entry": "后台品牌管理新建后归档"}
+        no_role = {k: v for k, v in web.items() if k != "role"}
+        for data, ok in (([], True), ([web], True), ([{**web, "tenant": "t1"}], True),
+                         ([no_role], False), ([{**web, "role": " "}], False),
+                         ([{"index": 1, "via": "sql", "role": "admin", "entry": "只读复用"}], False),
                          ([{"index": 1, "via": "sql", "entry": "无归档入口，只读复用历史记录"}], True),
                          ([{"index": 1, "via": "none", "entry": "后台无归档入口且未配 MySQL"}], True),
                          ({"index": 1}, False), ([{**web, "index": 2}], False), ([web, web], False),

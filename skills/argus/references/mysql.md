@@ -15,7 +15,7 @@
 
 写入或条数的结论已由其他证据证明时（如提交被替身拦截、条数已由专用名称造数回执证明）标 `na`，并在 reason 写明依据。纯界面交互、输入校验、故障注入和性能用例标 `na`。
 
-同一条目用 `data` 写造数计划，列出该用例每条 [`data` 前置](contracts.md#前置数据证据) 的来源：`"data":[{"index":1,"via":"ui","platform":"web","entry":"后台品牌管理新建品牌后归档"}]`。`via` 按优先级取 `ui` 或 `api`（`platform` 取被测端以外的一端即为跨端造数）、`sql`（确无造数入口，只读复用已有记录）、`none`（造不出，用例将记 blocked）；`entry` 写造数入口，`sql`/`none` 写原因。字段以 scripts 门禁输出为准。
+同一条目用 `data` 写造数计划，列出该用例每条 [`data` 前置](contracts.md#前置数据证据) 的来源：`"data":[{"index":1,"via":"ui","platform":"web","role":"admin","entry":"后台品牌管理新建品牌后归档"}]`。`via` 按优先级取 `ui` 或 `api`（`platform` 取被测端以外的一端即为跨端造数；`role` 写造数所用账号的角色，与私有文件 `accounts` 或 `accountPools` 的角色名一致，有租户再写 `tenant`）、`sql`（确无造数入口，只读复用已有记录）、`none`（造不出，用例将记 blocked）；`entry` 写造数入口，`sql`/`none` 写原因。字段以 scripts 门禁输出为准。
 
 拿不准是否查库时标 `required`：多查一条只是只读查询，漏查才会削弱结论。写完运行 `python3 <argus>/scripts/db_review.py <runDir>`，规则能定的部分直接放行，例外以它的输出为准交人员处置。输出 `READY` 即可继续；输出 `NEEDS_CONFIRMATION` 时把其中的 `question` 原样交给人员，`missingConfig` 或 `mysql` 有缺项时同时拉起本机配置页：取 ensure-run 返回的 `configUi.webFormCommand`，`--platform` 换成输出的 `configPlatform`，`--stage` 用 `execute`。配置补齐后重新运行 db_review.py。人员给出已有记录 ID 时，把该项改为 `sql` 并在 `entry` 写明 ID；判定有误就改清单。改完把原始回复存进 run，运行 `db_review.py <runDir> confirm --raw <回复> --actor <人员> --recorded-at <带时区时间> --source-ref <消息引用>`；人员同意跨端造数时加 `--authorize-cross`，授权存在项目级。何时需要重新询问、回执是否有效、脚本计划是否与造数计划一致，以 db_review.py 与 scripts 门禁输出为准。
 

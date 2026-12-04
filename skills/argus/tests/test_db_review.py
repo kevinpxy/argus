@@ -109,7 +109,7 @@ class DbReviewTest(unittest.TestCase):
         self.assertIn("C1 前置 1「已登录」：历史归档门店无创建入口", out["question"])
 
     def test_cross_platform_data_needs_project_authorization_bound_to_target(self):
-        web = {"index": 0, "via": "ui", "platform": "web", "entry": "后台新建门店后设为失效"}
+        web = {"index": 0, "via": "ui", "platform": "web", "role": "admin", "entry": "后台新建门店后设为失效"}
         checks = {"C1": {"level": "required", "reason": "失效状态在库表", "data": [web]},
                   "C2": {"level": "required", "reason": "金额在库表"}, "C3": {"level": "na", "reason": "输入校验"}}
         app = self.new_run("app", platforms=("mobile",))
@@ -133,7 +133,7 @@ class DbReviewTest(unittest.TestCase):
         self.assertEqual(out["missingConfig"], {})
         self.assertIn("是否允许本项目在 Web 端", out["question"])
         code, out = self.confirm("--authorize-cross", run=app)
-        self.assertEqual((code, out["dataAuthorized"]), (0, [{"caseId": "C1", "index": 0, "platform": "web"}]), out)
+        self.assertEqual((code, out["dataAuthorized"]), (0, [{"caseId": "C1", "index": 0, "platform": "web", "role": "admin", "tenant": ""}]), out)
         self.assertEqual(self.gaps(app), [])
 
         again = self.new_run("app2", platforms=("mobile",))
@@ -141,6 +141,27 @@ class DbReviewTest(unittest.TestCase):
         self.assertEqual(self.confirm(run=again)[0], 0, "同项目后续 run 沿用授权")
         (self.project / "web-private.json").write_text(json.dumps({"baseUrl": "https://other.example"}))
         self.assertTrue(any("跨端造数" in g for g in self.gaps(again)), "目标地址变化后授权失效")
+
+    def test_cross_platform_data_names_its_role_and_partner_must_have_that_account(self):
+        item = {"index": 0, "via": "ui", "platform": "web", "entry": "后台新建门店后设为失效"}
+        checks = {"C1": {"level": "na", "reason": "回执已证明", "data": [item]},
+                  "C2": {"level": "na", "reason": "界面可见"}, "C3": {"level": "na", "reason": "输入校验"}}
+        app = self.new_run("app", platforms=("mobile",))
+        self.write_checks(checks, run=app)
+        self.assertEqual(self.cli(run=app)[0], 2, "ui/api 造数须写造数所用角色")
+
+        item.update(role="auditor", tenant="t1")
+        self.write_checks(checks, run=app)
+        (self.project / "web-private.json").write_text(json.dumps(
+            {"baseUrl": "https://test.example", "accounts": {"admin": {"username": "a", "password": "p"}}}))
+        out = self.cli(run=app)[1]
+        self.assertEqual(out["missingConfig"], {"web": ["accountPools.auditor.t1"]})
+        self.assertIn("accountPools.auditor.t1", out["question"])
+
+        (self.project / "web-private.json").write_text(json.dumps(
+            {"baseUrl": "https://test.example", "accounts": {"admin": {"username": "a", "password": "p"}},
+             "accountPools": {"auditor": {"t1": [{"username": "u", "password": "p"}]}}}))
+        self.assertEqual(self.cli(run=app)[1]["missingConfig"], {})
 
     def test_required_cases_ask_for_mysql_until_configured_or_skipped(self):
         self.write_checks({"C1": {"level": "required", "reason": "失效状态在库表"},

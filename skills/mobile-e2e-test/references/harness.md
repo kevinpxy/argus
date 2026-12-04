@@ -12,7 +12,7 @@
 
    生成与保留的文件以脚本输出为准。恢复旧 run 时，按 `differsFromTemplate` 检查会话建立、超时、取证和真机操作标记。待在途设备任务结束、下次执行开始前合入缺失的修复，保留自定义的发现与绑定逻辑。按 [Python 依赖](appium.md#安装移动测试依赖) 准备共用 venv。
 2. 生成的测试文件放 `harness/tests/`，每个测试恰好一个 `@pytest.mark.case("<caseId>")`；依赖请求观测或故障注入时分别加 `@pytest.mark.needs("network-observe")`、`@pytest.mark.needs("network-fault")`，照常编写完整步骤、断言（可用 `network_summary` fixture 读代理汇总）和 `<runDir>/network-rules.json`，独立于执行期 `<runDir>/env/capabilities.json`。执行时缺少对应能力，用例自动记为 BLOCKED 并写进原始输出。
-3. 需要登录的用例使用 `login_as(role, tenant)` fixture；App 的登录步骤写在 `harness/tests/app_login.py` 的 `login(driver, account)`，账号来自 claim 绑定，只在内存中使用。前置标为 `data` 的用例用 `precondition_ids` fixture 取记录 ID，返回 `{前置序号: [ID, ...]}`。复用只读页面前置用 `mobile_state` fixture（`mobile_state.ensure(...)`），前例失败、会话重建、切号或传 `keep=False` 时自动失效。
+3. 需要登录的用例使用 `login_as(role, tenant)` fixture，同角色多个实例用 `instance` 按绑定顺序选第几个账号（从 0 起）；App 的登录步骤写在 `harness/tests/app_login.py` 的 `login(driver, account)`，账号来自 claim 绑定，只在内存中使用。前置标为 `data` 的用例用 `precondition_ids` fixture 取记录 ID，返回 `{前置序号: [ID, ...]}`。复用只读页面前置用 `mobile_state` fixture（`mobile_state.ensure(...)`），前例失败、会话重建、切号或传 `keep=False` 时自动失效。
 4. 用真实 runner 收集并写出 `cases/discovered.txt`：
 
    ```text

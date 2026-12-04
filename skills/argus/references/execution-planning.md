@@ -68,14 +68,14 @@ python3 <argus>/scripts/execution.py <draft-plan.json> <runConfigPath> <inventor
 
 造数计划核对回执 `cases/db-review.json` 的 `dataAuthorized` 非空时，冻结执行计划前为每个配合端加一个造数任务，与被测端用例任务分开：
 
-- 造数任务 `platform` 取配合端，`caseIds` 为空，`accountRequirements` 写造数所需角色。inventory 同时列出配合端路线（Web 浏览器槽位或已授权设备），`execution.py` 同时传两端私有文件。
+- 造数任务 `platform` 取配合端，`caseIds` 为空，`accountRequirements` 取 `dataAuthorized` 中该端各项去重后的 `role`/`tenant`。inventory 同时列出配合端路线（Web 浏览器槽位或已授权设备），`execution.py` 同时传两端私有文件。
 - 被测端用例任务用 `dependsOn` 依赖造数任务。
 - 造数任务在配合端技能的私有 harness 中执行：Web 端用 [web-e2e-test](../../web-e2e-test/SKILL.md) 的 Playwright harness，App 端用 [mobile-e2e-test](../../mobile-e2e-test/SKILL.md) 的 Appium harness。按 `fixtures.json` 的 `ref` 走真实流程，逐条登记 Registry 并写入 `precondition.json` 对应项（标 `platform`）。
 - 被测端用例全部结束后，仍由配合端 harness 按登记 ID 逆序清理。
 
 ## 账号池
 
-同一角色或租户需要多个专用账号时，引导用户在现有 `web-private.json` 或 `mobile-private.json` 中本地编辑 `accountPools`，格式为角色 → 租户 → 账号数组，无租户用空字符串。文件保持权限 0600，密码只存在于这些文件和 runner 内存中。创建模板只增加空字段。
+同一角色或租户需要多个专用账号时，引导用户在本机配置页按相同角色名添加多行（保存为 `accountPools`），或在现有 `web-private.json` 或 `mobile-private.json` 中本地编辑，格式为角色 → 租户 → 账号数组，无租户用空字符串。文件保持权限 0600，密码只存在于这些文件和 runner 内存中。创建模板只增加空字段。
 
 ```json
 {

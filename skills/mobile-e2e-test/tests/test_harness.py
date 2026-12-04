@@ -303,6 +303,38 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(disc.returncode, 0, disc.stdout + disc.stderr)
         self.assertNotIn("Argus 执行后必做交付", disc.stdout)
 
+    def test_login_as_keeps_each_same_role_instance_in_binding_order(self):
+        from execution import account_resources
+        pool = [{"username": u, "password": "TEST-SECRET", "loginPolicyVerified": True} for u in ("a1", "a2")]
+        binding = {"accountRefs": [["accountPools", "admin", "", 1], ["accountPools", "admin", "", 0]],
+                   "resources": [r for a in pool for r in account_resources(a)]}
+        (self.run_dir / "binding.json").write_text(json.dumps(binding))
+        (self.harness / "tests/conftest.py").write_text(textwrap.dedent(f'''
+            import pytest
+
+            @pytest.fixture(scope="session")
+            def private():
+                return {{"accountPools": {{"admin": {{"": {pool!r}}}}}}}
+
+            @pytest.fixture(scope="session")
+            def driver():
+                return None
+        '''))
+        (self.harness / "tests/app_login.py").write_text("LOGINS = []\ndef login(driver, account):\n    LOGINS.append(account['username'])\n")
+        (self.harness / "tests/test_sample.py").write_text(textwrap.dedent('''
+            import pytest
+            import app_login
+
+            @pytest.mark.case("C-1")
+            def test_two_admins(login_as):
+                login_as("admin")
+                login_as("admin", instance=1)
+                assert app_login.LOGINS == ["a2", "a1"]
+        '''))
+        run("-m", "pytest", "-q", "-p", "no:cacheprovider", f"--binding={self.run_dir / 'binding.json'}", cwd=self.harness)
+        raw = json.loads((self.run_dir / "evidence/appium-results.json").read_text())
+        self.assertEqual(raw["runs"][0]["tests"][0]["outcome"], "passed", raw)
+
     def test_precondition_ids_fixture_records_receipt_or_blocks(self):
         receipt = self.run_dir / "evidence/preconditions/C-DATA.json"
         receipt.parent.mkdir(parents=True)

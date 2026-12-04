@@ -268,8 +268,12 @@ def _data_item_ok(item, count: int, seen: set) -> bool:
     if not isinstance(item, dict):
         return False
     idx, via, platform, note = item.get("index"), item.get("via"), item.get("platform"), item.get("entry")
+    role, tenant = item.get("role"), item.get("tenant", "")
+    real = via in ("ui", "api")
     return (type(idx) is int and 0 <= idx < count and idx not in seen and via in DATA_VIA
-            and (platform in PRECONDITION_PLATFORMS if via in ("ui", "api") else platform is None)
+            and (platform in PRECONDITION_PLATFORMS if real else platform is None)
+            and (isinstance(role, str) and bool(role.strip()) and isinstance(tenant, str) if real
+                 else "role" not in item and "tenant" not in item)
             and isinstance(note, str) and bool(note.strip()))
 
 
@@ -283,7 +287,7 @@ def data_plan_gaps(case, entry) -> list[str]:
     for item in plan:
         if not _data_item_ok(item, count, seen):
             return [f"{cid}: {DB_CHECKS} 的 data 项须写不重复的前置 index（0..{count - 1}）、via（ui/api/sql/none）与 entry，"
-                    f"仅 ui/api 写 platform（web/mobile）"]
+                    f"仅 ui/api 写 platform（web/mobile）与造数所用账号 role（可选 tenant）"]
         seen.add(item["index"])
     return []
 

@@ -46,7 +46,8 @@ def tested_platforms(run: Path) -> set[str]:
 def cross_items(run: Path, checks: dict) -> list[dict]:
     """由被测端以外的一端走真实流程造的数据。"""
     tested = tested_platforms(run)
-    return [{"caseId": cid, "index": item["index"], "platform": item["platform"]}
+    return [{"caseId": cid, "index": item["index"], "platform": item["platform"],
+             "role": item["role"], "tenant": item.get("tenant", "")}
             for cid, entry in checks.items() for item in entry.get("data") or []
             if item.get("via") in ("ui", "api") and item.get("platform") not in tested]
 
@@ -66,11 +67,32 @@ def config_gaps(project: Path | None, name: str, fields) -> list[str]:
     return fields(data) if isinstance(data, dict) else [name]
 
 
+def account_keys(data: dict) -> set[tuple[str, str]]:
+    """私有文件里有账号的 (role, tenant)；同组账号池优先于 accounts，与执行规划取账号的规则一致。"""
+    pools = {(role, tenant): entries for role, tenants in (data.get("accountPools") or {}).items()
+             if isinstance(tenants, dict) for tenant, entries in tenants.items()}
+    legacy = {(role, (entry.get("tenant") or "") if isinstance(entry, dict) else "")
+              for role, entry in (data.get("accounts") or {}).items()}
+    return {key for key, entries in pools.items() if entries} | (legacy - set(pools))
+
+
+def role_gaps(project: Path | None, platform: str, roles: set[tuple[str, str]]) -> list[str]:
+    """造数所用角色在配合端没有账号时，按配置位置列出。"""
+    data = read_json(project / PARTNER_CONFIG[platform][0]) if project else None
+    if not isinstance(data, dict):
+        return []
+    return [f"accountPools.{role}.{tenant}" if tenant else f"accounts.{role}"
+            for role, tenant in sorted(roles - account_keys(data))]
+
+
 def partner_gaps(run: Path, checks: dict) -> dict:
-    """跨端造数的配合端配置缺项，按端列出。"""
+    """跨端造数的配合端配置缺项，按端列出：私有文件字段缺项，以及造数所用角色没有账号。"""
     project = project_dir(run)
-    return {p: gaps for p in sorted({i["platform"] for i in cross_items(run, checks)})
-            if (gaps := config_gaps(project, *PARTNER_CONFIG[p]))}
+    roles: dict[str, set] = {}
+    for item in cross_items(run, checks):
+        roles.setdefault(item["platform"], set()).add((item["role"], item["tenant"]))
+    return {p: gaps for p in sorted(roles)
+            if (gaps := config_gaps(project, *PARTNER_CONFIG[p]) + role_gaps(project, p, roles[p]))}
 
 
 def mysql_gaps(run: Path, checks: dict) -> dict:

@@ -151,14 +151,14 @@ def driver(pytestconfig, private, target):
 
 @pytest.fixture(scope="session")
 def accounts(pytestconfig, private):
-    """Accounts reserved by the claim binding, keyed by (role, tenant); credentials stay in memory."""
+    """Accounts reserved by the claim binding: (role, tenant) -> instances in binding order; credentials stay in memory."""
     from execution import resolve_accounts
     binding = json.loads(Path(pytestconfig.getoption("binding")).read_text())
     resolved = resolve_accounts(private, binding)
     keyed = {}
     for ref, account in zip(binding.get("accountRefs", []), resolved):
         tenant = ref[2] if ref[0] == "accountPools" else account.get("tenant", "")
-        keyed[(ref[1], tenant)] = account
+        keyed.setdefault((ref[1], tenant), []).append(account)
     return keyed
 
 
@@ -170,10 +170,10 @@ def mobile_state(pytestconfig):
 
 @pytest.fixture
 def login_as(driver, accounts, mobile_state):
-    """login_as(role, tenant="") runs the app-specific tests/app_login.py login(driver, account)."""
-    def login(role, tenant=""):
+    """login_as(role, tenant="", instance=0) runs the app-specific tests/app_login.py login(driver, account)."""
+    def login(role, tenant="", instance=0):
         mobile_state.invalidate()
-        importlib.import_module("app_login").login(driver, accounts[(role, tenant)])
+        importlib.import_module("app_login").login(driver, accounts[(role, tenant)][instance])
     return login
 
 

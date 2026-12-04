@@ -34,7 +34,7 @@
 
 ## 账号、证据与收尾
 
-- **账号。** accountRequirements 按角色实例列全；同角色多账号重复列相同 role/tenant，按顺序映射 `binding.accountRefs`。runner 在内存解析后核对各实例身份互异，重复绑定就阻断交协调者，不直接运行。没有完整可用组合就 blocked 或等待，不共享账号抢会话。
+- **账号。** accountRequirements 按角色实例列全；同角色多账号重复列相同 role/tenant，按顺序映射 `binding.accountRefs`。各实例身份互异由 `execution.py` 冻结和 runner 内存核对保证，以脚本输出为准；重复绑定就阻断交协调者，不直接运行。同角色账号少于实例数时按 [账号池](execution-planning.md#账号池) 补账号；没有完整可用组合就 blocked 或等待，不共享账号抢会话。
 - **租约。** 建 Context 前确认 binding 覆盖全部角色账号及资源。租约持有到全部 Context 关闭。用例内并行不扩大冻结资源或授权，Context 数不计 worker 槽位。
 - **步骤明细。** 每个 attempt 的步骤明细存隔离证据目录，由 results.json 的 evidence 引用。每节点记录 caseId、matrixId、attempt、脱敏角色、Context 别名、节点 ID、原步骤引用、dependsOn、batchId、起止时间、状态、脱敏错误和证据。blocked 节点时间为 null 并列出阻断前置；已启动后取消记 cancelled。
 - **脱敏。** 凭据、Cookie、Authorization、token、storageState 不进日志、报告或附件。登录阶段关闭截图、trace 和网络正文采集；已认证 trace 只在确认移除认证信息后保留，否则记 evidence_missing。

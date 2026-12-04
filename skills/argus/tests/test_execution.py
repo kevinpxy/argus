@@ -110,6 +110,26 @@ class ExecutionTests(unittest.TestCase):
         q.operate('finish', task_id='a', token=claim['token'], outcome='failed', evidence='receipt', stopped=True)
         self.assertIsNotNone(other.operate('claim', worker='b'))
 
+    def test_same_role_instances_never_share_one_identity(self):
+        req = [{'role': 'admin', 'tenant': 't'}] * 2
+        plan = self.plan([task('a', login=True, accountRequirements=req)])
+        refs = [b['accountRefs'] for b in plan['tasks'][0]['bindings']]
+        self.assertTrue(refs and all(r[0] != r[1] for r in refs), refs)
+
+        single = {'web': {'accountPools': {'admin': {'t': [account('a')]}}}}
+        self.assertTrue(self.plan([task('a', login=True, accountRequirements=req)], private=single)
+                        ['tasks'][0]['blockedReason'])
+        alias = {'web': {'accountPools': {'admin': {'t': [account('a', principalId='p1'),
+                                                          account('b', principalId='p1')]}}}}
+        self.assertTrue(self.plan([task('a', login=True, accountRequirements=req)], private=alias)
+                        ['tasks'][0]['blockedReason'], '同一实际账号的别名不能当两个实例')
+
+        binding = plan['tasks'][0]['bindings'][0]
+        resolve_accounts(self.private['web'], binding)
+        self.private['web']['accountPools']['admin']['t'][1] = self.private['web']['accountPools']['admin']['t'][0]
+        with self.assertRaises(ValueError):
+            resolve_accounts(self.private['web'], binding)
+
     def test_dependencies_and_pool_precedence_validation(self):
         self.assertEqual(self.plan([task('a'), task('b', dependsOn=['a'])])['executionConcurrency'], 1)
         data = {'accounts': {'admin': account('old')}, 'accountPools': {'admin': {'': []}}}

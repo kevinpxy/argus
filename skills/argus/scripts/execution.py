@@ -53,12 +53,15 @@ def account_resources(account):
 def resolve_accounts(data, binding):
     """Runner-only: return credentials in memory after checking frozen account identity."""
     account_entries(data)
-    accounts = []
+    accounts, seen = [], set()
     for ref in binding.get('accountRefs', []):
         value = data
         for key in ref:
             value = value[key]
-        require(set(account_resources(value)) <= set(binding['resources']), 'account identity changed; create new run')
+        identity = set(account_resources(value))
+        require(identity <= set(binding['resources']), 'account identity changed; create new run')
+        require(not identity & seen, 'role instances share one account; create new run')
+        seen |= identity
         require(value.get('loginPolicyVerified', False) or 'execution:serial' in binding['resources'],
                 'login policy changed; create new run')
         accounts.append(value)
@@ -132,6 +135,8 @@ def freeze(plan, config, inventory, private):
                     # Username lock also catches an old config without the new canonical ID.
                     locks.extend(account_resources(account))
                     refs.append(ref)
+                if len(set(locks)) < len(locks):
+                    continue
                 for slot in slots:
                     leased = list(task.get('resources', [])) + resources + locks + ['host-slot:' + slot]
                     leased.append('execution:active:' + digest([plan['runId'], task['taskId']]))
